@@ -57,7 +57,9 @@ class RealProviders:
             base_url=self.settings.llm_base_url, api_key="ollama", http_client=self._http_client
         )
         phonon_uri = self.settings.phonon_model_uri
-        self._tts_engine = await asyncio.to_thread(lambda: ptts.TTS(phonon_uri))
+        self._tts_engine = await asyncio.to_thread(
+            lambda: ptts.TTS(phonon_uri, lang="es")
+        )
         await asyncio.to_thread(warm_stt, self.settings)
 
     async def complete(self, messages: list[dict[str, str]]) -> str:
@@ -116,6 +118,7 @@ class PipecatEngine:
         self.on_unhealthy: Callable[[], None] | None = None
         self._worker: Any = None
         self._runner_task: asyncio.Task[None] | None = None
+        self._disconnect_task: asyncio.Task[None] | None = None
         self._state: MediaState | None = None
 
     def _mark_unhealthy(self) -> None:
@@ -192,6 +195,15 @@ class PipecatEngine:
                 )
             )
 
+        if state.cancelled:
+            raise PipelineBuildError("CANCELLED")
+
+        @transport.event_handler("on_client_disconnected")
+        async def gone(_transport: Any, _websocket: Any) -> None:
+            # The socket is gone: the worker that owns it must stop, or the connection stays "busy".
+            state.cancelled = True
+            self._disconnect_task = asyncio.create_task(worker.cancel(), name="voice-disconnect")
+
         self._worker, self._state = worker, state
         runner = WorkerRunner(handle_sigint=False, handle_sigterm=False)
         await runner.add_workers(worker)
@@ -199,7 +211,11 @@ class PipecatEngine:
         try:
             await self._runner_task
         finally:
-            self._worker = self._runner_task = self._state = None
+            if self._disconnect_task is not None:
+                await asyncio.gather(self._disconnect_task, return_exceptions=True)
+                self._disconnect_task = None
+            if self._state is state:  # a late cleanup of an old connection never clears a newer one
+                self._worker = self._runner_task = self._state = None
             state.ready = False
             if getattr(tts, "unhealthy", False):
                 self._mark_unhealthy()

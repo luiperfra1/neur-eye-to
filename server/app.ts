@@ -172,7 +172,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
       .parse(req.body);
     res.json(await sessions.send(req.params.id!, data.text, actor(res)));
   });
-  app.post('/api/evaluations/:id/media', (req, res) => {
+  app.post('/api/evaluations/:id/media', async (req, res) => {
     const { action } = z
       .object({ action: z.enum(['enable', 'disable']) })
       .strict()
@@ -180,10 +180,18 @@ export function createApp(store: Store, options: AppOptions = {}) {
     const id = req.params.id!;
     if (action === 'disable') {
       leases.revoke(id);
-      sessions.detachMedia(id);
+      await sessions.detachMedia(id);
       return res.json({ ok: true });
     }
     const adapter = sessions.voiceAdapter(id);
+    if (adapter.detachPending) {
+      // A previous close was never confirmed: capture stays blocked until it is.
+      try {
+        await adapter.detachMedia();
+      } catch {
+        throw new AppError(409, 'El cierre anterior de la voz aún no está confirmado.');
+      }
+    }
     if (sessions.hasMedia(id)) throw new AppError(409, 'La voz ya está activa en otra pestaña.');
     leases.issue(id, auth.sessionHash(req)!, adapter.generation);
     res.json({

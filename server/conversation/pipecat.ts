@@ -12,6 +12,7 @@ import type { ConversationConfig } from './config';
 import {
   PCM,
   controlAck,
+  detachAck,
   internalEvent,
   sessionCreated,
   turnResult,
@@ -38,6 +39,8 @@ export class PipecatAdapter implements VoiceConversationAdapter {
   private turn: AbortController | null = null;
   private socket: WebSocket | null = null;
   private sink: MediaSink | null = null;
+  private pendingDetach: string | null = null;
+  private detaching: Promise<void> | null = null;
   constructor(
     private config: ConversationConfig,
     private http: Fetch = fetch,
@@ -235,13 +238,14 @@ export class PipecatAdapter implements VoiceConversationAdapter {
   }
 
   async attachMedia(sink: MediaSink) {
-    if (this.stopped || this.paused || this.socket)
+    if (this.stopped || this.paused || this.socket || this.pendingDetach)
       throw new ConversationError('MEDIA_UNAVAILABLE');
     // Media is only allowed on a session the service confirmed; a timeout is not a permission.
     if (!(await this.settleInit()) || this.stopped || this.paused || this.socket)
       throw new ConversationError('MEDIA_UNAVAILABLE');
     const generation = this.generation;
     const connectionId = randomUUID();
+    this.pendingDetach = connectionId; // cleared only when the service confirms it released it
     const socket = new WebSocket(
       `${this.config.serviceUrl.replace(/^http/, 'ws')}/internal/sessions/${this.evaluationId}/audio?generation=${generation}&connectionId=${connectionId}`,
       {
@@ -345,6 +349,43 @@ export class PipecatAdapter implements VoiceConversationAdapter {
           generation: event.generation,
         });
         break;
+      case 'assistant.delta': {
+        const nodeAt = Date.now();
+        // Only identifiers and times are logged, once per turn: never the text.
+        if (event.seq === 1)
+          console.info(
+            `voice-timing turn=${event.turnId} token=${event.tokenAt} emit=${event.emitAt} node=${nodeAt}`,
+          );
+        const timing = {
+          ...(event.seq === undefined ? {} : { seq: event.seq }),
+          ...(event.tokenAt === undefined ? {} : { tokenAt: event.tokenAt }),
+          ...(event.emitAt === undefined ? {} : { emitAt: event.emitAt }),
+        };
+        // Canonical text first (SSE), then the ephemeral relay to the browser.
+        this.emit({
+          type: 'delta',
+          turnId: event.turnId,
+          generation: event.generation,
+          text: event.text,
+        });
+        this.sink?.event({
+          type: 'assistant.delta',
+          generation: event.generation,
+          turnId: event.turnId,
+          text: event.text,
+          ...timing,
+          nodeAt,
+        });
+        break;
+      }
+      case 'assistant.interrupted':
+        this.emit({
+          type: 'interrupted',
+          turnId: event.turnId,
+          generation: event.generation,
+          textComplete: event.textComplete,
+        });
+        break;
       case 'assistant.state':
         this.emit({ type: 'state', state: event.state });
         break;
@@ -370,8 +411,32 @@ export class PipecatAdapter implements VoiceConversationAdapter {
     }
     sink?.closed(reason);
   }
+  get detachPending() {
+    return this.pendingDetach !== null;
+  }
+  /** Closes locally at once, then waits for the service to confirm the connection is gone. */
   async detachMedia() {
     this.closeMedia('detached');
+    if (!this.pendingDetach) return;
+    this.detaching ??= this.confirmDetach().finally(() => (this.detaching = null));
+    await this.detaching;
+  }
+  private async confirmDetach() {
+    const connectionId = this.pendingDetach;
+    if (!connectionId) return;
+    try {
+      await this.call(
+        'POST',
+        `/${this.evaluationId}/media/detach`,
+        { requestId: randomUUID(), generation: this.generation, connectionId },
+        detachAck,
+        this.config.controlTimeoutMs,
+      );
+    } catch (error) {
+      // A service that lost the session holds no media either.
+      if (!(error instanceof ConversationError && error.code === 'CONTINUITY_LOST')) throw error;
+    }
+    if (this.pendingDetach === connectionId) this.pendingDetach = null;
   }
   receivePcm(chunk: Buffer) {
     const socket = this.socket;

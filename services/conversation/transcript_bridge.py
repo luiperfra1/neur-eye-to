@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +18,7 @@ from pipecat.frames.frames import (
     LLMFullResponseStartFrame,
     LLMTextFrame,
     OutputTransportMessageFrame,
+    OutputTransportMessageUrgentFrame,
     TranscriptionFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
@@ -24,7 +26,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
-from context import SessionContext
+from context import AUDIO_INTERRUPTED, RESPONSE_INTERRUPTED, SessionContext
 from session_state import MediaState
 from think_filter import ThinkFilter
 
@@ -52,6 +54,11 @@ class _Emitter(FrameProcessor):
     async def _emit(self, kind: str, **fields: Any) -> None:
         # Sent downstream so it reaches the transport in order with the audio.
         await self.push_frame(OutputTransportMessageFrame(message=self._state.message(kind, **fields)))
+
+    async def _emit_now(self, kind: str, **fields: Any) -> None:
+        """Text-side events: urgent frames skip the TTS and audio queues, so they never wait for
+        synthesis or playback. Audio events (begin/audio/end) keep the ordered, non-urgent path."""
+        await self.push_frame(OutputTransportMessageUrgentFrame(message=self._state.message(kind, **fields)))
 
 
 class ErrorBridge(_Emitter):
@@ -123,9 +130,10 @@ class ContextSync(_Emitter):
 
 
 class AssistantBridge(_Emitter):
-    """Streams deltas and one final message per turn; reasoning never reaches TTS or the client.
+    """Streams deltas and confirms one message per turn; reasoning never reaches TTS or the client.
 
-    The turn id is captured when the response starts, so a later STT result cannot re-label it."""
+    The turn id is captured when the response starts, so a later STT result cannot re-label it.
+    Everything the browser reads as text leaves through `_emit_now`, independent of the TTS queue."""
 
     def __init__(self, state: MediaState, context: SessionContext) -> None:
         super().__init__(state)
@@ -133,23 +141,24 @@ class AssistantBridge(_Emitter):
         self._filter = ThinkFilter()
         self._text: list[str] = []
         self._turn: str | None = None
+        self._seq = 0
 
     def _reset(self) -> None:
         self._filter.reset()
         self._text.clear()
         self._turn = None
+        self._seq = 0
+
+    def _current(self) -> bool:
+        # A response whose turn is no longer the active one (cancelled, superseded) can never grow.
+        return self._turn is not None and self._turn == self._context.active_turn_id
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        received = int(time.time() * 1000)
         await super().process_frame(frame, direction)
         if isinstance(frame, InterruptionFrame):
-            # A generated-but-interrupted answer is not confirmed: neither history nor a final message.
-            pending = self._context.active_turn_id
-            self._context.abandon(pending)
-            self._state.response_turns.clear()
-            self._reset()
+            await self._interrupted()
             await self.push_frame(frame, direction)
-            if pending:
-                await self._emit("assistant.state", state="listening")
             return
         if isinstance(frame, LLMFullResponseStartFrame):
             self._reset()
@@ -157,24 +166,52 @@ class AssistantBridge(_Emitter):
             if self._turn:
                 self._state.response_turns.append(self._turn)
         elif isinstance(frame, LLMTextFrame) and direction == FrameDirection.DOWNSTREAM:
-            if not self._turn:
+            if not self._current():
                 return
             clean = self._filter.feed(frame.text)
             if not clean:
                 return
+            assert self._turn is not None
             self._text.append(clean)
-            await self._emit("assistant.delta", turnId=self._turn, text=clean)
+            self._seq += 1
+            self._state.record(self._turn, "llm_token", self._seq, received)
+            emitted = self._state.record(self._turn, "delta_emit", self._seq)
+            await self._emit_now(
+                "assistant.delta", turnId=self._turn, text=clean, seq=self._seq, tokenAt=received, emitAt=emitted
+            )
             frame = LLMTextFrame(clean)
         elif isinstance(frame, LLMFullResponseEndFrame) and self._turn:
+            current = self._current()
             self._text.append(self._filter.flush())
             final = "".join(self._text).strip()
             turn = self._turn
             self._reset()
-            if final and self._context.commit(turn, final):
-                await self._emit("assistant.final", eventId=f"{turn}:assistant", turnId=turn, text=final)
+            if current and final and self._context.commit(turn, final):
+                self._state.audio_outstanding[turn] = None
+                self._state.record(turn, "final_emit")
+                await self._emit_now("assistant.final", eventId=f"{turn}:assistant", turnId=turn, text=final)
             else:
                 self._context.abandon(turn)
         await self.push_frame(frame, direction)
+
+    async def _interrupted(self) -> None:
+        """Keep what was generated, say which part was cut, and void every pending playback drain."""
+        pending = self._context.active_turn_id
+        turn, partial = self._turn, "".join(self._text).strip()
+        self._state.response_turns.clear()
+        if turn and partial and turn == pending:
+            # Only the text actually produced is kept: nothing is completed on the model's behalf.
+            if self._context.commit(turn, partial, RESPONSE_INTERRUPTED):
+                await self._emit_now("assistant.interrupted", turnId=turn, textComplete=False)
+        else:
+            self._context.abandon(pending)
+        self._reset()
+        cut = self._state.interrupt_audio()
+        for earlier in cut:
+            self._context.mark_interrupted(earlier, AUDIO_INTERRUPTED)
+            await self._emit_now("assistant.interrupted", turnId=earlier, textComplete=True)
+        if pending:
+            await self._emit_now("assistant.state", state="listening")
 
 
 class PlaybackBridge(_Emitter):

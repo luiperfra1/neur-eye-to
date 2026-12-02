@@ -13,9 +13,10 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from config import Settings, load_settings
+from logging_setup import configure_logging
 from context import SessionContext
 from pipeline import Engine, PipecatEngine, PipelineBuildError
-from schemas import OPAQUE_ID, Control, CreateSession, Turn
+from schemas import OPAQUE_ID, DetachMedia, Control, CreateSession, Turn
 from session_manager import ServiceError, SessionManager
 
 
@@ -26,6 +27,7 @@ def _authorized(header: str | None, token: str) -> bool:
 
 
 def create_app(settings: Settings | None = None, engine: Engine | None = None, prepare: bool = True) -> FastAPI:
+    configure_logging()
     settings = settings or load_settings()
     manager = SessionManager(settings, engine or PipecatEngine(settings))
 
@@ -72,6 +74,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
     @app.post("/internal/sessions/{evaluation_id}/controls")
     async def control(evaluation_id: str, body: Control) -> dict[str, Any]:
         return await manager.control(evaluation_id, body)
+
+    @app.post("/internal/sessions/{evaluation_id}/media/detach")
+    async def detach(evaluation_id: str, body: DetachMedia) -> dict[str, Any]:
+        return await manager.detach_media(evaluation_id, body)
 
     @app.post("/internal/sessions/{evaluation_id}/turns")
     async def turn(evaluation_id: str, body: Turn) -> dict[str, Any]:

@@ -4180,3 +4180,11 @@ tbody tr:hover {
     flex: 1;
   }
 }
+
+.message-flag {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  font-style: italic;
+  opacity: 0.75;
+}

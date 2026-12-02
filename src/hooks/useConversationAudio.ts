@@ -252,6 +252,17 @@ export function useConversationAudio(
           case 'assistant.delta':
             if (typeof message.turnId === 'string' && typeof message.text === 'string') {
               const { turnId, text } = message;
+              // Timing only: identifiers and times, never the text.
+              performance.mark('voice.delta', {
+                detail: {
+                  turnId,
+                  seq: message.seq,
+                  tokenAt: message.tokenAt,
+                  emitAt: message.emitAt,
+                  nodeAt: message.nodeAt,
+                  browserAt: Date.now(),
+                },
+              });
               setPartial((prev) => ({
                 turnId,
                 text: prev?.turnId === turnId ? prev.text + text : text,
@@ -266,7 +277,6 @@ export function useConversationAudio(
             break;
           case 'playback.clear':
             run.playback?.clear(typeof utteranceId === 'string' ? utteranceId : undefined);
-            setPartial(null);
             break;
         }
       };

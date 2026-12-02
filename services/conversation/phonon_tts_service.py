@@ -8,6 +8,9 @@ import threading
 from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
+from pipecat.services.settings import TTSSettings
+from pipecat.transcriptions.language import Language
+
 import numpy as np
 from loguru import logger
 from pipecat.frames.frames import ErrorFrame, Frame, TTSAudioRawFrame
@@ -39,7 +42,15 @@ class PhononTTSService(TTSService):
         **kwargs: Any,
     ) -> None:
         super().__init__(
-            sample_rate=sample_rate, push_start_frame=True, push_stop_frames=True, **kwargs
+            settings=TTSSettings(
+                model="phonon",
+                voice=None,
+                language=Language.ES,
+            ),
+            sample_rate=sample_rate,
+            push_start_frame=True,
+            push_stop_frames=True,
+            **kwargs,
         )
         # The loaded ptts.TTS is injected so reconnections never reload the model.
         self._engine = engine

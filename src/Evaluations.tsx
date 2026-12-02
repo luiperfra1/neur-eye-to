@@ -541,6 +541,15 @@ export function ActiveEvaluation({
                     {m.role === 'assistant' ? assistantName : (patient?.alias ?? 'Paciente')}
                   </strong>
                   <div className="bubble">{m.text}</div>
+                  {m.role === 'assistant' && m.status === 'interrupted' ? (
+                    <span className="message-flag" data-testid="message-interrupted">
+                      Respuesta interrumpida
+                    </span>
+                  ) : m.audioInterrupted ? (
+                    <span className="message-flag" data-testid="audio-interrupted">
+                      Audio interrumpido
+                    </span>
+                  ) : null}
                   <time>
                     {new Intl.DateTimeFormat('es-ES', {
                       hour: '2-digit',

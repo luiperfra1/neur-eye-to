@@ -74,12 +74,13 @@ test('activation, reception, playback, final over SSE, barge-in, pause, resume a
     deltas: ['Hola, ', 'soy el asistente'],
     final: 'Hola, soy el asistente ficticio.',
   });
-  await expect(page.getByTestId('assistant-partial')).toContainText('Hola, soy el asistente');
+  // The streamed text lives in the chat message of the turn, not in an overlay.
+  await expect(page.getByText('Hola, soy el asistente', { exact: true })).toBeVisible();
   await expect(page.getByTestId('voice-playback')).toHaveText('Reproduciendo respuesta');
   await expect(live(page)).toBeVisible();
   await first;
   await expect(page.getByText('Hola, soy el asistente ficticio.', { exact: true })).toHaveCount(1);
-  await expect(page.getByTestId('assistant-partial')).toHaveCount(0);
+  await expect(page.getByText('Hola, soy el asistente', { exact: true })).toHaveCount(0);
   // playback.end is not the end of the sound: drained only follows the last audible node.
   expect(service.drained).toEqual([]);
   await expect

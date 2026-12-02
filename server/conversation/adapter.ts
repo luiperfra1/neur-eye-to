@@ -12,6 +12,13 @@ export type AdapterEvent =
       text: string;
       confidence?: number;
     }
+  | {
+      type: 'delta';
+      turnId: string;
+      generation: number;
+      text: string;
+    }
+  | { type: 'interrupted'; turnId: string; generation: number; textComplete: boolean }
   | { type: 'error'; code: string };
 export interface ConversationAdapter {
   /** Real adapters prepare heavy resources; Sessions then does not block the HTTP start on them. */
@@ -28,7 +35,16 @@ export type AdapterFactory = () => ConversationAdapter;
 
 /** Ephemeral media events relayed to the browser. They are never persisted or published over SSE. */
 export type MediaEvent =
-  | { type: 'assistant.delta'; generation: number; turnId: string; text: string }
+  | {
+      type: 'assistant.delta';
+      generation: number;
+      turnId: string;
+      text: string;
+      seq?: number;
+      tokenAt?: number;
+      emitAt?: number;
+      nodeAt: number;
+    }
   | { type: 'playback.begin'; generation: number; turnId: string; utteranceId: string }
   | { type: 'playback.end'; generation: number; turnId: string; utteranceId: string }
   | { type: 'playback.clear'; generation: number; utteranceId?: string };
@@ -42,7 +58,9 @@ export interface VoiceConversationAdapter extends ConversationAdapter {
   readonly voice: true;
   readonly generation: number;
   attachMedia(sink: MediaSink): Promise<void>;
+  /** Resolves only when the remote service confirmed the media connection was released. */
   detachMedia(): Promise<void>;
+  readonly detachPending?: boolean;
   receivePcm(chunk: Buffer): void;
   playbackDrained(utteranceId: string, generation: number): void;
 }

@@ -30,7 +30,9 @@ test('config validation', () => {
 });
 
 // Minimal stand-in for the private Python service.
-async function fakePython(opts: { dropAcks?: boolean; readyMode?: 'ok' | 'never' | 'wrong-id' } = {}) {
+async function fakePython(
+  opts: { dropAcks?: boolean; readyMode?: 'ok' | 'never' | 'wrong-id'; initDelayMs?: number; dropDetach?: boolean } = {},
+) {
   const calls: { path: string; body: any; auth?: string }[] = [];
   const sockets: WebSocket[] = [];
   let known = true;
@@ -42,8 +44,14 @@ async function fakePython(opts: { dropAcks?: boolean; readyMode?: 'ok' | 'never'
       calls.push({ path: req.url!, body, auth: req.headers.authorization });
       res.setHeader('Content-Type', 'application/json');
       if (!known) return res.writeHead(404).end(JSON.stringify({ code: 'CONTINUITY_LOST' }));
-      if (req.url === '/internal/sessions')
-        return res.end(JSON.stringify({ ready: true, generation: body.generation }));
+      if (req.url === '/internal/sessions') {
+        const reply = () => res.end(JSON.stringify({ ready: true, generation: body.generation }));
+        return opts.initDelayMs ? void setTimeout(reply, opts.initDelayMs) : reply();
+      }
+      if (req.url!.endsWith('/media/detach')) {
+        if (opts.dropDetach) return res.writeHead(500).end(JSON.stringify({ code: 'BROKEN' }));
+        return res.end(JSON.stringify({ ...body, ack: true }));
+      }
       if (req.url!.endsWith('/controls')) {
         if (opts.dropAcks) return res.writeHead(500).end(JSON.stringify({ code: 'BROKEN' }));
         return res.end(JSON.stringify({ ...body, ack: true }));
@@ -85,7 +93,7 @@ async function fakePython(opts: { dropAcks?: boolean; readyMode?: 'ok' | 'never'
 async function boot(
   py: { url: string },
   storeTranscript = false,
-  opts: { env?: Record<string, string>; checkIntervalMs?: number } = {},
+  opts: { env?: Record<string, string>; checkIntervalMs?: number; early?: boolean } = {},
 ) {
   const store = new Store(':memory:');
   const config = loadConversationConfig({
@@ -136,13 +144,31 @@ async function boot(
     new WebSocket(`ws://127.0.0.1:${port}/api/evaluations/${evaluation.id}/audio`, {
       headers: { Origin: origin, ...(withCookie ? { Cookie: cookie } : {}) },
     });
+  // Readiness is observed (the adapter reports captureState=ready), never assumed with a sleep.
+  const ready = async (deadlineMs = 5000) => {
+    const end = Date.now() + deadlineMs;
+    for (;;) {
+      const e = await (await request(`/evaluations/${evaluation.id}`)).json();
+      if (e.captureState === 'ready') return;
+      if (Date.now() > end) throw new Error('adapter never became ready');
+      await wait(10);
+    }
+  };
+  if (!opts.early) await ready();
   const close = async () => {
     gateway.close();
     await sessions.shutdown();
     server.close();
     server.closeAllConnections();
   };
-  return { store, request, evaluation, ws, close, port, cookie: () => cookie };
+  return { store, sessions, request, evaluation, ws, close, port, ready, cookie: () => cookie };
+}
+async function until(check: () => boolean, deadlineMs = 5000) {
+  const end = Date.now() + deadlineMs;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('condition not met before the deadline');
+    await wait(10);
+  }
 }
 const outcome = (ws: WebSocket) =>
   new Promise<string>((resolve) => {
@@ -155,7 +181,6 @@ test('text turn uses the private service with bearer auth and stores each messag
   const py = await fakePython();
   const t = await boot(py);
   try {
-    await wait(100);
     assert.equal(py.calls[0]!.auth, `Bearer ${TOKEN}`);
     const sent = await t.request(`/evaluations/${t.evaluation.id}/messages`, 'POST', { text: 'Hola' });
     assert.equal(sent.status, 200);
@@ -186,15 +211,12 @@ test('voice: one lease, relays events, one patient transcript, drops stale gener
   const py = await fakePython();
   const t = await boot(py);
   try {
-    await wait(100);
-    const lease = await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' });
-    assert.equal(lease.status, 200);
-    const { generation } = await lease.json();
+    const generation = await enable(t);
     const ws = t.ws();
     const frames: any[] = [];
     ws.on('message', (d, bin) => !bin && frames.push(JSON.parse(d.toString())));
     assert.equal(await outcome(ws), 'open');
-    await wait(150);
+    await until(() => py.sockets.length > 0);
     const internal = py.sockets[0]!;
     const base = { version: 1, generation };
     const event = (e: object) => internal.send(JSON.stringify({ ...base, ...e }));
@@ -224,13 +246,12 @@ test('invalid internal event and odd PCM are rejected', async () => {
   const py = await fakePython();
   const t = await boot(py);
   try {
-    await wait(100);
-    const { generation } = await (await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' })).json();
+    const generation = await enable(t);
     const ws = t.ws();
     const errors: string[] = [];
     ws.on('message', (d, bin) => !bin && errors.push(d.toString()));
     await outcome(ws);
-    await wait(150);
+    await until(() => py.sockets.length > 0);
     ws.send(Buffer.alloc(3)); // odd length
     await wait(100);
     assert.ok(errors.some((m) => m.includes('media.error')) || ws.readyState !== WebSocket.OPEN);
@@ -248,7 +269,6 @@ test('storeTranscript=false keeps nothing in the database', async () => {
   const py = await fakePython();
   const t = await boot(py);
   try {
-    await wait(100);
     await t.request(`/evaluations/${t.evaluation.id}/messages`, 'POST', { text: 'privado' });
     await wait(200);
     assert.deepEqual(t.store.evaluation(t.evaluation.id).messages, []);
@@ -262,7 +282,6 @@ test('lost service continuity is reported on reconnect and the evaluation is not
   const py = await fakePython();
   const t = await boot(py);
   try {
-    await wait(100);
     py.forget();
     await t.request(`/evaluations/${t.evaluation.id}/control`, 'POST', { action: 'pause' }).catch(() => {});
     const r = await t.request(`/evaluations/${t.evaluation.id}/control`, 'POST', { action: 'resume' });
@@ -290,9 +309,14 @@ const closed = (ws: WebSocket) =>
   new Promise<void>((resolve) =>
     ws.readyState === WebSocket.CLOSED ? resolve() : ws.once('close', () => resolve()),
   );
-const enable = async (t: Awaited<ReturnType<typeof boot>>) =>
-  (await (await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' })).json())
-    .generation as number;
+async function enable(t: Awaited<ReturnType<typeof boot>>) {
+  const r = await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' });
+  assert.equal(r.status, 200);
+  const lease = await r.json();
+  assert.equal(typeof lease.generation, 'number');
+  assert.equal(typeof lease.path, 'string');
+  return lease.generation as number;
+}
 
 test('the private ready (with connection id) precedes the public one', async () => {
   const py = await fakePython();
@@ -406,6 +430,114 @@ test('losing the event stream stops audio and pauses the evaluation', async () =
     await gone;
     while (!py.calls.some((c) => c.path.endsWith('/controls') && c.body.action === 'pause'))
       await wait(10);
+    await until(() => (t.sessions.get(t.evaluation.id) as any).status === 'paused');
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('enabling media before the adapter is ready never yields a public ready', async () => {
+  const py = await fakePython({ initDelayMs: 400 });
+  const t = await boot(py, false, { early: true });
+  try {
+    const e = await (await t.request(`/evaluations/${t.evaluation.id}`)).json();
+    assert.notEqual(e.captureState, 'ready');
+    const r = await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' });
+    if (r.status === 200) {
+      const ws = t.ws();
+      const messages: any[] = [];
+      ws.on('message', (d, bin) => !bin && messages.push(JSON.parse(d.toString())));
+      await closed(ws).catch(() => {});
+      assert.ok(!messages.some((m) => m.type === 'media.ready'));
+    } else {
+      assert.ok(r.status >= 400);
+    }
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('disable waits for the remote detach confirmation and re-enable reuses the same service session', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    for (let round = 0; round < 2; round++) {
+      await enable(t);
+      const ws = t.ws();
+      await outcome(ws);
+      await once(ws, (m) => m.type === 'media.ready');
+      const r = await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'disable' });
+      assert.equal(r.status, 200);
+      // The 200 means the service already confirmed: the call is on record.
+      assert.equal(py.calls.filter((c) => c.path.endsWith('/media/detach')).length, round + 1);
+    }
+    assert.equal(py.calls.filter((c) => c.path === '/internal/sessions').length, 1);
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('an unconfirmed detach fails the disable and blocks re-enable until it is confirmed', async () => {
+  const py = await fakePython({ dropDetach: true });
+  const t = await boot(py);
+  try {
+    await enable(t);
+    const ws = t.ws();
+    await outcome(ws);
+    await once(ws, (m) => m.type === 'media.ready');
+    const off = await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'disable' });
+    assert.equal(off.status, 502);
+    const again = await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' });
+    assert.equal(again.status, 409);
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('streaming: one stable message per turn, final confirms it, interruptions are marked, late events ignored', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    const generation = await enable(t);
+    const ws = t.ws();
+    assert.equal(await outcome(ws), 'open');
+    await until(() => py.sockets.length > 0);
+    const internal = py.sockets[0]!;
+    const send = (e: object) => internal.send(JSON.stringify({ version: 1, generation, ...e }));
+    const messages = async () =>
+      (await (await t.request(`/evaluations/${t.evaluation.id}`)).json()).messages as any[];
+
+    // Turn A: two deltas, then a partial interruption.
+    send({ type: 'patient.transcript', eventId: 'a:patient', turnId: 'a', text: 'hola' });
+    send({ type: 'assistant.delta', turnId: 'a', text: 'Uno, ', seq: 1, tokenAt: 1, emitAt: 2 });
+    send({ type: 'assistant.delta', turnId: 'a', text: 'dos', seq: 2, tokenAt: 3, emitAt: 4 });
+    await until(() => true);
+    await wait(150);
+    let m = (await messages()).filter((x) => x.role === 'assistant');
+    assert.deepEqual(m.map((x) => [x.turnId, x.text, x.status]), [['a', 'Uno, dos', 'streaming']]);
+    send({ type: 'assistant.interrupted', turnId: 'a', textComplete: false });
+    send({ type: 'assistant.delta', turnId: 'a', text: ' tres', seq: 3 }); // late: must not grow
+    await wait(150);
+    m = (await messages()).filter((x) => x.role === 'assistant');
+    assert.deepEqual(m.map((x) => [x.text, x.status]), [['Uno, dos', 'interrupted']]);
+
+    // Turn B: final confirms the same message; a later audio interruption keeps the full text.
+    send({ type: 'patient.transcript', eventId: 'b:patient', turnId: 'b', text: 'otra' });
+    send({ type: 'assistant.delta', turnId: 'b', text: 'Hola', seq: 1 });
+    send({ type: 'assistant.final', eventId: 'b:assistant', turnId: 'b', text: 'Hola mundo.' });
+    send({ type: 'assistant.interrupted', turnId: 'b', textComplete: true });
+    send({ type: 'assistant.delta', turnId: 'a', text: 'zombi', seq: 9 }); // old turn
+    send({ type: 'playback.clear', generation });
+    await wait(200);
+    m = (await messages()).filter((x) => x.role === 'assistant');
+    assert.deepEqual(
+      m.map((x) => [x.turnId, x.text, x.status, Boolean(x.audioInterrupted)]),
+      [['a', 'Uno, dos', 'interrupted', false], ['b', 'Hola mundo.', 'complete', true]],
+    );
   } finally {
     await t.close();
     py.close();

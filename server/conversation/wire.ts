@@ -52,6 +52,19 @@ export const internalEvent = z.discriminatedUnion('type', [
       type: z.literal('assistant.delta'),
       turnId: opaqueId,
       text: z.string().max(2000),
+      // Timing metadata (identifiers and epoch milliseconds, never content).
+      seq: z.number().int().min(0).max(1_000_000).optional(),
+      tokenAt: z.number().int().min(0).optional(),
+      emitAt: z.number().int().min(0).optional(),
+    })
+    .strict(),
+  // The text of this turn stops here (or only its audio was cut when textComplete is true).
+  z
+    .object({
+      ...base,
+      type: z.literal('assistant.interrupted'),
+      turnId: opaqueId,
+      textComplete: z.boolean(),
     })
     .strict(),
   z
@@ -95,7 +108,16 @@ export type ClientMessage = z.infer<typeof clientMessage>;
 export type PublicMessage =
   | { type: 'media.ready'; generation: number; inputRate: number; outputRate: number }
   | { type: 'media.error'; generation: number; code: string }
-  | { type: 'assistant.delta'; generation: number; turnId: string; text: string }
+  | {
+      type: 'assistant.delta';
+      generation: number;
+      turnId: string;
+      text: string;
+      seq?: number;
+      tokenAt?: number;
+      emitAt?: number;
+      nodeAt: number;
+    }
   | { type: 'playback.begin'; generation: number; turnId: string; utteranceId: string }
   | { type: 'playback.end'; generation: number; turnId: string; utteranceId: string }
   | { type: 'playback.clear'; generation: number; utteranceId?: string };
@@ -109,6 +131,9 @@ export const controlAck = z
     action: z.enum(['pause', 'resume', 'stop', 'interrupt-output']),
     ack: z.literal(true),
   })
+  .strict();
+export const detachAck = z
+  .object({ requestId: opaqueId, generation, connectionId: opaqueId, ack: z.literal(true) })
   .strict();
 export const turnResult = z.union([
   z.object({ requestId: opaqueId, turnId: opaqueId, generation, text: text.min(1) }).strict(),

@@ -44,6 +44,12 @@ class Control(Strict):
     action: Literal["pause", "resume", "stop", "interrupt-output"]
 
 
+class DetachMedia(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    connectionId: str = Field(pattern=OPAQUE_ID)
+
+
 class Turn(Strict):
     requestId: str = Field(pattern=OPAQUE_ID)
     turnId: str = Field(pattern=OPAQUE_ID)

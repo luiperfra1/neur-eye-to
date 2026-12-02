@@ -13,12 +13,27 @@ from typing import Any
 from session_state import MediaState
 
 
+# What is known about how an assistant reply reached the person (generated text is not heard audio).
+TEXT = "text"  # served as written text: nothing to confirm
+UNCONFIRMED = "spoken-unconfirmed"  # voice reply, playback not confirmed (yet)
+HEARD = "heard"  # the browser confirmed the whole audio was played
+AUDIO_INTERRUPTED = "audio-interrupted"  # complete text, audio cut before the end
+RESPONSE_INTERRUPTED = "response-interrupted"  # generation itself was cut: the text is partial
+
+DELIVERY_NOTES = {
+    UNCONFIRMED: "[Nota técnica: la reproducción de audio de esta respuesta aún no está confirmada.]",
+    AUDIO_INTERRUPTED: "[Nota técnica: esta respuesta se generó completa, pero su audio se interrumpió; "
+    "la persona puede no haberla oído entera.]",
+    RESPONSE_INTERRUPTED: "[Nota técnica: respuesta interrumpida; el texto termina donde se cortó y no se completó.]",
+}
+
+
 @dataclass
 class DialogTurn:
     turn_id: str
     user: str
     assistant: str
-    heard: bool = False  # generated and committed vs. confirmed played by the browser
+    delivery: str = UNCONFIRMED
 
 
 @dataclass
@@ -58,7 +73,8 @@ class Conversation:
         messages: list[dict[str, str]] = [{"role": "system", "content": self._system}]
         for turn in self.turns[-keep:]:
             messages.append({"role": "user", "content": turn.user})
-            messages.append({"role": "assistant", "content": turn.assistant})
+            note = DELIVERY_NOTES.get(turn.delivery)
+            messages.append({"role": "assistant", "content": f"{turn.assistant}\n{note}" if note else turn.assistant})
         if candidate is not None:
             messages.append({"role": "user", "content": candidate})
         return messages
@@ -122,12 +138,12 @@ class SessionContext:
         s.active = ActiveTurn(turn_id, turn_id, s.generation, user_text, "voice")
         return s.conversation.view(user_text)
 
-    def commit(self, turn_id: str, assistant_text: str) -> bool:
+    def commit(self, turn_id: str, assistant_text: str, delivery: str = UNCONFIRMED) -> bool:
         s = self._s
         active = s.active
         if not self.alive or active is None or active.turn_id != turn_id or not assistant_text:
             return False
-        s.conversation.turns.append(DialogTurn(turn_id, active.user_text, assistant_text))
+        s.conversation.turns.append(DialogTurn(turn_id, active.user_text, assistant_text, delivery))
         s.active = None
         return True
 
@@ -137,9 +153,16 @@ class SessionContext:
             self._s.active = None
 
     def mark_heard(self, turn_id: str) -> None:
+        self._set_delivery(turn_id, HEARD, only_from=UNCONFIRMED)
+
+    def mark_interrupted(self, turn_id: str, delivery: str) -> None:
+        self._set_delivery(turn_id, delivery, only_from=UNCONFIRMED)
+
+    def _set_delivery(self, turn_id: str, delivery: str, only_from: str) -> None:
         for turn in reversed(self._s.conversation.turns):
             if turn.turn_id == turn_id:
-                turn.heard = True
+                if turn.delivery == only_from:
+                    turn.delivery = delivery
                 return
 
 

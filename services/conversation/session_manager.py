@@ -14,7 +14,7 @@ from loguru import logger
 from config import Settings
 from context import ActiveTurn, DialogTurn, Replay, Session, SessionContext, Tombstone, remember
 from pipeline import Engine, EngineStopError, NotSupportedError
-from schemas import Control, CreateSession, Turn
+from schemas import DetachMedia, Control, CreateSession, Turn
 from session_state import MediaState
 
 TOMBSTONE_TTL_SECS = 300.0
@@ -28,12 +28,52 @@ class ServiceError(Exception):
         self.code = code
 
 
+MODES = ("simulation", "clinical")
+SESSION_STATUSES = ("active",)
+
+SIMULATION_CONTEXT = (
+    "La sesión actual es una demostración técnica de conversación por voz, iniciada desde la aplicación. "
+    "Puedes saludar, mantener una conversación breve y natural en español y comprobar que la persona te oye "
+    "y puedes comprenderla. La ausencia de protocolo clínico es esperada y no bloquea esta demostración. "
+    "No solicites repetidamente autorización clínica ni preguntes si puedes iniciar la demostración. "
+    "No administres escalas, puntúes ni produzcas conclusiones clínicas. "
+    "No inventes síntomas ni confundas adaptaciones o dificultades motoras con una urgencia."
+)
+CLINICAL_CONTEXT = (
+    "La sesión actual es una evaluación clínica supervisada por la terapeuta. "
+    "Solo puedes administrar el protocolo aprobado incluido en esta configuración."
+)
+CLINICAL_BLOCKED_CONTEXT = (
+    "La sesión actual es una evaluación clínica, pero no hay un protocolo aprobado y completo configurado. "
+    "No administres, puntúes ni inventes preguntas de ninguna escala: indica que falta el protocolo "
+    "y solicita a la terapeuta que lo configure."
+)
+
+
+def trusted_context(bundle: Any) -> str:
+    """Mode and status come only from the Node-built bundle (never from a transcript) and are validated."""
+    protocol = bundle.protocol
+    mode = protocol.get("mode", "clinical")  # a missing mode is never treated as a demonstration
+    if mode not in MODES:
+        raise ServiceError(422, "INVALID_PROMPT_MODE")
+    status = bundle.session.get("status", "active")
+    if status not in SESSION_STATUSES:
+        raise ServiceError(422, "INVALID_SESSION_STATE")
+    header = f"Contexto técnico confiable: modo={mode}; estado={status}."
+    if mode == "simulation":
+        return f"{header}\n{SIMULATION_CONTEXT}"
+    content = protocol.get("content")
+    complete = bool(protocol.get("id")) and isinstance(content, str) and bool(content.strip())
+    return f"{header}\n{CLINICAL_CONTEXT if complete else CLINICAL_BLOCKED_CONTEXT}"
+
+
 def build_system(bundle: Any) -> str:
     """Prompt comes only from the Node bundle: instructions plus authorized context."""
     parts = [module.content for module in bundle.instructions]
     ctx = bundle.authorizedContext
     if ctx.difficulties or ctx.adaptations:
         parts.append("Contexto autorizado:\n" + "\n".join(ctx.difficulties + ctx.adaptations))
+    parts.append(trusted_context(bundle))
     return "\n\n".join(parts)
 
 
@@ -123,10 +163,11 @@ class SessionManager:
             raise ServiceError(409, "BUSY")
         if current:
             return {"ready": True, "generation": current.generation}
+        system = build_system(body.promptBundle)  # validates mode/status before any state exists
         self.session = Session(
             body.evaluationId,
             body.generation,
-            build_system(body.promptBundle),
+            system,
             self.settings.max_context_messages,
         )
         return {"ready": True, "generation": body.generation}
@@ -150,9 +191,25 @@ class SessionManager:
 
     def close_media(self, s: Session, state: MediaState) -> None:
         if s.media is state:
+            state.closed.set()
             s.media = None
             if s.active is not None and s.active.source == "voice":
                 s.active = None  # a turn whose pipeline is gone can never be completed
+
+    async def detach_media(self, evaluation_id: str, body: DetachMedia) -> dict[str, Any]:
+        """Tear down ONE media connection and prove it. The conversation itself is untouched."""
+        s = self.get(evaluation_id)
+        state = s.media
+        if state is not None and state.connection_id == body.connectionId:
+            state.cancelled = True
+            try:
+                await self.engine.cancel()
+                await asyncio.wait_for(state.closed.wait(), self.settings.cancel_timeout_secs)
+            except (EngineStopError, asyncio.TimeoutError):
+                self.mark_unhealthy()
+                raise ServiceError(503, "CANCEL_FAILED") from None
+        # Another (or no) connection owns the media now: nothing of the requested one is left.
+        return {"requestId": body.requestId, "generation": s.generation, "connectionId": body.connectionId, "ack": True}
 
     # --- controls ---------------------------------------------------------------------------
 
@@ -323,7 +380,7 @@ class SessionManager:
             s.active = None
             if not text:
                 raise ServiceError(502, "EMPTY_RESPONSE")
-            s.conversation.turns.append(DialogTurn(active.turn_id, active.user_text, text, heard=True))
+            s.conversation.turns.append(DialogTurn(active.turn_id, active.user_text, text, delivery="text"))
             result = {
                 "requestId": active.request_id,
                 "turnId": active.turn_id,

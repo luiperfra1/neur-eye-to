@@ -50,12 +50,17 @@ export type AssistantState =
 export type ConversationMode = 'mock' | 'pipecat';
 export type CaptureState = 'off' | 'ready' | 'on' | 'error';
 export type PlaybackState = 'idle' | 'playing';
+export type MessageStatus = 'streaming' | 'complete' | 'interrupted';
 export type Message = {
   id: string;
   role: 'assistant' | 'patient';
   text: string;
   at: string;
   turnId?: string;
+  /** Assistant replies only. Absent means a plain, complete text message. */
+  status?: MessageStatus;
+  /** The text is complete but its audio was cut before the browser confirmed it was played. */
+  audioInterrupted?: boolean;
 };
 export type Scale = {
   id: string;

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+import uuid
 from collections import deque
 from collections.abc import Callable
 from typing import Any
@@ -22,19 +24,26 @@ class MediaState:
         self._finished: dict[str, str] = {}  # finished utterance -> turn, awaiting its single drain
         self.segment_open = False  # owned by the single ordered writer
         self.on_heard: Callable[[str], None] | None = None
+        self.cancelled = False  # set before any teardown so a half-built pipeline never starts
+        self.closed = asyncio.Event()  # set when the media connection is fully released
         self.ready = False  # set when the pipeline started and media.ready was queued
         self._clears: dict[str, asyncio.Event] = {}
-        self._turns = 0
-        self._utterances = 0
+        # Turns whose text is final but whose audio the browser has not confirmed as fully played.
+        self.audio_outstanding: dict[str, None] = {}
+        # (turn id, stage, seq, epoch ms): identifiers and times only, never content.
+        self.timings: deque[tuple[str, str, int, int]] = deque(maxlen=1024)
+
+    def record(self, turn_id: str, stage: str, seq: int = 0, at_ms: int | None = None) -> int:
+        at = int(time.time() * 1000) if at_ms is None else at_ms
+        self.timings.append((turn_id, stage, seq, at))
+        return at
 
     def new_turn(self) -> str:
-        self._turns += 1
-        self.current_turn_id = f"{self.evaluation_id[:8]}-g{self.generation}-t{self._turns}"
+        self.current_turn_id = f"t-{uuid.uuid4().hex}"
         return self.current_turn_id
 
     def new_utterance(self, turn_id: str) -> str:
-        self._utterances += 1
-        self.current_utterance = f"u{self.generation}-{self._utterances}"
+        self.current_utterance = f"u-{uuid.uuid4().hex}"
         self.utterance_turn[self.current_utterance] = turn_id
         if len(self.utterance_turn) > 32:
             self.utterance_turn.pop(next(iter(self.utterance_turn)))
@@ -57,9 +66,17 @@ class MediaState:
         if turn is None:
             return False
         self.last_drained = utterance_id
+        self.audio_outstanding.pop(turn, None)
         if self.on_heard:
             self.on_heard(turn)
         return True
+
+    def interrupt_audio(self) -> list[str]:
+        """An interruption voids every pending drain and returns the turns whose audio was cut."""
+        self._finished.clear()
+        turns = list(self.audio_outstanding)
+        self.audio_outstanding.clear()
+        return turns
 
     def arm_clear(self, nonce: str) -> asyncio.Event:
         event = self._clears[nonce] = asyncio.Event()

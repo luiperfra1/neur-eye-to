@@ -30,7 +30,13 @@ type Runtime = {
   activeTurnId: string | null;
   seen: Map<string, true>;
   mediaCloser: ((reason: string) => void) | null;
+  /** Voice replies whose text is final but whose audio the browser has not confirmed as played. */
+  audioPending: Set<string>;
+  streamTimer: ReturnType<typeof setTimeout> | null;
 };
+// Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
+const STREAM_PUBLISH_MS = 40;
+const MAX_MESSAGE_CHARS = 8000;
 const SEEN_LIMIT = 500;
 type PatientTranscript = Extract<AdapterEvent, { type: 'patient-transcript' }>;
 export class Sessions {
@@ -43,6 +49,7 @@ export class Sessions {
     // An adapter cannot survive process restart. Never silently resume an assessment.
     for (const e of store.evaluations().filter((e) => !terminal(e.status))) {
       e.status = 'interrupted';
+      for (const m of e.messages) if (m.status === 'streaming') m.status = 'interrupted';
       e.assistantState = 'ended';
       e.endedAt = new Date().toISOString();
       e.revision++;
@@ -62,12 +69,15 @@ export class Sessions {
         (runtime?.tick ? Math.max(0, Math.floor((Date.now() - runtime.tick) / 1000)) : 0),
     });
   }
-  private publish(runtime: Runtime) {
+  private publish(runtime: Runtime, persist = true) {
+    if (runtime.streamTimer) clearTimeout(runtime.streamTimer);
+    runtime.streamTimer = null;
     runtime.evaluation.revision++;
-    this.store.saveEvaluation({
-      ...runtime.evaluation,
-      durationSeconds: this.get(runtime.evaluation.id).durationSeconds,
-    });
+    if (persist)
+      this.store.saveEvaluation({
+        ...runtime.evaluation,
+        durationSeconds: this.get(runtime.evaluation.id).durationSeconds,
+      });
     for (const fn of runtime.subscribers) fn(this.get(runtime.evaluation.id));
   }
   private captureTime(runtime: Runtime) {
@@ -132,6 +142,8 @@ export class Sessions {
       activeTurnId: null,
       seen: new Map(),
       mediaCloser: null,
+      audioPending: new Set(),
+      streamTimer: null,
     };
     this.running.set(id, runtime);
     runtime.disconnectTimer = setTimeout(() => {
@@ -172,13 +184,21 @@ export class Sessions {
     };
   }
   /** Explicit «disable»: closes the media channel but keeps the evaluation running. */
-  detachMedia(id: string) {
+  async detachMedia(id: string) {
     const runtime = this.running.get(id);
     if (!runtime) return;
     const closer = runtime.mediaCloser;
     runtime.mediaCloser = null;
     closer?.('disabled');
+    const cut = this.cutPlayback(runtime);
     this.setMediaState(id, { captureState: 'ready', playbackState: 'idle' });
+    if (cut) this.publish(runtime);
+    if (!isVoiceAdapter(runtime.adapter)) return;
+    try {
+      await runtime.adapter.detachMedia();
+    } catch {
+      throw new AppError(502, 'No se pudo confirmar el cierre de la voz. Inténtalo de nuevo.');
+    }
   }
   hasMedia(id: string) {
     return Boolean(this.running.get(id)?.mediaCloser);
@@ -195,9 +215,70 @@ export class Sessions {
     Object.assign(e, patch);
     this.publish(runtime);
   }
+  /** The browser confirmed it played this reply to the end. */
+  audioDelivered(id: string, turnId: string) {
+    this.running.get(id)?.audioPending.delete(turnId);
+  }
+  /** Closing the media channel cuts whatever was still being generated or played: it is marked, never erased. */
+  private cutPlayback(runtime: Runtime): boolean {
+    let changed = false;
+    for (const m of runtime.evaluation.messages) {
+      if (m.role !== 'assistant') continue;
+      if (m.status === 'streaming') {
+        m.status = 'interrupted';
+        changed = true;
+      } else if (m.turnId && runtime.audioPending.has(m.turnId) && !m.audioInterrupted) {
+        m.audioInterrupted = true;
+        changed = true;
+      }
+    }
+    runtime.audioPending.clear();
+    return changed;
+  }
+  private assistantMessage(runtime: Runtime, turnId: string) {
+    return runtime.evaluation.messages.find((m) => m.role === 'assistant' && m.turnId === turnId);
+  }
+  private onDelta(runtime: Runtime, event: Extract<AdapterEvent, { type: 'delta' }>) {
+    if (this.stale(runtime, event.generation) || event.turnId !== runtime.activeTurnId) return;
+    const current = this.assistantMessage(runtime, event.turnId);
+    // A reply that was completed or interrupted can never grow again, whatever arrives late.
+    if (current && current.status !== 'streaming') return;
+    if ((current?.text.length ?? 0) + event.text.length > MAX_MESSAGE_CHARS) return;
+    if (current) current.text += event.text;
+    else {
+      if (runtime.evaluation.messages.length >= 200) return;
+      runtime.evaluation.messages.push({
+        id: randomUUID(),
+        role: 'assistant',
+        text: event.text,
+        at: new Date().toISOString(),
+        turnId: event.turnId,
+        status: 'streaming',
+      });
+    }
+    runtime.evaluation.assistantState = 'processing';
+    // SSE snapshots are coalesced; the database is only written on non-delta changes.
+    runtime.streamTimer ??= setTimeout(() => {
+      runtime.streamTimer = null;
+      if (this.running.get(runtime.evaluation.id) === runtime && !terminal(runtime.evaluation.status))
+        this.publish(runtime, false);
+    }, STREAM_PUBLISH_MS);
+    runtime.streamTimer.unref?.();
+  }
+  private onInterrupted(runtime: Runtime, event: Extract<AdapterEvent, { type: 'interrupted' }>) {
+    if (this.stale(runtime, event.generation)) return false;
+    const message = this.assistantMessage(runtime, event.turnId);
+    if (!message) return false;
+    if (!event.textComplete && message.status === 'streaming') message.status = 'interrupted';
+    else if (event.textComplete && message.status !== 'streaming') message.audioInterrupted = true;
+    else return false;
+    runtime.audioPending.delete(event.turnId);
+    return true;
+  }
   private closeMedia(runtime: Runtime, reason: string, capture: CaptureState = 'off') {
     const closer = runtime.mediaCloser;
     runtime.mediaCloser = null;
+    this.cutPlayback(runtime);
     runtime.evaluation.captureState = capture;
     runtime.evaluation.playbackState = 'idle';
     try {
@@ -241,7 +322,10 @@ export class Sessions {
       this.store.audit('system', 'adapter.error', id); // No untrusted provider error text in logs.
     } else if (runtime.evaluation.status !== 'active') return;
     else if (event.type === 'state') runtime.evaluation.assistantState = event.state;
-    else if (event.type === 'message' || event.type === 'patient-transcript') {
+    else if (event.type === 'delta') return this.onDelta(runtime, event);
+    else if (event.type === 'interrupted') {
+      if (!this.onInterrupted(runtime, event)) return;
+    } else if (event.type === 'message' || event.type === 'patient-transcript') {
       if (this.stale(runtime, event.generation)) return;
       // A response to a superseded or cancelled turn must never surface later.
       if (event.type === 'message' && event.turnId && event.turnId !== runtime.activeTurnId) return;
@@ -256,13 +340,25 @@ export class Sessions {
         return this.onEvent(id, { type: 'error', code: 'INVALID_RESPONSE' });
       if (event.type === 'patient-transcript' && !event.text.trim()) return;
       const patient = event.type === 'patient-transcript';
-      runtime.evaluation.messages.push({
-        id: randomUUID(),
-        role: patient ? 'patient' : 'assistant',
-        text: event.text,
-        at: new Date().toISOString(),
-        ...(event.turnId ? { turnId: event.turnId } : {}),
-      });
+      const existing =
+        !patient && event.turnId ? this.assistantMessage(runtime, event.turnId) : undefined;
+      if (existing) {
+        // The generation end confirms the message that was already streaming, in place.
+        if (existing.status !== 'streaming') return;
+        existing.text = event.text;
+        existing.status = 'complete';
+      } else {
+        runtime.evaluation.messages.push({
+          id: randomUUID(),
+          role: patient ? 'patient' : 'assistant',
+          text: event.text,
+          at: new Date().toISOString(),
+          ...(event.turnId ? { turnId: event.turnId } : {}),
+          ...(patient ? {} : { status: 'complete' as const }),
+        });
+      }
+      if (!patient && event.turnId && isVoiceAdapter(runtime.adapter) && runtime.mediaCloser)
+        runtime.audioPending.add(event.turnId);
       if (patient) {
         runtime.activeTurnId = event.turnId;
         runtime.evaluation.assistantState = 'processing';
@@ -402,6 +498,7 @@ export class Sessions {
     };
   }
   async shutdown() {
-    for (const id of [...this.running.keys()]) await this.action(id, 'interrupt', 'system');
+    for (const id of [...this.running.keys()])
+      await this.action(id, 'interrupt', 'system').catch(() => {}); // a control already in flight
   }
 }

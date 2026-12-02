@@ -84,6 +84,7 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
     let lastUtterance: string | null = null;
     // An utterance can be reported as drained once, and only after the service finished it.
     const finished = new Set<string>();
+    const turnOf = new Map<string, string>();
     let tokens = PCM.maxInputBytesPerSecond * 2;
     let refilled = Date.now();
     let unbind = () => {};
@@ -125,6 +126,7 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
         if (event.generation !== generation) return;
         if (event.type === 'playback.begin') {
           openUtterance = lastUtterance = event.utteranceId;
+          turnOf.set(event.utteranceId, event.turnId);
           sessions.setMediaState(id, { playbackState: 'playing' });
         } else if (event.type === 'playback.end') {
           if (openUtterance === event.utteranceId) {
@@ -133,7 +135,9 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
           }
         } else if (event.type === 'playback.clear') {
           openUtterance = null;
+          // Clearing audio never touches the chat messages: only the playback state changes.
           finished.clear();
+          turnOf.clear();
           sessions.setMediaState(id, { playbackState: 'idle' });
         }
         send(event);
@@ -169,6 +173,9 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
         if (parsed.data.generation !== generation) return;
         if (!finished.delete(parsed.data.utteranceId)) return;
         adapter.playbackDrained(parsed.data.utteranceId, parsed.data.generation);
+        const turn = turnOf.get(parsed.data.utteranceId);
+        turnOf.delete(parsed.data.utteranceId);
+        if (turn) sessions.audioDelivered(id, turn);
         if (parsed.data.utteranceId === lastUtterance && !openUtterance)
           sessions.setMediaState(id, { playbackState: 'idle' });
       }

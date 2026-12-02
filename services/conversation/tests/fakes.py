@@ -12,6 +12,8 @@ from pipecat.frames.frames import (
     LLMFullResponseStartFrame,
     LLMTextFrame,
     TranscriptionFrame,
+    VADUserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
@@ -27,9 +29,9 @@ def bundle(system="Eres un entrevistador."):
     return {
         "version": "1",
         "instructions": [{"name": "base", "content": system}],
-        "protocol": {},
+        "protocol": {"mode": "simulation"},
         "authorizedContext": {"difficulties": [], "adaptations": []},
-        "session": {},
+        "session": {"status": "active"},
     }
 
 
@@ -125,15 +127,18 @@ class FakeSTT(FrameProcessor):
         if isinstance(frame, InputAudioRawFrame):
             if not self.sent:
                 self.sent = True
-                await self.push_frame(TranscriptionFrame(text=self.text, user_id="u", timestamp="t"))
+                # What a real VAD + Whisper would produce for one utterance of PCM.
+                await self.push_frame(VADUserStartedSpeakingFrame(start_secs=0.0, timestamp=0.0))
+                await self.push_frame(TranscriptionFrame(text=self.text, user_id="u", timestamp="t", finalized=True))
+                await self.push_frame(VADUserStoppedSpeakingFrame(stop_secs=0.0, timestamp=0.0))
             return
         await self.push_frame(frame, direction)
 
 
 class FakeLLM(FrameProcessor):
-    def __init__(self, answers):
+    def __init__(self, answers, gap=0.0):
         super().__init__()
-        self.answers, self.seen = answers, []
+        self.answers, self.seen, self.gap = answers, [], gap
 
     async def process_frame(self, frame: Frame, direction):
         await super().process_frame(frame, direction)
@@ -143,13 +148,16 @@ class FakeLLM(FrameProcessor):
             await self.push_frame(LLMFullResponseStartFrame())
             for piece in answer:
                 await self.push_frame(LLMTextFrame(piece))
+                if self.gap:
+                    await asyncio.sleep(self.gap)  # a model that really produces tokens over time
             await self.push_frame(LLMFullResponseEndFrame())
             return
         await self.push_frame(frame, direction)
 
 
 class FakeProviders:
-    def __init__(self, tts_engine, answers, stt_text="hola por voz", fail=None):
+    def __init__(self, tts_engine, answers, stt_text="hola por voz", fail=None, llm_gap=0.0):
+        self.llm_gap = llm_gap
         self.tts_engine, self.answers, self.stt_text, self.fail = tts_engine, answers, stt_text, fail
         self.llms: list[FakeLLM] = []
         self.tts_services: list[PhononTTSService] = []
@@ -165,7 +173,7 @@ class FakeProviders:
         return FakeSTT(self.stt_text)
 
     def llm(self):
-        llm = FakeLLM(self.answers)
+        llm = FakeLLM(self.answers, self.llm_gap)
         self.llms.append(llm)
         return llm
 
