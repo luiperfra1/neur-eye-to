@@ -83,6 +83,8 @@ class PatientTranscriptBridge(_Emitter):
                 return
             turn_id = self._state.new_turn()
             await self._emit("patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, text=text)
+            if self._state.scripted:
+                return  # Node's protocol engine decides what is said next; no free LLM reply
             await self._emit("assistant.state", state="processing")
         await self.push_frame(frame, direction)
 

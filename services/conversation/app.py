@@ -16,7 +16,7 @@ from config import Settings, load_settings
 from logging_setup import configure_logging
 from context import SessionContext
 from pipeline import Engine, PipecatEngine, PipelineBuildError
-from schemas import OPAQUE_ID, DetachMedia, Control, CreateSession, Turn
+from schemas import OPAQUE_ID, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
 from session_manager import ServiceError, SessionManager
 
 
@@ -82,6 +82,14 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
     @app.post("/internal/sessions/{evaluation_id}/turns")
     async def turn(evaluation_id: str, body: Turn) -> dict[str, Any]:
         return await manager.turn(evaluation_id, body)
+
+    @app.post("/internal/sessions/{evaluation_id}/speak")
+    async def speak(evaluation_id: str, body: SpeakUtterance) -> dict[str, Any]:
+        return await manager.speak(evaluation_id, body)
+
+    @app.post("/internal/sessions/{evaluation_id}/classify")
+    async def classify_answer(evaluation_id: str, body: ClassifyAnswer) -> dict[str, Any]:
+        return await manager.classify(evaluation_id, body)
 
     @app.websocket("/internal/sessions/{evaluation_id}/audio")
     async def audio(websocket: WebSocket, evaluation_id: str, generation: int = -1, connectionId: str = "") -> None:

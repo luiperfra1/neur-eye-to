@@ -34,6 +34,7 @@ class Engine(Protocol):
     async def complete(self, messages: list[dict[str, str]]) -> str: ...
     async def run_pipeline(self, websocket: Any, state: MediaState, context: SessionContext) -> None: ...
     async def submit_text(self, text: str, turn_id: str) -> None: ...
+    async def speak(self, state: MediaState, utterance_id: str, text: str) -> None: ...
     async def interrupt_output(self, state: MediaState) -> None: ...
     async def cancel(self) -> None: ...
 
@@ -229,6 +230,15 @@ class PipecatEngine:
         if worker is None or state is None or not state.ready:
             raise EngineStopError("media not ready")
         await worker.queue_frame(TextTurnFrame(text=text, turn_id=turn_id))
+
+    async def speak(self, state: MediaState, utterance_id: str, text: str) -> None:
+        from pipecat.frames.frames import TTSSpeakFrame
+
+        worker = self._worker
+        if worker is None or self._state is not state or not state.ready:
+            raise EngineStopError("media not ready")
+        # Direct TTS: the text is not added to the LLM context; Node owns the chat message.
+        await worker.queue_frame(TTSSpeakFrame(text=text, append_to_context=False))
 
     async def interrupt_output(self, state: MediaState) -> None:
         from transcript_bridge import ControlInterruptionFrame

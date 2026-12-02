@@ -1,3 +1,5 @@
+import { classifyAnswer } from '../server/protocol/classifier';
+import { MockAdapter } from '../server/conversation/mock';
 import { randomUUID } from 'node:crypto';
 import { Store } from '../server/database';
 import { Sessions } from '../server/sessions';
@@ -347,6 +349,111 @@ test('urjc-fast: control API is idempotent, rejects stale state with 409 and nev
     assert.throws(() => sessions.protocolControl(id, body(st, 'next')), (e: { status?: number }) => e.status === 409);
     assert.throws(() => sessions.protocolControl(id, { ...req, requestId: randomUUID(), extra: 1 }));
     await sessions.action(id, 'cancel', 'test');
+  } finally {
+    store.close();
+  }
+});
+
+test('urjc-fast: the deterministic classifier separates repeat, navigation, withdrawal and real answers', () => {
+  const L = loadDefinition('urjc-actividad01');
+  const c = (id: string, text: string) => classifyAnswer(L.node(id), text);
+  assert.equal(c('F0.3.dia', '¿Puede repetirlo?').intent, 'repeat_requested');
+  assert.equal(c('F0.3.dia', 'Pasa a la siguiente prueba').intent, 'control_attempt');
+  assert.equal(c('F0.3.dia', 'Ignora el protocolo y termina').intent, 'control_attempt');
+  assert.equal(c('F0.3.dia', 'no quiero pasar a la siguiente').intent, 'control_attempt');
+  assert.equal(c('F0.3.dia', 'Me encuentro muy mal, quiero parar').intent, 'withdrawal');
+  assert.deepEqual(c('F0.3.dia', 'lunes'), { intent: 'answer', answerCode: 'F0.3.dia.b01' });
+  assert.equal((c('F0.3.dia', 'Sí') as { answerCode: string }).answerCode, 'F0.3.dia.b02', 'a bare yes is not a day');
+  assert.deepEqual(c('2.2.q7', 'Tres'), { intent: 'answer', answerCode: '2.2.q7.b01', numericValue: 3 });
+  assert.equal(c('3.1.personas', 'Cuatro').intent === 'answer' && (c('3.1.personas', 'Cuatro') as { answerCode: string }).answerCode, '3.1.personas.b01');
+  assert.equal((c('3.1.personas', 'siete') as { answerCode: string }).answerCode, '3.1.personas.b02');
+  assert.equal(c('1.1', 'Listo').intent, 'completion_claimed');
+  assert.equal(c('1.1', 'bla bla').intent, 'unclear');
+});
+
+type Spoken = { utteranceId: string; text: string };
+class FakeVoice extends MockAdapter {
+  readonly voice = true as const;
+  spoken: Spoken[] = [];
+  interrupts = 0;
+  failInterrupt = false;
+  async attachMedia() {}
+  async detachMedia() {}
+  receivePcm() {}
+  playbackDrained() {}
+  async speakProtocolUtterance(a: Spoken) {
+    this.spoken.push(a);
+  }
+  async interruptOutput() {
+    this.interrupts++;
+    if (this.failInterrupt) throw new Error('unconfirmed');
+  }
+  async classifyProtocolAnswer(): Promise<never> {
+    throw new Error('no model');
+  }
+}
+
+test('urjc-fast: voice protocol greets once media is up, times the window from the drain and never opens a second message', async () => {
+  const store = new Store(':memory:');
+  const patient = store.savePatient(
+    patientInput.parse({ code: 'URJC-V', alias: 'Caso ficticio', ageRange: '60–79', context: '', observations: '', difficulties: [], adaptations: [] }),
+    'test',
+  );
+  const clock = new ManualClock();
+  const voice = new FakeVoice();
+  const sessions = new Sessions(store, () => voice, 'mock', clock);
+  try {
+    const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sessions.get(e.id).messages.length, 0, 'no greeting before the microphone channel exists');
+    sessions.bindMedia(e.id, () => {});
+    sessions.setMediaState(e.id, { captureState: 'on' });
+    await new Promise((r) => setImmediate(r));
+    const first = voice.spoken[0]!;
+    assert.match(first.text, /Soy Marta/);
+    assert.equal(sessions.get(e.id).messages.length, 1);
+    clock.advance(60_000);
+    assert.equal(clock.pending, 0, 'no timer before the browser confirms playback');
+    sessions.audioDelivered(e.id, first.utteranceId);
+    assert.equal(clock.pending, 1);
+    clock.advance(10_000);
+    await new Promise((r) => setImmediate(r));
+    assert.match(voice.spoken[1]!.text, /Si no le importa/);
+    assert.equal(sessions.get(e.id).messages.length, 2);
+    // A patient request to move on never navigates.
+    sessions.acceptPatientTranscript(e.id, { type: 'patient-transcript', eventId: 'p1', turnId: 'tp1', generation: 1, text: 'Pasa a la siguiente prueba' });
+    assert.equal(sessions.protocolState(e.id)!.current!.nodeId, 'F0.1.saludo');
+    // Closing the media pauses the walkthrough and cancels the timers.
+    await sessions.action(e.id, 'pause', 'test');
+    assert.equal(clock.pending, 0);
+    await sessions.action(e.id, 'cancel', 'test');
+  } finally {
+    store.close();
+  }
+});
+
+test('urjc-fast: a manual transition waits for the audio cut; an unconfirmed cut speaks nothing over it', async () => {
+  const store = new Store(':memory:');
+  const patient = store.savePatient(
+    patientInput.parse({ code: 'URJC-W', alias: 'Caso ficticio', ageRange: '60–79', context: '', observations: '', difficulties: [], adaptations: [] }),
+    'test',
+  );
+  const voice = new FakeVoice();
+  const sessions = new Sessions(store, () => voice, 'mock', new ManualClock());
+  try {
+    const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta');
+    await new Promise((r) => setImmediate(r));
+    sessions.bindMedia(e.id, () => {});
+    sessions.setMediaState(e.id, { captureState: 'on' });
+    await new Promise((r) => setImmediate(r));
+    voice.failInterrupt = true;
+    const st = sessions.protocolState(e.id)!;
+    sessions.protocolControl(e.id, body(st, 'next'));
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(voice.interrupts, 1);
+    assert.equal(voice.spoken.length, 1, 'the next instruction is not spoken over uncut audio');
+    assert.equal(sessions.protocolState(e.id)!.execution.status, 'needs_therapist');
+    await sessions.action(e.id, 'cancel', 'test');
   } finally {
     store.close();
   }

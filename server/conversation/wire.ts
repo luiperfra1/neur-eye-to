@@ -142,4 +142,29 @@ export const turnResult = z.union([
     .object({ requestId: opaqueId, turnId: opaqueId, generation, accepted: z.literal(true) })
     .strict(),
 ]);
+export const speakAck = z
+  .object({ requestId: opaqueId, generation, utteranceId: opaqueId, accepted: z.literal(true) })
+  .strict();
+export const answerProposal = z
+  .object({
+    requestId: opaqueId,
+    generation,
+    transcriptId: opaqueId,
+    executionId: opaqueId,
+    visitId: opaqueId,
+    taskEpoch: z.number().int().min(0),
+    taskId: opaqueId,
+    intent: z.enum([
+      'answer',
+      'repeat_requested',
+      'completion_claimed',
+      'control_attempt',
+      'withdrawal',
+      'unclear',
+    ]),
+    answerCode: z.string().max(80).nullable(),
+    numericValue: z.number().nullable(),
+    needsReview: z.boolean(),
+  })
+  .strict();
 export const serviceErrorBody = z.object({ code: errorCode }).passthrough();

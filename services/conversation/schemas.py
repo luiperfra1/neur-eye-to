@@ -57,6 +57,33 @@ class Turn(Strict):
     text: str = Field(min_length=1, max_length=4000)
 
 
+class SpeakUtterance(Strict):
+    """Scripted speech chosen by Node from the protocol definition. Never free text from the browser."""
+
+    requestId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    utteranceId: str = Field(pattern=OPAQUE_ID)
+    promptId: str = Field(pattern=OPAQUE_ID)
+    executionId: str = Field(pattern=OPAQUE_ID)
+    visitId: str = Field(pattern=OPAQUE_ID)
+    taskEpoch: int = Field(ge=0, le=1_000_000)
+    text: str = Field(min_length=1, max_length=1200)
+
+
+class ClassifyAnswer(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    transcriptId: str = Field(pattern=OPAQUE_ID)
+    executionId: str = Field(pattern=OPAQUE_ID)
+    visitId: str = Field(pattern=OPAQUE_ID)
+    taskEpoch: int = Field(ge=0, le=1_000_000)
+    taskId: str = Field(pattern=OPAQUE_ID)
+    question: str = Field(min_length=1, max_length=1200)
+    allowedAnswers: dict[str, str] = Field(max_length=16)
+    facts: dict[str, str] = Field(default_factory=dict, max_length=6)
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class DrainedMessage(Strict):
     version: Literal[1]
     generation: int

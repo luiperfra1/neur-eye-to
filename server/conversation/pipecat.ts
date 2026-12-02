@@ -5,6 +5,8 @@ import {
   ConversationError,
   type AdapterEvent,
   type MediaSink,
+  type ProtocolRef,
+  type ProtocolVoice,
   type VoiceConversationAdapter,
 } from './adapter';
 import type { PromptBundle } from '../prompts';
@@ -17,6 +19,8 @@ import {
   sessionCreated,
   turnResult,
   serviceErrorBody,
+  speakAck,
+  answerProposal,
   type InternalEvent,
 } from './wire';
 
@@ -24,7 +28,7 @@ type Fetch = typeof fetch;
 type Action = 'pause' | 'resume' | 'stop';
 
 /** Real conversation through the private Python service. Node keeps authority over the evaluation. */
-export class PipecatAdapter implements VoiceConversationAdapter {
+export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
   readonly voice = true as const;
   readonly deferInitialization = true;
   generation = 0;
@@ -448,6 +452,64 @@ export class PipecatAdapter implements VoiceConversationAdapter {
       return;
     }
     socket.send(chunk, { binary: true });
+  }
+  async speakProtocolUtterance(
+    args: ProtocolRef & { utteranceId: string; promptId: string; text: string },
+  ) {
+    if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
+    const requestId = randomUUID();
+    const generation = this.generation;
+    const ack = await this.call(
+      'POST',
+      `/${this.evaluationId}/speak`,
+      { requestId, generation, ...args },
+      speakAck,
+      this.config.turnTimeoutMs,
+    );
+    if (ack.requestId !== requestId || ack.generation !== generation || ack.utteranceId !== args.utteranceId)
+      throw new ConversationError('INVALID_RESPONSE');
+  }
+  async interruptOutput() {
+    const requestId = randomUUID();
+    const generation = this.generation;
+    const ack = await this.call(
+      'POST',
+      `/${this.evaluationId}/controls`,
+      { requestId, generation, action: 'interrupt-output' },
+      controlAck,
+      this.config.controlTimeoutMs,
+    );
+    if (ack.requestId !== requestId || ack.generation !== generation || ack.action !== 'interrupt-output')
+      throw new ConversationError('CONTROL_NOT_ACKNOWLEDGED');
+  }
+  async classifyProtocolAnswer(
+    args: ProtocolRef & {
+      transcriptId: string;
+      taskId: string;
+      question: string;
+      allowedAnswers: Record<string, string>;
+      facts: Record<string, string>;
+      text: string;
+    },
+  ) {
+    if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
+    const requestId = randomUUID();
+    const generation = this.generation;
+    const out = await this.call(
+      'POST',
+      `/${this.evaluationId}/classify`,
+      { requestId, generation, ...args },
+      answerProposal,
+      this.config.turnTimeoutMs,
+    );
+    if (
+      out.requestId !== requestId ||
+      out.generation !== generation ||
+      out.transcriptId !== args.transcriptId ||
+      out.executionId !== args.executionId
+    )
+      throw new ConversationError('INVALID_RESPONSE');
+    return out;
   }
   playbackDrained(utteranceId: string, generation: number) {
     if (generation !== this.generation || this.socket?.readyState !== WebSocket.OPEN) return;

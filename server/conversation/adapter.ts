@@ -54,6 +54,40 @@ export type MediaSink = {
   /** The adapter lost or closed the media channel; the sink must close the browser socket. */
   closed(reason: string): void;
 };
+export type ProtocolRef = {
+  executionId: string;
+  visitId: string;
+  taskEpoch: number;
+};
+/** Private operations of the guided protocol. Node picks every word that is spoken. */
+export interface ProtocolVoice {
+  speakProtocolUtterance(
+    args: ProtocolRef & { utteranceId: string; promptId: string; text: string },
+  ): Promise<void>;
+  /** Stops and empties the audio; resolves only when the service confirmed it. */
+  interruptOutput(): Promise<void>;
+  classifyProtocolAnswer(
+    args: ProtocolRef & {
+      transcriptId: string;
+      taskId: string;
+      question: string;
+      allowedAnswers: Record<string, string>;
+      facts: Record<string, string>;
+      text: string;
+    },
+  ): Promise<{
+    intent: string;
+    answerCode: string | null;
+    numericValue: number | null;
+    needsReview: boolean;
+    taskId: string;
+    visitId: string;
+    taskEpoch: number;
+  }>;
+}
+export const hasProtocolVoice = (adapter: ConversationAdapter): adapter is ConversationAdapter & ProtocolVoice =>
+  typeof (adapter as Partial<ProtocolVoice>).speakProtocolUtterance === 'function';
+
 export interface VoiceConversationAdapter extends ConversationAdapter {
   readonly voice: true;
   readonly generation: number;

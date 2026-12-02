@@ -88,8 +88,15 @@ class Conversation:
 
 class Session:
     def __init__(
-        self, evaluation_id: str, generation: int, system: str, max_messages: int, delivery_notes: bool = False
+        self,
+        evaluation_id: str,
+        generation: int,
+        system: str,
+        max_messages: int,
+        delivery_notes: bool = False,
+        scripted: bool = False,
     ) -> None:
+        self.scripted = scripted  # protocol mode: speech is chosen by Node, the model never replies freely
         self.evaluation_id = evaluation_id
         self.generation = generation
         self.conversation = Conversation(system, max_messages, delivery_notes)

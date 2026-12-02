@@ -42,6 +42,10 @@ export class ProtocolController {
   private ctx() {
     return { at: this.clock.now().toISOString(), id: () => randomUUID() };
   }
+  focusNodeId() {
+    const s = this.state;
+    return s.dialogueStatus === 'active' && s.dialogueTaskId ? s.dialogueTaskId : s.mainTaskId;
+  }
   view(): ProtocolPublicState {
     return publicState(this.loaded, this.state);
   }

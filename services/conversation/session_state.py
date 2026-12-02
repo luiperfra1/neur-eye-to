@@ -34,6 +34,8 @@ class MediaState:
         self.timings: deque[tuple[str, str, int, int]] = deque(maxlen=1024)
         # Registered by the assistant bridge: keeps the text produced so far before the turn is torn down.
         self.close_turn: Callable[[], None] | None = None
+        # Protocol mode: a final transcript is reported to Node and never reaches the LLM.
+        self.scripted = False
 
     def record(self, turn_id: str, stage: str, seq: int = 0, at_ms: int | None = None) -> int:
         at = int(time.time() * 1000) if at_ms is None else at_ms

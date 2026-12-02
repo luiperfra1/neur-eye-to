@@ -65,6 +65,9 @@ class FakeEngine:
     async def submit_text(self, text, turn_id):
         self.submitted.append((text, turn_id))
 
+    async def speak(self, state, utterance_id, text):
+        self.spoken = [*getattr(self, 'spoken', []), (utterance_id, text)]
+
     async def interrupt_output(self, state):
         if not self.supports_interrupt:
             raise NotSupportedError

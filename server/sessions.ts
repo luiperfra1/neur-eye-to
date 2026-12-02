@@ -13,6 +13,7 @@ import { composePrompt, loadScales, promptVersion } from './prompts';
 import {
   ConversationError,
   isVoiceAdapter,
+  hasProtocolVoice,
   type AdapterEvent,
   type AdapterFactory,
   type ConversationAdapter,
@@ -22,7 +23,8 @@ import { MockAdapter } from './conversation/mock';
 import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
 import { loadDefinition } from './protocol/definition';
-import type { ProtocolPublicState } from '../shared/protocol';
+import type { Effect, ProtocolPublicState } from '../shared/protocol';
+import { classifyAnswer, type Proposal } from './protocol/classifier';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -190,8 +192,12 @@ export class Sessions {
   }
   private protocolHooks(runtime: Runtime) {
     const id = () => runtime.evaluation.id;
+    // Output operations are chained: a new utterance never starts before the previous cut is confirmed.
+    let output: Promise<boolean> = Promise.resolve(true);
+    const failed = (utteranceId: string) =>
+      runtime.protocol?.dispatch({ type: 'presentation.failed', utteranceId });
     return {
-      speak: (fx: Extract<import('../shared/protocol').Effect, { type: 'speak' }>) => {
+      speak: (fx: Extract<Effect, { type: 'speak' }>) => {
         if (runtime.evaluation.messages.length < 200)
           runtime.evaluation.messages.push({
             id: randomUUID(),
@@ -201,12 +207,50 @@ export class Sessions {
             turnId: fx.utteranceId,
             status: 'complete',
           });
+        const adapter = runtime.adapter;
         // Without a voice channel the text is the whole delivery; voice adapters confirm it after playback.
-        if (!isVoiceAdapter(runtime.adapter))
-          queueMicrotask(() => runtime.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: fx.utteranceId }));
+        if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter))
+          return void queueMicrotask(() =>
+            runtime.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: fx.utteranceId }),
+          );
+        if (!runtime.mediaCloser) return void queueMicrotask(() => failed(fx.utteranceId));
+        runtime.audioPending.add(fx.utteranceId);
+        const state = runtime.protocol!.state;
+        output = output.then(async (ok) => {
+          if (!ok) {
+            failed(fx.utteranceId);
+            return true;
+          }
+          try {
+            await adapter.speakProtocolUtterance({
+              executionId: state.id,
+              visitId: state.visitId,
+              taskEpoch: state.taskEpoch,
+              utteranceId: fx.utteranceId,
+              promptId: fx.promptId,
+              text: fx.text,
+            });
+            return true;
+          } catch {
+            runtime.audioPending.delete(fx.utteranceId);
+            failed(fx.utteranceId);
+            return true;
+          }
+        });
       },
       cancelSpeech: () => {
         this.cutPlayback(runtime);
+        const adapter = runtime.adapter;
+        if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !runtime.mediaCloser) return;
+        output = output.then(() =>
+          adapter.interruptOutput().then(
+            () => true,
+            () => {
+              this.store.audit('system', 'protocol.cancel_unconfirmed', id());
+              return false;
+            },
+          ),
+        );
       },
       notify: (code: string) => this.store.audit('system', `protocol.${code}`, id()),
       stopActivity: () => this.store.audit('system', 'protocol.stop_activity', id()),
@@ -215,6 +259,67 @@ export class Sessions {
         if (!terminal(runtime.evaluation.status)) this.publish(runtime);
       },
     };
+  }
+  /** Routes what the patient said into the engine. The text itself never leaves this method as a command. */
+  private routePatientText(runtime: Runtime, transcriptId: string, text: string) {
+    const controller = runtime.protocol;
+    if (!controller || controller.state.status === 'finished') return;
+    const ref = { visitId: controller.state.visitId, taskEpoch: controller.state.taskEpoch };
+    const focusId = controller.focusNodeId();
+    const focus = controller.loaded.node(focusId);
+    const apply = (p: Proposal) => {
+      const target = { ...ref };
+      switch (p.intent) {
+        case 'answer':
+          return controller.dispatch(
+            { type: 'patient.answer', promptId: focusId, answerCode: p.answerCode, ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}) },
+            target,
+          );
+        case 'repeat_requested':
+          return controller.dispatch({ type: 'patient.repeat_requested', promptId: focusId }, target);
+        case 'completion_claimed':
+          return controller.dispatch({ type: 'patient.completion_claimed' }, target);
+        case 'control_attempt':
+          return controller.dispatch({ type: 'patient.control_attempt' }, target);
+        case 'withdrawal':
+          return controller.dispatch({ type: 'patient.withdrawal' }, target);
+        default:
+          return controller.dispatch({ type: 'patient.unclear' }, target);
+      }
+    };
+    const first = classifyAnswer(focus, text);
+    const adapter = runtime.adapter;
+    if (first.intent !== 'unclear' || focus.type === 'motor' || !hasProtocolVoice(adapter)) return void apply(first);
+    // The model only proposes: its answer code must belong to this node's enum or it is discarded.
+    const allowed = Object.fromEntries(
+      focus.branches
+        .filter((b) => ['answer', 'clarify'].includes(b.trigger) && b.evidence !== 'vision' && !b.placeholder)
+        .map((b) => [b.id, b.description]),
+    );
+    void adapter
+      .classifyProtocolAnswer({
+        executionId: controller.state.id,
+        visitId: ref.visitId,
+        taskEpoch: ref.taskEpoch,
+        transcriptId,
+        taskId: focusId,
+        question: focus.utterance,
+        allowedAnswers: allowed,
+        facts: { fechaReferencia: controller.state.referenceDate },
+        text,
+      })
+      .then((out) => {
+        if (out.taskId !== focusId || out.visitId !== ref.visitId || out.taskEpoch !== ref.taskEpoch) return;
+        if (out.needsReview || out.intent === 'unclear') return void apply({ intent: 'unclear' });
+        if (out.intent === 'answer')
+          return void apply(
+            out.answerCode && out.answerCode in allowed
+              ? { intent: 'answer', answerCode: out.answerCode, ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}) }
+              : { intent: 'unclear' },
+          );
+        apply({ intent: out.intent } as Proposal);
+      })
+      .catch(() => apply({ intent: 'unclear' }));
   }
   /** Therapist control of the walkthrough; Node stays the only authority on navigation. */
   protocolControl(id: string, body: unknown): ProtocolPublicState {
@@ -255,6 +360,7 @@ export class Sessions {
     runtime.mediaCloser = null;
     closer?.('disabled');
     const cut = this.cutPlayback(runtime);
+    runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     this.setMediaState(id, { captureState: 'ready', playbackState: 'idle' });
     if (cut) this.publish(runtime);
     if (!isVoiceAdapter(runtime.adapter)) return;
@@ -278,10 +384,18 @@ export class Sessions {
       return;
     Object.assign(e, patch);
     this.publish(runtime);
+    // The greeting goes out once, when the media channel is really up; a later reattach only resumes.
+    if (patch.captureState === 'on' && runtime.protocol) {
+      const status = runtime.protocol.state.status;
+      if (status === 'ready') runtime.protocol.dispatch({ type: 'start' });
+      else if (status === 'paused' && e.status === 'active') runtime.protocol.dispatch({ type: 'session.resumed' });
+    }
   }
   /** The browser confirmed it played this reply to the end. */
   audioDelivered(id: string, turnId: string) {
-    this.running.get(id)?.audioPending.delete(turnId);
+    const runtime = this.running.get(id);
+    runtime?.audioPending.delete(turnId);
+    runtime?.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: turnId });
   }
   /** Closing the media channel cuts whatever was still being generated or played: it is marked, never erased. */
   private cutPlayback(runtime: Runtime): boolean {
@@ -343,6 +457,7 @@ export class Sessions {
     const closer = runtime.mediaCloser;
     runtime.mediaCloser = null;
     this.cutPlayback(runtime);
+    runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     runtime.evaluation.captureState = capture;
     runtime.evaluation.playbackState = 'idle';
     try {
@@ -428,6 +543,10 @@ export class Sessions {
         runtime.activeTurnId = event.turnId;
         runtime.evaluation.assistantState = 'processing';
         this.store.audit('system', 'session.voice_message', id);
+        if (runtime.protocol) {
+          runtime.evaluation.assistantState = 'listening';
+          this.routePatientText(runtime, event.eventId, event.text);
+        }
       }
     }
     this.publish(runtime);
@@ -462,6 +581,7 @@ export class Sessions {
     if (runtime.protocol) {
       runtime.evaluation.assistantState = 'listening';
       this.publish(runtime);
+      this.routePatientText(runtime, turnId, text);
       return this.get(id);
     }
     void runtime.adapter
@@ -502,7 +622,6 @@ export class Sessions {
     try {
       if (action === 'pause') {
         this.closeMedia(runtime, 'paused');
-        runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'pause' });
         runtime.activeTurnId = null;
         this.captureTime(runtime);
         e.status = 'paused';
@@ -512,7 +631,8 @@ export class Sessions {
         await (action === 'reconnect' ? runtime.adapter.reconnect() : runtime.adapter.resume());
         e.status = 'active';
         e.assistantState = 'listening';
-        runtime.protocol?.dispatch({ type: 'session.resumed' });
+        // With voice the walkthrough resumes when the microphone channel is back; text resumes now.
+        if (!isVoiceAdapter(runtime.adapter)) runtime.protocol?.dispatch({ type: 'session.resumed' });
         if (isVoiceAdapter(runtime.adapter)) e.captureState = 'ready'; // The microphone is never reopened automatically.
         runtime.tick = Date.now();
       } else {

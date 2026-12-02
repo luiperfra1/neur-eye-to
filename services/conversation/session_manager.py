@@ -14,7 +14,8 @@ from loguru import logger
 from config import Settings
 from context import ActiveTurn, DialogTurn, Replay, Session, SessionContext, Tombstone, remember
 from pipeline import Engine, EngineStopError, NotSupportedError
-from schemas import DetachMedia, Control, CreateSession, Turn
+from protocol_classifier import classify
+from schemas import ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
 from session_state import MediaState
 
 TOMBSTONE_TTL_SECS = 300.0
@@ -28,7 +29,7 @@ class ServiceError(Exception):
         self.code = code
 
 
-MODES = ("simulation", "clinical")
+MODES = ("simulation", "clinical", "protocol")
 SESSION_STATUSES = ("active",)
 
 SIMULATION_CONTEXT = (
@@ -38,6 +39,11 @@ SIMULATION_CONTEXT = (
     "No solicites repetidamente autorización clínica ni preguntes si puedes iniciar la demostración. "
     "No administres escalas, puntúes ni produzcas conclusiones clínicas. "
     "No inventes síntomas ni confundas adaptaciones o dificultades motoras con una urgencia."
+)
+PROTOCOL_CONTEXT = (
+    "La sesión actual es un protocolo guiado supervisado por la terapeuta. Cada frase que se dice es "
+    "elegida por la aplicación a partir de la definición aprobada; no improvises preguntas, réplicas, "
+    "puntuaciones ni conclusiones clínicas."
 )
 CLINICAL_CONTEXT = (
     "La sesión actual es una evaluación clínica supervisada por la terapeuta. "
@@ -62,6 +68,8 @@ def trusted_context(bundle: Any) -> str:
     header = f"Contexto técnico confiable: modo={mode}; estado={status}."
     if mode == "simulation":
         return f"{header}\n{SIMULATION_CONTEXT}"
+    if mode == "protocol":
+        return f"{header}\n{PROTOCOL_CONTEXT}"
     content = protocol.get("content")
     complete = bool(protocol.get("id")) and isinstance(content, str) and bool(content.strip())
     if not complete:
@@ -173,6 +181,7 @@ class SessionManager:
             system,
             self.settings.max_context_messages,
             delivery_notes=body.promptBundle.protocol.get("mode") == "simulation",
+            scripted=body.promptBundle.protocol.get("mode") == "protocol",
         )
         return {"ready": True, "generation": body.generation}
 
@@ -190,6 +199,7 @@ class SessionManager:
             raise ServiceError(409, "BUSY")
         state = MediaState(evaluation_id, generation, connection_id)
         state.on_heard = SessionContext(s, generation).mark_heard
+        state.scripted = s.scripted
         s.media = state
         return s, state
 
@@ -354,6 +364,60 @@ class SessionManager:
         if via_media:
             return await self._queue_text(s, active, fp)
         return await self._await_inference(s, active, fp)
+
+    async def speak(self, evaluation_id: str, body: SpeakUtterance) -> dict[str, Any]:
+        """Scripted TTS: the utterance gets its own turn identity so playback.begin/audio/end are valid."""
+        s = self.get(evaluation_id)
+        if not s.scripted:
+            raise ServiceError(409, "NOT_SUPPORTED")
+        fp = _fingerprint(body.utteranceId, body.generation, body.text)
+        async with s.lock:
+            replay = self._replay(s.turn_results, body.requestId, fp, s.generation)
+            if replay is not None:
+                return replay
+            if s.stopped or s.paused:
+                raise ServiceError(409, "NOT_ACTIVE")
+            if body.generation != s.generation:
+                raise ServiceError(409, "STALE_GENERATION")
+            state = s.media
+            if state is None or not state.ready:
+                raise ServiceError(409, "MEDIA_NOT_READY")
+            state.response_turns.append(body.utteranceId)
+            state.audio_outstanding[body.utteranceId] = None
+        try:
+            await self.engine.speak(state, body.utteranceId, body.text)
+        except Exception:
+            if body.utteranceId in state.response_turns:
+                state.response_turns.remove(body.utteranceId)
+            state.audio_outstanding.pop(body.utteranceId, None)
+            raise ServiceError(409, "MEDIA_NOT_READY") from None
+        result = {"requestId": body.requestId, "generation": s.generation, "utteranceId": body.utteranceId, "accepted": True}
+        remember(s.turn_results, body.requestId, Replay(fp, result))
+        return result
+
+    async def classify(self, evaluation_id: str, body: ClassifyAnswer) -> dict[str, Any]:
+        s = self.get(evaluation_id)
+        if not s.scripted:
+            raise ServiceError(409, "NOT_SUPPORTED")
+        if s.stopped or s.paused:
+            raise ServiceError(409, "NOT_ACTIVE")
+        if body.generation != s.generation:
+            raise ServiceError(409, "STALE_GENERATION")
+        try:
+            proposal = await classify(self.engine.complete, body.question, body.allowedAnswers, body.text, body.facts)
+        except Exception as error:
+            logger.error("classifier failed: {}", type(error).__name__)
+            raise ServiceError(502, "LLM_FAILED") from None
+        return {
+            "requestId": body.requestId,
+            "generation": body.generation,
+            "transcriptId": body.transcriptId,
+            "executionId": body.executionId,
+            "visitId": body.visitId,
+            "taskEpoch": body.taskEpoch,
+            "taskId": body.taskId,
+            **proposal,
+        }
 
     async def _queue_text(self, s: Session, active: ActiveTurn, fp: str) -> dict[str, Any]:
         try:
