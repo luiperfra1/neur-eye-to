@@ -892,3 +892,20 @@ test('urjc-fast: a different word to a free-word question is recorded as «otra 
   assert.equal(otherWordAnswer(node, '¿Cómo se llama?'), null);
   assert.equal(otherWordAnswer(L.node('F0.3.dia'), 'cuchillo'), null);
 });
+
+test('urjc-fast: an unintelligible «Bale» on the soup gesture is answered, not ignored', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('F0.4.sopa');
+    await v.flush();
+    const before = v.voice.spoken.length;
+    v.say('Bale.');
+    await tick();
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before + 1);
+    assert.match(v.voice.spoken.at(-1)!.text, /^Claro, se lo repito/);
+    assert.equal(v.state().execution.mainTaskId, 'F0.4.sopa');
+  } finally {
+    v.store.close();
+  }
+});

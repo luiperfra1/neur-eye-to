@@ -295,6 +295,16 @@ export class Sessions {
       void this.encourageNow(runtime, key);
     });
   }
+  /** «Ya está» on a step only the clinician or vision can complete: it is acknowledged, never left unanswered. */
+  private claimedWithoutConfirmation(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    target: { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number },
+  ) {
+    const out = controller.dispatch({ type: 'patient.completion_claimed' }, target);
+    void this.speakSupport(runtime, 'De acuerdo, gracias. Un momento, por favor, mientras lo comprobamos.');
+    return out;
+  }
   private async encourageNow(runtime: Runtime, key: string) {
     const c = runtime.protocol;
     const adapter = runtime.adapter;
@@ -310,7 +320,8 @@ export class Sessions {
   private async speakSupport(runtime: Runtime, text: string, capped = false) {
     const c = runtime.protocol;
     const adapter = runtime.adapter;
-    if (!c || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter)) return;
+    if (!c) return;
+    const voiced = isVoiceAdapter(adapter) && hasProtocolVoice(adapter);
     const enc = runtime.encourage;
     const utteranceId = randomUUID();
     enc.speaking = utteranceId;
@@ -325,6 +336,7 @@ export class Sessions {
         status: 'complete',
       });
     this.publish(runtime);
+    if (!voiced) return;
     try {
       await adapter.speakProtocolUtterance({
         executionId: c.state.id,
@@ -348,7 +360,7 @@ export class Sessions {
     ref: { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number },
   ) {
     const adapter = runtime.adapter;
-    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || runtime.evaluation.status !== 'active') return;
+    if (runtime.evaluation.status !== 'active') return;
     const focusId = controller.focusNodeId();
     const nonce = runtime.inputNonce;
     const fresh = () =>
@@ -363,7 +375,7 @@ export class Sessions {
     const repeat = () => {
       if (fresh()) controller.dispatch({ type: 'patient.repeat_requested', promptId: focusId }, { ...ref });
     };
-    if (!adapter.assistProtocolTurn) return repeat();
+    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return repeat();
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
@@ -568,7 +580,7 @@ export class Sessions {
           // A declaration ends the wait for the action where the definition allows it; it is never an observation.
           return confirmable
             ? controller.dispatch({ type: 'patient.task_confirmed', inputTurnId: transcriptId }, target)
-            : controller.dispatch({ type: 'patient.completion_claimed' }, target);
+            : this.claimedWithoutConfirmation(runtime, controller, target);
         case 'control_attempt':
           return controller.dispatch({ type: 'patient.control_attempt' }, target);
         case 'withdrawal':
