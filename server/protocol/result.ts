@@ -38,6 +38,12 @@ export function buildProtocolResult(
     const done = [...ex.completions].reverse().find((c) => c.taskId === nodeId && c.visitId === visitId);
     const taken = [...logs].reverse().find((l) => l.code && OUTCOME_LOGS.has(l.kind) && node.branches.some((b) => b.id === l.code));
     const branch = taken ? node.branches.find((b) => b.id === taken.code) : undefined;
+    const observed: { branchId: string; description: string }[] = [];
+    for (const l of logs) {
+      const b = l.code ? node.branches.find((x) => x.id === l.code) : undefined;
+      if (b && b.to === null && ['observation', 'clarify', 'answer'].includes(l.kind) && !observed.some((o) => o.branchId === b.id))
+        observed.push({ branchId: b.id, description: b.description });
+    }
     const withdrawn = logs.some((l) => l.kind === 'withdrawal');
     let status: TaskResultStatus;
     if (omitted) status = 'omitted_communication';
@@ -57,6 +63,7 @@ export function buildProtocolResult(
       lane: node.lane,
       status,
       response: branch ? { branchId: branch.id, description: branch.description } : null,
+      observed,
       resolution: done?.kind ?? null,
       repetitions: { requested: rep.requested, automatic: rep.automatic },
       current: ex.visitId === visitId || ex.visitedMainTasks.at(-1)?.visitId === visitId,

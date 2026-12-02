@@ -41,6 +41,9 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
                 <li key={`${t.nodeId}@${t.visitId}`}>
                   <strong>{t.title}</strong> — {STATUS[t.status]}
                   {t.response ? <div>{t.response.description}</div> : null}
+                  {t.observed?.map((o) => (
+                    <div key={o.branchId}>Observado: {o.description}</div>
+                  ))}
                   {t.resolution ? <div>Resolución: {t.resolution}</div> : null}
                   {t.repetitions.requested + t.repetitions.automatic > 0 ? (
                     <div>

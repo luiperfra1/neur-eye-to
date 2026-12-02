@@ -51,3 +51,15 @@ test('result: going back and re-entering a node keeps a single row with the most
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(r.tasks.some((t) => (t.visits ?? 1) > 1));
 });
+
+test('result: an observation that keeps the node open is kept next to the final completion', () => {
+  const s = run([{ type: 'start' }]);
+  const id = '5.2';
+  const visitId = 'v-x';
+  s.visitedMainTasks.push({ taskId: id, visitId });
+  s.log.push({ nodeId: id, visitId, kind: 'observation', code: '5.2.b02', source: 'manual_simulation' } as never);
+  s.log.push({ nodeId: id, visitId, kind: 'complete', code: '5.2.b01', source: 'manual_simulation' } as never);
+  const row = buildProtocolResult(L, s, 'partial', 't').tasks.find((t) => t.nodeId === id)!;
+  assert.equal(row.status, 'completed');
+  assert.deepEqual(row.observed?.map((o) => o.branchId), ['5.2.b02']);
+});

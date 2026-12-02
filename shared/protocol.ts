@@ -370,6 +370,8 @@ export type TaskResult = {
   status: TaskResultStatus;
   /** Only the Word's description of the branch taken: never the patient's words. */
   response: { branchId: string; description: string } | null;
+  /** Observations and clarifications that kept the node open (for example «Se levanta para colocarlas»). */
+  observed?: { branchId: string; description: string }[];
   resolution: 'patient_reported' | 'manual_simulation' | 'vision_observed' | null;
   repetitions: { requested: number; automatic: number };
   current: boolean;
