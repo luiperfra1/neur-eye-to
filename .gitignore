@@ -1,13 +1,68 @@
+# Dependencias, compilación y cachés de Node / Vite
 node_modules/
+/dist/
+.npm/
 .npm-cache/
-dist/
-data/
+.vite/
+.vite-temp/
+.cache/
+*.tsbuildinfo
+
+# Configuración local y credenciales; conservar solo la plantilla sin secretos
 .env
 .env.*
 !.env.example
-*.sqlite*
-*.db*
-coverage/
-artifacts/
+.secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Datos de ejecución, copias y archivos auxiliares de SQLite
+/data/
+/backups/
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Pruebas y grabaciones en bruto. La demo revisada vive en docs/demo/.
+/artifacts/
+/coverage/
+/.nyc_output/
+/playwright-report/
+/test-results/
+/blob-report/
+/playwright/.cache/
+
+# Registros y temporales
+/logs/
 *.log
+*.log.*
+/tmp/
+/.tmp/
+/temp/
+/.temp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+
+# Preferencias del editor y archivos del sistema operativo
+/.vscode/
+/.idea/
+*.code-workspace
 .DS_Store
+._*
+Thumbs.db
+Desktop.ini

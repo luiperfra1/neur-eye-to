@@ -4,6 +4,14 @@ Aplicación independiente de terapia ocupacional del ecosistema NEUR-EYE. **Prot
 
 El nombre visible es **NEUR-EYE TOS**. La carpeta y el repositorio conservan el identificador `neur-eye-to`.
 
+## Vídeo de demostración
+
+[![Ver la prueba de funcionamiento de NEUR-EYE TOS](docs/demo/portada.jpg)](docs/demo/NEUR-EYE-TOS-prueba-funcionamiento.mp4)
+
+[Ver o descargar el vídeo MP4](docs/demo/NEUR-EYE-TOS-prueba-funcionamiento.mp4) · 1:46 · Rótulos en español · Sin audio.
+
+Grabación real con pacientes ficticios: creación y edición de ficha, interacción simulada, pausa, reanudación, desconexión, recuperación, cierre y consulta del historial. [Detalles y comprobaciones](docs/demo/README.md).
+
 ## Ejecutar en Windows
 
 Requisitos: Node.js **24.13 o superior**, npm y Git. No hacen falta Docker, bases de datos externas ni claves de IA.
@@ -83,7 +91,7 @@ Opcionalmente copia `.env.example` a `.env`. Se carga solo en el servidor; nunca
 | `DATABASE_PATH` | `./data/neur-eye-to.sqlite` | Base de datos local, relativa al directorio de ejecución        |
 | `COOKIE_SECURE` | `false`                     | Activar únicamente con HTTPS; con HTTP impediría iniciar sesión |
 
-No se requiere ninguna credencial externa. `.env`, bases de datos, registros, dependencias, trazas y artefactos de pruebas están excluidos de Git. No añadas claves a variables con prefijo `VITE_`, que se publican en el navegador.
+No se requiere ninguna credencial externa. `.env`, credenciales, bases de datos y sus archivos auxiliares, copias locales, registros, dependencias, cachés, trazas y artefactos de pruebas están excluidos de Git. La demo revisada de `docs/demo/` se incluye expresamente; las grabaciones en bruto y los datos usados para generarla permanecen en `artifacts/`, sin versionar. No añadas claves a variables con prefijo `VITE_`, que se publican en el navegador.
 
 La política de transcripciones y conservación se modifica desde **Configuración**. La autorización se captura al crear cada evaluación; cambiar la opción global afecta a nuevas sesiones, sin revocar automáticamente autorizaciones anteriores. La limpieza se ejecuta al arrancar y cada hora. Para inspeccionarla sin borrar datos:
 
