@@ -1,3 +1,8 @@
+import { randomUUID } from 'node:crypto';
+import { Store } from '../server/database';
+import { Sessions } from '../server/sessions';
+import { ManualClock } from '../server/protocol/clock';
+import { patientInput } from '../shared/domain';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadDefinition, parseDefinition } from '../server/protocol/definition';
@@ -289,4 +294,60 @@ test('urjc-fast: withdrawal stops the activity; the end speaks the farewell once
   assert.match(end.speaks()[0]!.text, /Ya hemos terminado/);
   assert.equal(end.s.status, 'finished');
   assert.equal(ids(end.s).includes('F3.1'), true);
+});
+
+async function protocolSession() {
+  const store = new Store(':memory:');
+  const patient = store.savePatient(
+    patientInput.parse({ code: 'URJC-T', alias: 'Caso ficticio', ageRange: '60–79', context: '', observations: '', difficulties: [], adaptations: [] }),
+    'test',
+  );
+  const clock = new ManualClock();
+  const sessions = new Sessions(store, undefined, 'mock', clock);
+  const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta ficticia');
+  await new Promise((r) => setImmediate(r));
+  return { store, sessions, clock, id: e.id };
+}
+const body = (st: { execution: { revision: number; taskEpoch: number; visitId: string } }, action: string, code?: string) => ({
+  action,
+  requestId: randomUUID(),
+  expectedRevision: st.execution.revision,
+  expectedTaskEpoch: st.execution.taskEpoch,
+  expectedVisitId: st.execution.visitId,
+  ...(code ? { code } : {}),
+});
+
+test('urjc-fast: a protocol session greets, arms a timer only after delivery, and pause cancels it', async () => {
+  const { store, sessions, clock, id } = await protocolSession();
+  try {
+    const e = sessions.get(id);
+    assert.equal(e.messages.length, 1);
+    assert.match(e.messages[0]!.text, /Soy Marta/);
+    assert.equal(e.protocolExecution?.status, 'waiting_answer');
+    assert.equal(clock.pending, 1);
+    await sessions.action(id, 'pause', 'test');
+    assert.equal(clock.pending, 0);
+    clock.advance(60_000);
+    assert.equal(sessions.get(id).messages.length, 1, 'no repetition while paused');
+    await sessions.action(id, 'cancel', 'test');
+  } finally {
+    store.close();
+  }
+});
+
+test('urjc-fast: control API is idempotent, rejects stale state with 409 and never accepts a free-form patient navigation', async () => {
+  const { store, sessions, id } = await protocolSession();
+  try {
+    const st = sessions.protocolState(id)!;
+    const req = body(st, 'next');
+    const first = sessions.protocolControl(id, req);
+    assert.equal(first.current?.nodeId, 'F0.1.dolor');
+    assert.deepEqual(sessions.protocolControl(id, req), first, 'same requestId, same response');
+    assert.throws(() => sessions.protocolControl(id, { ...req, action: 'previous' }), /otro contenido/);
+    assert.throws(() => sessions.protocolControl(id, body(st, 'next')), (e: { status?: number }) => e.status === 409);
+    assert.throws(() => sessions.protocolControl(id, { ...req, requestId: randomUUID(), extra: 1 }));
+    await sessions.action(id, 'cancel', 'test');
+  } finally {
+    store.close();
+  }
 });

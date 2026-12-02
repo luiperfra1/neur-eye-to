@@ -1,3 +1,4 @@
+import type { ProtocolExecution } from './protocol';
 import { z } from 'zod';
 
 export const difficultyKeys = [
@@ -67,7 +68,7 @@ export type Scale = {
   version: string;
   title: string;
   description: string;
-  mode: 'simulation' | 'clinical';
+  mode: 'simulation' | 'clinical' | 'protocol';
   enabled: boolean;
   protocol: string | null;
 };
@@ -95,6 +96,8 @@ export type Evaluation = {
   transportVersion?: 'pcm-v1';
   captureState?: CaptureState;
   playbackState?: PlaybackState;
+  /** Guided protocol state (protocol scales only). Codes and timings, never audio. */
+  protocolExecution?: ProtocolExecution;
 };
 export type Settings = { storeTranscripts: boolean; retentionDays: number };
 export type User = { id: string; username: string; name: string; role: 'therapist' };
@@ -105,6 +108,7 @@ export class AppError extends Error {
   constructor(
     public status: number,
     message: string,
+    public extra?: Record<string, unknown>,
   ) {
     super(message);
   }

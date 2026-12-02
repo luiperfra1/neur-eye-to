@@ -19,6 +19,10 @@ import {
   type VoiceConversationAdapter,
 } from './conversation/adapter';
 import { MockAdapter } from './conversation/mock';
+import { ProtocolController } from './protocol/controller';
+import { systemClock, type Clock } from './protocol/clock';
+import { loadDefinition } from './protocol/definition';
+import type { ProtocolPublicState } from '../shared/protocol';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -33,6 +37,7 @@ type Runtime = {
   /** Voice replies whose text is final but whose audio the browser has not confirmed as played. */
   audioPending: Set<string>;
   streamTimer: ReturnType<typeof setTimeout> | null;
+  protocol: ProtocolController | null;
 };
 // Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
 const STREAM_PUBLISH_MS = 40;
@@ -45,6 +50,7 @@ export class Sessions {
     readonly store: Store,
     private factory: AdapterFactory = () => new MockAdapter(),
     private mode: ConversationMode = 'mock',
+    private clock: Clock = systemClock,
   ) {
     // An adapter cannot survive process restart. Never silently resume an assessment.
     for (const e of store.evaluations().filter((e) => !terminal(e.status))) {
@@ -95,8 +101,17 @@ export class Sessions {
     if (patient.archived)
       throw new AppError(409, 'Restaura al paciente antes de iniciar una evaluación.');
     const scale = loadScales().find((s) => s.id === scaleId && s.enabled);
-    if (!scale || scale.mode !== 'simulation')
+    if (!scale || scale.mode === 'clinical')
       throw new AppError(409, 'Este prototipo solo tiene habilitada la demostración técnica.');
+    let loadedProtocol: ReturnType<typeof loadDefinition> | null = null;
+    if (scale.mode === 'protocol') {
+      try {
+        loadedProtocol = scale.protocol ? loadDefinition(scale.protocol) : null;
+      } catch {
+        loadedProtocol = null;
+      }
+      if (!loadedProtocol) throw new AppError(409, 'La definición del protocolo no es válida.');
+    }
     if (storeTranscript && !this.store.settings().storeTranscripts)
       throw new AppError(403, 'Activa primero la conservación en la configuración.');
     const id = randomUUID();
@@ -144,7 +159,16 @@ export class Sessions {
       mediaCloser: null,
       audioPending: new Set(),
       streamTimer: null,
+      protocol: null,
     };
+    if (loadedProtocol) {
+      const reference = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(this.clock.now());
+      runtime.protocol = new ProtocolController(loadedProtocol, this.clock, this.protocolHooks(runtime), {
+        id,
+        referenceDate: reference,
+      });
+      evaluation.protocolExecution = runtime.protocol.state;
+    }
     this.running.set(id, runtime);
     runtime.disconnectTimer = setTimeout(() => {
       if (!runtime.subscribers.size && runtime.evaluation.status === 'active')
@@ -155,12 +179,52 @@ export class Sessions {
         .initialize(composePrompt(patient, scale, id), (event) => this.onEvent(id, event))
         .then(() => {
           if (isVoiceAdapter(runtime.adapter)) this.setMediaState(id, { captureState: 'ready' });
+          // Voice sessions start the walkthrough when the media channel is ready; text/mock starts now.
+          else runtime.protocol?.dispatch({ type: 'start' });
         })
         .catch(() => this.onEvent(id, { type: 'error', code: 'INITIALIZATION_FAILED' }));
     // Model loading can outlast the HTTP request: real adapters report readiness over SSE.
     if (runtime.adapter.deferInitialization) void initialize();
     else await initialize();
     return this.get(id);
+  }
+  private protocolHooks(runtime: Runtime) {
+    const id = () => runtime.evaluation.id;
+    return {
+      speak: (fx: Extract<import('../shared/protocol').Effect, { type: 'speak' }>) => {
+        if (runtime.evaluation.messages.length < 200)
+          runtime.evaluation.messages.push({
+            id: randomUUID(),
+            role: 'assistant',
+            text: fx.text,
+            at: this.clock.now().toISOString(),
+            turnId: fx.utteranceId,
+            status: 'complete',
+          });
+        // Without a voice channel the text is the whole delivery; voice adapters confirm it after playback.
+        if (!isVoiceAdapter(runtime.adapter))
+          queueMicrotask(() => runtime.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: fx.utteranceId }));
+      },
+      cancelSpeech: () => {
+        this.cutPlayback(runtime);
+      },
+      notify: (code: string) => this.store.audit('system', `protocol.${code}`, id()),
+      stopActivity: () => this.store.audit('system', 'protocol.stop_activity', id()),
+      changed: (execution: Evaluation['protocolExecution']) => {
+        runtime.evaluation.protocolExecution = execution;
+        if (!terminal(runtime.evaluation.status)) this.publish(runtime);
+      },
+    };
+  }
+  /** Therapist control of the walkthrough; Node stays the only authority on navigation. */
+  protocolControl(id: string, body: unknown): ProtocolPublicState {
+    const runtime = this.runtime(id);
+    if (!runtime.protocol) throw new AppError(409, 'Esta sesión no usa un protocolo guiado.');
+    if (runtime.evaluation.status !== 'active') throw new AppError(409, 'La sesión no está activa.');
+    return runtime.protocol.control(body);
+  }
+  protocolState(id: string): ProtocolPublicState | null {
+    return this.running.get(id)?.protocol?.view() ?? null;
   }
   /** Narrow accessor for the media gateway; never exposes the runtime map. */
   voiceAdapter(id: string): VoiceConversationAdapter {
@@ -394,6 +458,12 @@ export class Sessions {
     runtime.evaluation.assistantState = 'processing';
     this.store.audit(actor, 'session.message', id);
     this.publish(runtime);
+    // Protocol sessions never get a free LLM reply: answers are classified and routed by the engine.
+    if (runtime.protocol) {
+      runtime.evaluation.assistantState = 'listening';
+      this.publish(runtime);
+      return this.get(id);
+    }
     void runtime.adapter
       .send(text, turnId)
       .catch(() => this.onEvent(id, { type: 'error', code: 'SEND_FAILED' }));
@@ -432,6 +502,7 @@ export class Sessions {
     try {
       if (action === 'pause') {
         this.closeMedia(runtime, 'paused');
+        runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'pause' });
         runtime.activeTurnId = null;
         this.captureTime(runtime);
         e.status = 'paused';
@@ -441,10 +512,12 @@ export class Sessions {
         await (action === 'reconnect' ? runtime.adapter.reconnect() : runtime.adapter.resume());
         e.status = 'active';
         e.assistantState = 'listening';
+        runtime.protocol?.dispatch({ type: 'session.resumed' });
         if (isVoiceAdapter(runtime.adapter)) e.captureState = 'ready'; // The microphone is never reopened automatically.
         runtime.tick = Date.now();
       } else {
         this.captureTime(runtime);
+        runtime.protocol?.dispose();
         this.closeMedia(runtime, 'stopped');
         runtime.activeTurnId = null;
         // Make terminal before stop so late callbacks cannot affect the session.

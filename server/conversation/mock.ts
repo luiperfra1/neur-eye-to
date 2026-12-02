@@ -10,12 +10,14 @@ export class MockAdapter implements ConversationAdapter {
   private pending: ReturnType<typeof setTimeout> | null = null;
   private settle: (() => void) | null = null;
   constructor(private delay = 450) {}
-  async initialize(_context: PromptBundle, emit: (event: AdapterEvent) => void) {
+  async initialize(context: PromptBundle, emit: (event: AdapterEvent) => void) {
     this.emit = emit;
-    emit({
-      type: 'message',
-      text: 'Hola. Esta es una demostración técnica de NEUR-EYE TOS. No vamos a realizar una escala clínica. Puedes escribir «continuar» para comprobar el intercambio de mensajes.',
-    });
+    // A protocol session speaks only its scripted utterances.
+    if (context.protocol.mode !== 'protocol')
+      emit({
+        type: 'message',
+        text: 'Hola. Esta es una demostración técnica de NEUR-EYE TOS. No vamos a realizar una escala clínica. Puedes escribir «continuar» para comprobar el intercambio de mensajes.',
+      });
     emit({ type: 'state', state: 'listening' });
   }
   private wait() {

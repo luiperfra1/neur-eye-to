@@ -1,0 +1,155 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { AppError } from '../../shared/domain';
+import {
+  protocolControlSchema,
+  type Effect,
+  type ProtocolEvent,
+  type ProtocolExecution,
+  type ProtocolPublicState,
+  type ReduceResult,
+  type Target,
+} from '../../shared/protocol';
+import type { Clock, TimerHandle } from './clock';
+import type { LoadedDefinition } from './definition';
+import { publicState } from './public';
+import { createExecution, reduce } from './reducer';
+
+export type ControllerHooks = {
+  /** Scripted speech; the host must later report `presentation.delivered` or `presentation.failed`. */
+  speak(effect: Extract<Effect, { type: 'speak' }>): void;
+  cancelSpeech(): void;
+  notify(code: string): void;
+  stopActivity(): void;
+  changed(execution: ProtocolExecution): void;
+};
+const REQUEST_MEMORY = 50;
+
+/** Serializes every event of one execution and executes its effects. The reducer stays pure. */
+export class ProtocolController {
+  state: ProtocolExecution;
+  private timers: TimerHandle[] = [];
+  private requests = new Map<string, { hash: string; response: ProtocolPublicState }>();
+  private busy = false;
+  private backlog: Array<{ event: ProtocolEvent; target?: Target }> = [];
+  constructor(
+    readonly loaded: LoadedDefinition,
+    private clock: Clock,
+    private hooks: ControllerHooks,
+    init: { id: string; referenceDate: string; visionMode?: 'manual' | 'mqtt' },
+  ) {
+    this.state = createExecution(loaded, init, this.ctx());
+  }
+  private ctx() {
+    return { at: this.clock.now().toISOString(), id: () => randomUUID() };
+  }
+  view(): ProtocolPublicState {
+    return publicState(this.loaded, this.state);
+  }
+  /** Events produced while effects run are queued and applied in order, never re-entrantly. */
+  dispatch(event: ProtocolEvent, target?: Target): ReduceResult {
+    if (this.busy) {
+      this.backlog.push({ event, target });
+      return { state: this.state, effects: [], outcome: 'ignored', reason: 'queued' };
+    }
+    this.busy = true;
+    let result: ReduceResult;
+    try {
+      result = this.step(event, target);
+      while (this.backlog.length) {
+        const next = this.backlog.shift()!;
+        this.step(next.event, next.target);
+      }
+    } finally {
+      this.busy = false;
+    }
+    return result;
+  }
+  private step(event: ProtocolEvent, target?: Target): ReduceResult {
+    const result = reduce(this.loaded, this.state, event, this.ctx(), target);
+    if (result.outcome !== 'applied') return result;
+    this.state = result.state;
+    for (const fx of result.effects) this.run(fx);
+    this.hooks.changed(this.state);
+    return result;
+  }
+  private run(fx: Effect) {
+    switch (fx.type) {
+      case 'speak':
+        return this.hooks.speak(fx);
+      case 'cancelSpeech':
+        return this.hooks.cancelSpeech();
+      case 'cancelTimers':
+        return this.cancelTimers();
+      case 'arm': {
+        this.timers.push(
+          this.clock.after(fx.ms, () =>
+            this.dispatch(
+              { type: 'timer.elapsed', promptId: fx.promptId, utteranceId: fx.utteranceId },
+              { visitId: this.state.visitId, taskEpoch: this.state.taskEpoch },
+            ),
+          ),
+        );
+        return;
+      }
+      case 'stop_activity':
+        return this.hooks.stopActivity();
+      case 'notify':
+        return this.hooks.notify(fx.code);
+    }
+  }
+  cancelTimers() {
+    for (const t of this.timers) t.cancel();
+    this.timers = [];
+  }
+  dispose() {
+    this.cancelTimers();
+  }
+  /** Therapist control with optimistic concurrency and idempotent retries. */
+  control(raw: unknown): ProtocolPublicState {
+    const body = protocolControlSchema.parse(raw);
+    const hash = createHash('sha256').update(JSON.stringify({ ...body, requestId: '' })).digest('hex');
+    const seen = this.requests.get(body.requestId);
+    if (seen) {
+      if (seen.hash !== hash) throw new AppError(409, 'La petición ya se usó con otro contenido.');
+      return seen.response;
+    }
+    const s = this.state;
+    if (body.expectedRevision !== s.revision || body.expectedTaskEpoch !== s.taskEpoch || body.expectedVisitId !== s.visitId)
+      throw new AppError(409, 'El estado del protocolo ha cambiado.', { protocol: this.view() });
+    const node = this.loaded.node(s.mainTaskId);
+    const dual = this.loaded.dual(node.id);
+    let event: ProtocolEvent;
+    switch (body.action) {
+      case 'next':
+        event = { type: 'therapist.next' };
+        break;
+      case 'previous':
+        event = { type: 'therapist.previous' };
+        break;
+      case 'repeat':
+        event = { type: 'therapist.repeat' };
+        break;
+      case 'simulate-milestone':
+        if (!dual || body.code !== dual.trigger) throw new AppError(409, 'Ese hito no corresponde a la tarea actual.');
+        event = { type: 'observation', eventId: body.requestId, kind: 'milestone_reached', code: body.code, source: 'manual_simulation' };
+        break;
+      case 'simulate-outcome':
+        if (!body.code) throw new AppError(400, 'Falta el resultado.');
+        event = {
+          type: 'observation',
+          eventId: body.requestId,
+          kind: body.code === 'task_completed' || body.code === 'task_not_completed' ? body.code : 'observation',
+          code: body.code,
+          source: 'manual_simulation',
+        };
+        break;
+    }
+    const result = this.dispatch(event, { visitId: s.visitId, taskEpoch: s.taskEpoch });
+    if (result.outcome !== 'applied')
+      throw new AppError(409, 'La acción no es válida en este momento.', { protocol: this.view(), reason: result.reason });
+    const response = this.view();
+    this.requests.set(body.requestId, { hash, response });
+    if (this.requests.size > REQUEST_MEMORY) this.requests.delete(this.requests.keys().next().value!);
+    return response;
+  }
+}

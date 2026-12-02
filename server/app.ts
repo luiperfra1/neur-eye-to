@@ -230,6 +230,12 @@ export function createApp(store: Store, options: AppOptions = {}) {
       .parse(req.body);
     res.json(await sessions.action(req.params.id!, data.action, actor(res)));
   });
+  app.post('/api/evaluations/:id/protocol/control', (req, res) => {
+    res.json(sessions.protocolControl(req.params.id!, req.body));
+  });
+  app.get('/api/evaluations/:id/protocol', (req, res) => {
+    res.json(sessions.protocolState(req.params.id!));
+  });
   app.put('/api/evaluations/:id/notes', (req, res) => {
     const data = z
       .object({ notes: z.string().trim().max(4000) })
@@ -340,7 +346,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
       return;
     }
     if (error instanceof AppError) {
-      res.status(error.status).json({ error: error.message });
+      res.status(error.status).json({ error: error.message, ...error.extra });
       return;
     }
     if (error instanceof SyntaxError) {

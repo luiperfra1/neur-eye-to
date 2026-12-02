@@ -11,7 +11,7 @@ const schema = z
     version: z.string(),
     title: z.string(),
     description: z.string(),
-    mode: z.enum(['simulation', 'clinical']),
+    mode: z.enum(['simulation', 'clinical', 'protocol']),
     enabled: z.boolean(),
     protocol: z.string().nullable(),
   })

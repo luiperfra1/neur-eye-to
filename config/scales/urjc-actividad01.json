@@ -1,0 +1,9 @@
+{
+  "id": "urjc-actividad01",
+  "version": "1.0.0",
+  "title": "Protocolo guiado · Poner la mesa (URJC)",
+  "description": "Recorrido guiado de la Actividad 01. Registra observaciones por paso; no calcula puntuaciones ni emite conclusiones clínicas.",
+  "mode": "protocol",
+  "enabled": true,
+  "protocol": "urjc-actividad01"
+}
