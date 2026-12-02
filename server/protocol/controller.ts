@@ -2,7 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AppError } from '../../shared/domain';
 import {
   protocolControlSchema,
+  interactionSettingsSchema,
   type Effect,
+  type InteractionProfile,
   type ProtocolEvent,
   type ProtocolExecution,
   type ProtocolPublicState,
@@ -18,6 +20,8 @@ export type ControllerHooks = {
   /** Scripted speech; the host must later report `presentation.delivered` or `presentation.failed`. */
   speak(effect: Extract<Effect, { type: 'speak' }>): void;
   cancelSpeech(): void;
+  /** Pending interpretations, turn closings and narrations of the previous interaction state are void. */
+  invalidateInput(): void;
   notify(code: string): void;
   stopActivity(): void;
   changed(execution: ProtocolExecution): void;
@@ -35,7 +39,7 @@ export class ProtocolController {
     readonly loaded: LoadedDefinition,
     private clock: Clock,
     private hooks: ControllerHooks,
-    init: { id: string; referenceDate: string; visionMode?: 'manual' | 'mqtt' },
+    init: { id: string; referenceDate: string; visionMode?: 'manual' | 'mqtt'; profile?: InteractionProfile; communicationSupport?: boolean },
   ) {
     this.state = createExecution(loaded, init, this.ctx());
   }
@@ -84,11 +88,13 @@ export class ProtocolController {
         return this.hooks.cancelSpeech();
       case 'cancelTimers':
         return this.cancelTimers();
+      case 'invalidateInput':
+        return this.hooks.invalidateInput();
       case 'arm': {
         this.timers.push(
           this.clock.after(fx.ms, () =>
             this.dispatch(
-              { type: 'timer.elapsed', promptId: fx.promptId, utteranceId: fx.utteranceId },
+              { type: 'timer.elapsed', promptId: fx.promptId, utteranceId: fx.utteranceId, kind: fx.kind },
               { visitId: this.state.visitId, taskEpoch: this.state.taskEpoch },
             ),
           ),
@@ -107,6 +113,29 @@ export class ProtocolController {
   }
   dispose() {
     this.cancelTimers();
+  }
+  /** Clinician switch for «Problemas de comunicación»; idempotent by requestId and a level, not a toggle. */
+  setCommunication(raw: unknown, actor: string): ProtocolPublicState {
+    const body = interactionSettingsSchema.parse(raw);
+    const hash = createHash('sha256').update(JSON.stringify({ e: body.communicationSupportEnabled })).digest('hex');
+    const seen = this.requests.get(body.requestId);
+    if (seen) {
+      if (seen.hash !== hash) throw new AppError(409, 'La petición ya se usó con otro contenido.');
+      return seen.response;
+    }
+    if (this.state.interaction.communicationSupport !== body.communicationSupportEnabled) {
+      const result = this.dispatch({
+        type: 'settings.communication_changed',
+        enabled: body.communicationSupportEnabled,
+        actor,
+      });
+      if (result.outcome !== 'applied')
+        throw new AppError(409, 'El ajuste no es válido en este momento.', { protocol: this.view(), reason: result.reason });
+    }
+    const response = this.view();
+    this.requests.set(body.requestId, { hash, response });
+    if (this.requests.size > REQUEST_MEMORY) this.requests.delete(this.requests.keys().next().value!);
+    return response;
   }
   /** Therapist control with optimistic concurrency and idempotent retries. */
   control(raw: unknown): ProtocolPublicState {

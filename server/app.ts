@@ -233,6 +233,9 @@ export function createApp(store: Store, options: AppOptions = {}) {
   app.post('/api/evaluations/:id/protocol/control', (req, res) => {
     res.json(sessions.protocolControl(req.params.id!, req.body));
   });
+  app.patch('/api/evaluations/:id/interaction-settings', (req, res) => {
+    res.json(sessions.protocolSettings(req.params.id!, req.body, actor(res)));
+  });
   app.get('/api/evaluations/:id/protocol', (req, res) => {
     res.json(sessions.protocolState(req.params.id!));
   });

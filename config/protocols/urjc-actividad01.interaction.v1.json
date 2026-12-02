@@ -1,0 +1,276 @@
+{
+  "schemaVersion": 1,
+  "protocolId": "urjc-actividad01",
+  "version": "1",
+  "note": "Adaptaciones explícitas de la entrega (confirmación verbal contextual y apoyo a la comunicación). No sustituyen la fuente: el Word sigue siendo la referencia y estas variantes no son administración idéntica a él.",
+  "nodes": {
+    "F0.1.saludo": {
+      "support": {
+        "mode": "inform",
+        "utterance": "Hola, le doy la bienvenida. Soy Marta y voy a acompañarle durante toda la actividad. Estaré aquí, aunque no me vea. Vamos a comenzar con una pequeña prueba para valorar cómo se encuentra. No es un examen, simplemente queremos conocer su estado actual. Le iré indicando lo que tiene que hacer paso a paso y, si en algún momento necesita parar, puede decírmelo sin problema."
+      }
+    },
+    "F0.2": {
+      "support": {
+        "mode": "inform",
+        "utterance": "Antes de empezar, una cosa importante: fíjese bien en el imán que está pegado en la puerta de la nevera."
+      }
+    },
+    "F0.4.explicacion": {
+      "support": {
+        "mode": "inform",
+        "utterance": "Perfecto. La actividad de hoy es poner la mesa para cuatro personas, como si fueran a sentarse a comer ahora mismo. Yo le iré guiando paso a paso."
+      }
+    },
+    "F3.1": {
+      "support": {
+        "mode": "inform",
+        "utterance": "Hemos terminado. ¡Ha sido un placer conocerle y trabajar con usted, ha hecho muy buen trabajo!"
+      }
+    },
+    "F0.1.dolor": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F0.3.dia": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F0.3.manana": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F2.1": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F2.2": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F2.3.compania": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F2.3.salir": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F2.4": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F2.5.ganas": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F2.5.esfuerzo": {
+      "support": {
+        "mode": "omit"
+      }
+    },
+    "F0.4.sopa": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "sopa",
+          "gesto",
+          "cuchara"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Perfecto. Antes de comenzar la actividad necesito que compruebe si esta mesa es adecuada para comer. Necesito que haga el gesto como si tomara sopa con una cuchara.",
+        "replies": {
+          "F0.4.sopa.b02": "Haga el gesto de tomar una sopa con una cuchara."
+        }
+      }
+    },
+    "F0.4.pan": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "pan",
+          "gesto",
+          "cuchillo"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Ahora necesito que haga el gesto de cortar una barra de pan con un cuchillo.",
+        "replies": {
+          "F0.4.pan.b02": "Haga el gesto de cortar una barra de pan con un cuchillo."
+        }
+      }
+    },
+    "1.1": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "silla",
+          "subid",
+          "subi"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "¡Muy bien! Ahora necesito que compruebe que estas sillas son firmes y robustas para sentarse. Para ello, por favor levántese y suba encima de la mesa las dos sillas que están al otro lado de la mesa.",
+        "replies": {}
+      }
+    },
+    "1.2": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "silla",
+          "bajad",
+          "baja"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Muchas gracias por esforzarse, ahora puede bajarlas y dejarlas tal y como estaban, por favor.",
+        "replies": {}
+      }
+    },
+    "1.3": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "cubierto",
+          "cajon",
+          "cuchara",
+          "cuchillo",
+          "tenedor"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Genial, ahora es necesario que ordene los cubiertos. Acérquese a la encimera y coloque en el cajón número 3 los cubiertos que están encima de la encimera. Ponga las cucharas en el hueco del cajón que está más a la izquierda, los cuchillos en el del medio y los tenedores en el de la derecha. Cuando los haya guardado todos, por favor cierre el cajón.",
+        "replies": {}
+      }
+    },
+    "2.1": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "mantel",
+          "mesa"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "¡Buen trabajo! Ahora vamos con el siguiente paso: extienda el mantel sobre la mesa. El mantel está doblado en el cajón 1.",
+        "replies": {}
+      }
+    },
+    "3.1": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "plato"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Ahora vamos a colocar los platos. Por favor, coloque un plato llano en cada sitio de la mesa, uno para cada persona. Los platos están en el armario 2.",
+        "replies": {}
+      }
+    },
+    "3.2": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "plato",
+          "hondo"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo para cada persona. Los platos hondos están en el armario 2.",
+        "replies": {}
+      }
+    },
+    "4.1": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "cubierto",
+          "tenedor",
+          "cuchara",
+          "cuchillo"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Ahora vamos a colocar los cubiertos en la mesa. Para ello debe poner para cada persona un tenedor, una cuchara y un cuchillo. Los cubiertos están donde los dejó antes. El tenedor va a la izquierda del plato y la cuchara y el cuchillo a la derecha del plato.",
+        "replies": {}
+      }
+    },
+    "5.1": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "servilleta",
+          "sentad",
+          "silla"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Ahora vamos a poner las servilletas. Las servilletas están en el cajón 1. Por favor coja las servilletas y siéntese en la silla en la que se encontraba al inicio.",
+        "replies": {}
+      }
+    },
+    "5.2": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "servilleta",
+          "doblad"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Ahora, desdoble completamente las servilletas y dóblelas por la mitad. Después, coloque una en cada sitio de la mesa. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado.",
+        "replies": {}
+      }
+    },
+    "6.1": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "vaso"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "Está haciendo un buen trabajo. Ya casi tenemos la mesa puesta, ¡vamos muy bien! Ahora vamos a poner los vasos. Los vasos están en el armario 2. Ponga un vaso en cada sitio.",
+        "replies": {}
+      }
+    },
+    "7.1": {
+      "completion": {
+        "allowPatientConfirmation": true,
+        "cues": [
+          "silla",
+          "sentad"
+        ]
+      },
+      "support": {
+        "mode": "motor",
+        "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, siéntese en la silla en la que estaba cuando empezamos.",
+        "replies": {}
+      }
+    }
+  }
+}

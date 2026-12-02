@@ -32,7 +32,7 @@ export function publicState(loaded: LoadedDefinition, execution: ProtocolExecuti
       nodeId: node.id,
       phase: node.phase,
       title: node.title,
-      instruction: (focus ?? node).utterance,
+      instruction: execution.interaction?.communicationSupport && !focus ? (node.communicationSupport?.utterance ?? node.utterance) : (focus ?? node).utterance,
       type: node.type,
       dual: dual
         ? {

@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadDefinition, parseDefinition } from '../server/protocol/definition';
 import { createExecution, reduce } from '../server/protocol/reducer';
+import { SOURCE_PROFILE } from '../server/protocol/interaction-config';
 import type { Effect, ProtocolEvent, ProtocolExecution, Target } from '../shared/protocol';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -22,7 +23,7 @@ class Sim {
   fx: Effect[] = [];
   last: ReturnType<typeof reduce> | null = null;
   constructor() {
-    this.s = createExecution(L, { id: 'exec', referenceDate: '2025-01-06' }, this.ctx());
+    this.s = createExecution(L, { id: 'exec', referenceDate: '2025-01-06', profile: SOURCE_PROFILE }, this.ctx());
   }
   ctx() {
     return { at: '2025-01-06T10:00:00.000Z', id: () => `id${++this.n}` };
@@ -307,7 +308,7 @@ async function protocolSession() {
     'test',
   );
   const clock = new ManualClock();
-  const sessions = new Sessions(store, undefined, 'mock', clock);
+  const sessions = new Sessions(store, undefined, 'mock', clock, SOURCE_PROFILE);
   const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta ficticia');
   await new Promise((r) => setImmediate(r));
   return { store, sessions, clock, id: e.id };
@@ -369,7 +370,14 @@ test('urjc-fast: the deterministic classifier separates repeat, navigation, with
   assert.deepEqual(c('2.2.q7', 'Tres'), { intent: 'answer', answerCode: '2.2.q7.b01', numericValue: 3 });
   assert.equal(c('3.1.personas', 'Cuatro').intent === 'answer' && (c('3.1.personas', 'Cuatro') as { answerCode: string }).answerCode, '3.1.personas.b01');
   assert.equal((c('3.1.personas', 'siete') as { answerCode: string }).answerCode, '3.1.personas.b02');
-  assert.equal(c('1.1', 'Listo').intent, 'completion_claimed');
+  const node = L.node('1.1');
+  const conf = (t: string) => classifyAnswer(node, t, node).intent;
+  assert.equal(conf('Listo'), 'completion_claimed');
+  assert.equal(conf('He terminado, podemos seguir'), 'completion_claimed');
+  assert.equal(conf('Ya he puesto las sillas'), 'completion_claimed');
+  for (const t of ['No, todavía no', 'Casi listo', '¿Ya está?', 'Creo que ya está', 'Listo pero falta una', 'Espera, ya casi'])
+    assert.notEqual(conf(t), 'completion_claimed', t);
+  assert.notEqual(c('1.1', 'Listo').intent, 'completion_claimed', 'without a confirmation context it is no completion');
   assert.equal(c('1.1', 'bla bla').intent, 'unclear');
 });
 
@@ -410,7 +418,7 @@ test('urjc-fast: voice protocol greets once media is up, times the window from t
   );
   const clock = new ManualClock();
   const voice = new FakeVoice();
-  const sessions = new Sessions(store, () => voice, 'mock', clock);
+  const sessions = new Sessions(store, () => voice, 'mock', clock, SOURCE_PROFILE);
   try {
     const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta');
     await new Promise((r) => setImmediate(r));
@@ -448,7 +456,7 @@ test('urjc-fast: a manual transition waits for the audio cut; an unconfirmed cut
     'test',
   );
   const voice = new FakeVoice();
-  const sessions = new Sessions(store, () => voice, 'mock', new ManualClock());
+  const sessions = new Sessions(store, () => voice, 'mock', new ManualClock(), SOURCE_PROFILE);
   try {
     const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta');
     await new Promise((r) => setImmediate(r));
@@ -477,7 +485,7 @@ async function voiceSession() {
   );
   const clock = new ManualClock();
   const voice = new FakeVoice();
-  const sessions = new Sessions(store, () => voice, 'mock', clock);
+  const sessions = new Sessions(store, () => voice, 'mock', clock, SOURCE_PROFILE);
   const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta');
   await tick();
   sessions.bindMedia(e.id, () => {});
@@ -534,13 +542,13 @@ test('urjc-fast: R1 verbal outcomes of physical steps reach the engine through t
   const v = await voiceSession();
   try {
     await v.goTo('1.1');
-    v.say('Listo');
-    await tick();
-    assert.equal(v.state().execution.mainTaskId, '1.1', 'a claim never completes the physical step');
-    assert.equal(v.state().execution.patientClaimedComplete, true);
     v.say('No puedo levantar las sillas');
     await tick();
     assert.ok(v.logged('1.1.b03'));
+    v.say('Listo');
+    await tick();
+    assert.equal(v.state().execution.mainTaskId, '2.1', 'a spoken confirmation resolves the physical step');
+    assert.equal(v.state().execution.completions.at(-1)?.kind, 'patient_reported');
     await v.goTo('1.3');
     v.say('¿Dónde pongo las cucharas?');
     await tick();

@@ -58,6 +58,16 @@ export const nodeSchema = z
     branches: z.array(branchSchema),
     notes: z.array(z.string()),
     source: z.object({ locutionTable: z.number(), pdfPages: z.array(z.number()) }),
+    /** From the interaction overlay: a patient's «ya está» may end this physical task. */
+    completionPolicy: z.object({ allowPatientConfirmation: z.boolean(), cues: z.array(z.string()) }).optional(),
+    /** From the interaction overlay: how this node is delivered when the clinician enables communication support. */
+    communicationSupport: z
+      .object({
+        mode: z.enum(['omit', 'inform', 'motor']),
+        utterance: z.string().nullable(),
+        replies: z.record(z.string(), z.string()),
+      })
+      .optional(),
   })
   .strict();
 export const definitionSchema = z
@@ -77,6 +87,27 @@ export const definitionSchema = z
       z.object({ parent: z.string(), trigger: z.string(), children: z.array(z.string()).min(1), triggerLabel: z.string() }),
     ),
     nodes: z.array(nodeSchema),
+  })
+  .strict();
+export const interactionOverlaySchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    protocolId: z.string(),
+    version: z.string(),
+    note: z.string(),
+    nodes: z.record(
+      z.string(),
+      z.object({
+        completion: z.object({ allowPatientConfirmation: z.boolean(), cues: z.array(z.string()) }).optional(),
+        support: z
+          .object({
+            mode: z.enum(['omit', 'inform', 'motor']),
+            utterance: z.string().nullable().optional(),
+            replies: z.record(z.string(), z.string()).optional(),
+          })
+          .optional(),
+      }),
+    ),
   })
   .strict();
 export type Branch = z.infer<typeof branchSchema>;
@@ -136,6 +167,47 @@ export type LogEntry = {
   source: EventSource;
   revision: number;
 };
+/** Technical timing profile of the interaction. It adapts the Word windows and is recorded with the execution. */
+export type InteractionProfile = {
+  version: string;
+  turnGraceMs: number;
+  reminderMs: number;
+  attentionMs: number;
+  interquestionPauseMs: number;
+  autoReprompt: boolean;
+  bridgeEnabled: boolean;
+  bridgeTimeoutMs: number;
+};
+export type InteractionState = {
+  profile: InteractionProfile;
+  /** Clinician-selected adaptation: the assistant asks for no spoken answers or confirmations. */
+  communicationSupport: boolean;
+  communicationRevision: number;
+  /** Bumped by every operation that invalidates pending work (pause, navigation, adaptation change). */
+  interactionEpoch: number;
+  /** The adaptation was selected while paused or stopped and applies on the next explicit resume. */
+  adaptationPending: boolean;
+  changes: Array<{ at: string; enabled: boolean; revision: number; actor: string }>;
+};
+export type CompletionResolution = {
+  taskId: string;
+  visitId: string;
+  inputTurnId: string | null;
+  interactionEpoch: number;
+  /** patient_reported is a declaration, never visual evidence of a correct execution. */
+  kind: 'patient_reported' | 'manual_simulation' | 'vision_observed';
+  source: EventSource;
+  at: string;
+};
+export type Omission = {
+  questionId: string;
+  visitId: string;
+  disposition: 'omitted_communication_support';
+  actorId: string;
+  at: string;
+  communicationRevision: number;
+};
+export type Exposure = { nodeId: string; visitId: string; variant: 'standard' | 'supported' };
 export type ProtocolExecution = {
   id: string;
   protocolId: string;
@@ -157,13 +229,21 @@ export type ProtocolExecution = {
   // Auxiliary state
   trail: Array<{ taskId: string; visitId: string }>;
   /** Utterance whose confirmed delivery opens the answer window. */
-  window: { utteranceId: string; promptId: string; delivered: boolean; held?: boolean } | null;
+  window: { utteranceId: string; promptId: string; delivered: boolean; held?: boolean; variant?: 'standard' | 'supported' } | null;
   pendingUtterances: string[];
   exit: { to: string; jump: boolean; source: EventSource } | null;
   dialogueTrigger: { source: EventSource; milestoneUnobserved: boolean } | null;
   motorEndedBeforeDialogue: boolean;
   patientClaimedComplete: boolean;
-  attention: 'patient_withdrawal' | 'navigation_request' | 'presentation_failed' | 'presentation_interrupted' | 'unclear_answer' | null;
+  attention:
+    | 'patient_withdrawal'
+    | 'navigation_request'
+    | 'presentation_failed'
+    | 'presentation_interrupted'
+    | 'unclear_answer'
+    | 'waiting_response'
+    | 'prolonged_wait'
+    | null;
   stopped: boolean;
   resumeStatus: ExecutionStatus | null;
   physicalStateUnknown: boolean;
@@ -174,19 +254,27 @@ export type ProtocolExecution = {
   skipped: SkippedNode[];
   log: LogEntry[];
   seenEvents: string[];
+  interaction: InteractionState;
+  completions: CompletionResolution[];
+  omissions: Omission[];
+  exposures: Exposure[];
 };
 
 // ---------- Events and effects ----------
 
 /** Facts extracted by Node's own parser (never by the model) that conditional marks depend on. */
 export type AnswerFacts = { day?: string; mood?: 'positive' | 'negative' };
-export type Target = { visitId?: string; taskEpoch?: number };
+export type Target = { visitId?: string; taskEpoch?: number; interactionEpoch?: number; communicationRevision?: number };
 export type ProtocolEvent =
   | { type: 'start' }
   | { type: 'presentation.delivered'; utteranceId: string }
   | { type: 'presentation.failed'; utteranceId: string }
   | { type: 'presentation.interrupted'; utteranceId: string }
   | { type: 'patient.input_received'; promptId: string }
+  | { type: 'patient.speaking'; promptId: string }
+  | { type: 'patient.input_released'; promptId: string }
+  | { type: 'patient.task_confirmed'; inputTurnId: string }
+  | { type: 'settings.communication_changed'; enabled: boolean; actor: string }
   | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts }
   | { type: 'patient.repeat_requested'; promptId?: string }
   | { type: 'patient.completion_claimed' }
@@ -201,7 +289,7 @@ export type ProtocolEvent =
       source: 'manual_simulation' | 'mqtt';
       observedAt?: string;
     }
-  | { type: 'timer.elapsed'; promptId: string; utteranceId: string }
+  | { type: 'timer.elapsed'; promptId: string; utteranceId: string; kind?: 'silence' | 'reminder' | 'attention' }
   | { type: 'therapist.next' }
   | { type: 'therapist.previous' }
   | { type: 'therapist.repeat' }
@@ -209,9 +297,21 @@ export type ProtocolEvent =
   | { type: 'session.resumed' };
 export type SpeakRole = 'instruction' | 'reply' | 'repeat' | 'repetition';
 export type Effect =
-  | { type: 'speak'; utteranceId: string; promptId: string; text: string; role: SpeakRole; opensWindow: boolean }
+  | {
+      type: 'speak';
+      utteranceId: string;
+      promptId: string;
+      text: string;
+      role: SpeakRole;
+      opensWindow: boolean;
+      /** Real pause to leave after the patient's turn and the previous utterance before this one. */
+      pauseMs: number;
+      /** Node already chose this next question; only then may a short linking phrase precede it. */
+      bridge: null | { fromNodeId: string };
+    }
   | { type: 'cancelSpeech' }
-  | { type: 'arm'; utteranceId: string; promptId: string; ms: number }
+  | { type: 'invalidateInput' }
+  | { type: 'arm'; utteranceId: string; promptId: string; ms: number; kind: 'silence' | 'reminder' | 'attention' }
   | { type: 'cancelTimers' }
   | { type: 'stop_activity' }
   | { type: 'notify'; code: string };
@@ -234,6 +334,14 @@ export const protocolControlSchema = z
     code: z.string().min(1).max(64).optional(),
   })
   .strict();
+export const interactionSettingsSchema = z
+  .object({
+    requestId: z.string().uuid(),
+    expectedRevision: z.number().int().min(0),
+    communicationSupportEnabled: z.boolean(),
+  })
+  .strict();
+export type InteractionSettings = z.infer<typeof interactionSettingsSchema>;
 export type ProtocolControl = z.infer<typeof protocolControlSchema>;
 
 /** What the therapist UI renders: text-free except for the literal instruction of the active step. */

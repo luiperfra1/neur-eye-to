@@ -1,0 +1,66 @@
+import type { InteractionProfile } from '../../shared/protocol';
+
+export const PROFILE_VERSION = 'urjc-interaction-adapted-1';
+
+/** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
+export const ADAPTED_PROFILE: InteractionProfile = {
+  version: PROFILE_VERSION,
+  turnGraceMs: 2500,
+  reminderMs: 30_000,
+  attentionMs: 60_000,
+  interquestionPauseMs: 1200,
+  autoReprompt: false,
+  bridgeEnabled: true,
+  bridgeTimeoutMs: 1500,
+};
+/** The windows of the Word source: three automatic prompts after 10 s of silence. Reference only. */
+export const SOURCE_PROFILE: InteractionProfile = {
+  ...ADAPTED_PROFILE,
+  version: 'urjc-word-source-1',
+  autoReprompt: true,
+  bridgeEnabled: false,
+};
+
+const int = (env: NodeJS.ProcessEnv, key: string, fallback: number, min: number, max: number) => {
+  const raw = env[key];
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${key} debe ser un entero entre ${min} y ${max}.`);
+  return n;
+};
+const bool = (env: NodeJS.ProcessEnv, key: string, fallback: boolean) => {
+  const raw = env[key];
+  if (raw === undefined || raw === '') return fallback;
+  if (raw !== 'true' && raw !== 'false') throw new Error(`${key} debe ser true o false.`);
+  return raw === 'true';
+};
+
+/** Reads and validates the profile; a wrong unit or an incoherent pair fails at startup, never mid-session. */
+export function readInteractionProfile(env: NodeJS.ProcessEnv = process.env): InteractionProfile {
+  const d = ADAPTED_PROFILE;
+  const profile: InteractionProfile = {
+    version: d.version,
+    turnGraceMs: int(env, 'PROTOCOL_USER_TURN_GRACE_MS', d.turnGraceMs, 0, 30_000),
+    reminderMs: int(env, 'PROTOCOL_RESPONSE_REMINDER_MS', d.reminderMs, 1000, 600_000),
+    attentionMs: int(env, 'PROTOCOL_RESPONSE_ATTENTION_MS', d.attentionMs, 1000, 1_200_000),
+    interquestionPauseMs: int(env, 'PROTOCOL_INTERQUESTION_PAUSE_MS', d.interquestionPauseMs, 0, 10_000),
+    autoReprompt: bool(env, 'PROTOCOL_AUTO_REPROMPT_ENABLED', d.autoReprompt),
+    bridgeEnabled: bool(env, 'PROTOCOL_BRIDGE_ENABLED', d.bridgeEnabled),
+    bridgeTimeoutMs: int(env, 'PROTOCOL_BRIDGE_TIMEOUT_MS', d.bridgeTimeoutMs, 100, 10_000),
+  };
+  if (profile.attentionMs <= profile.reminderMs)
+    throw new Error('PROTOCOL_RESPONSE_ATTENTION_MS debe ser mayor que PROTOCOL_RESPONSE_REMINDER_MS.');
+  return profile;
+}
+
+/** Fills the interaction fields of a checkpoint written before they existed, without rewriting history. */
+export function defaultInteractionState() {
+  return {
+    profile: { ...SOURCE_PROFILE },
+    communicationSupport: false,
+    communicationRevision: 0,
+    interactionEpoch: 0,
+    adaptationPending: false,
+    changes: [],
+  };
+}

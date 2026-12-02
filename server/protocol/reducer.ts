@@ -4,6 +4,7 @@ import {
   WAIT_PARENT,
   type AnswerFacts,
   type Branch,
+  type InteractionProfile,
   type Effect,
   type EventSource,
   type EvidenceStatus,
@@ -16,14 +17,17 @@ import {
 } from '../../shared/protocol';
 import type { LoadedDefinition } from './definition';
 import { evaluateGuard } from './guards';
+import { ADAPTED_PROFILE } from './interaction-config';
 
 export type Ctx = { at: string; id: () => string };
 const LOG_LIMIT = 400;
 const SEEN_LIMIT = 200;
+/** A reply that asks the patient to speak back; adapted variants must never contain one. */
+const ORAL_REQUEST = /d[ií]game|d[ií]ga |av[ií]se|listo|ya est[aá]|resp[oó]nd|cu[eé]nte|[¿?]/i;
 
 export function createExecution(
   loaded: LoadedDefinition,
-  init: { id: string; referenceDate: string; visionMode?: 'manual' | 'mqtt' },
+  init: { id: string; referenceDate: string; visionMode?: 'manual' | 'mqtt'; profile?: InteractionProfile; communicationSupport?: boolean },
   ctx: Ctx,
 ): ProtocolExecution {
   const d = loaded.definition;
@@ -63,6 +67,17 @@ export function createExecution(
     skipped: [],
     log: [],
     seenEvents: [],
+    interaction: {
+      profile: init.profile ?? ADAPTED_PROFILE,
+      communicationSupport: init.communicationSupport ?? false,
+      communicationRevision: 0,
+      interactionEpoch: 0,
+      adaptationPending: false,
+      changes: [],
+    },
+    completions: [],
+    omissions: [],
+    exposures: [],
   };
 }
 
@@ -70,6 +85,9 @@ class Reject extends Error {}
 
 class Machine {
   fx: Effect[] = [];
+  get at() {
+    return this.ctx.at;
+  }
   constructor(
     private L: LoadedDefinition,
     readonly s: ProtocolExecution,
@@ -102,18 +120,83 @@ class Machine {
     if (this.s.log.length > LOG_LIMIT) this.s.log.splice(0, this.s.log.length - LOG_LIMIT);
   }
 
+  /** Set while a patient's answer is being applied: the next question is then paced and may be linked. */
+  pace = false;
+  private from: string | null = null;
+  get adapted() {
+    return this.s.interaction.communicationSupport;
+  }
+  /** What is said for a node under the current adaptation. */
+  text(node: ProtocolNode) {
+    return (this.adapted && node.communicationSupport?.utterance) || node.utterance;
+  }
+  replyText(node: ProtocolNode, b: Branch) {
+    if (!b.reply || b.silent) return null;
+    if (!this.adapted) return b.reply;
+    const sup = node.communicationSupport;
+    const own = sup?.replies[b.id];
+    if (own) return own;
+    return node.type === 'motor' && ORAL_REQUEST.test(b.reply) ? (sup?.utterance ?? b.reply) : b.reply;
+  }
+  omit(questionId: string) {
+    const i = this.s.interaction;
+    this.s.omissions.push({
+      questionId,
+      visitId: this.s.visitId,
+      disposition: 'omitted_communication_support',
+      actorId: i.changes.at(-1)?.actor ?? 'system',
+      at: this.ctx.at,
+      communicationRevision: i.communicationRevision,
+    });
+  }
+  private recordCompletion(node: ProtocolNode, source: EventSource, inputTurnId: string | null) {
+    this.s.completions.push({
+      taskId: node.id,
+      visitId: this.s.visitId,
+      inputTurnId,
+      interactionEpoch: this.s.interaction.interactionEpoch,
+      kind: source === 'patient' ? 'patient_reported' : source === 'mqtt' ? 'vision_observed' : 'manual_simulation',
+      source,
+      at: this.ctx.at,
+    });
+  }
+
   speak(text: string, promptId: string, role: SpeakRole, opensWindow: boolean) {
     const utteranceId = this.ctx.id();
+    const profile = this.s.interaction.profile;
     this.s.pendingUtterances.push(utteranceId);
+    if (this.s.attention === 'waiting_response' || this.s.attention === 'prolonged_wait') this.s.attention = null;
     if (opensWindow) {
       this.fx.push({ type: 'cancelTimers' });
-      this.s.window = { utteranceId, promptId, delivered: false };
+      this.s.window = { utteranceId, promptId, delivered: false, variant: this.adapted ? 'supported' : 'standard' };
       this.s.activeUtteranceId = utteranceId;
     }
-    this.fx.push({ type: 'speak', utteranceId, promptId, text, role, opensWindow });
+    const question = role === 'instruction' && this.node(promptId).type !== 'motor';
+    this.fx.push({
+      type: 'speak',
+      utteranceId,
+      promptId,
+      text,
+      role,
+      opensWindow,
+      pauseMs: this.pace && role === 'instruction' ? profile.interquestionPauseMs : 0,
+      bridge: this.pace && question && profile.bridgeEnabled && !this.adapted && this.from ? { fromNodeId: this.from } : null,
+    });
     this.s.status = 'presenting';
   }
+  /** Timers for an answer window that was just opened or resumed. */
+  armWindow(utteranceId: string, promptId: string) {
+    const p = this.s.interaction.profile;
+    if (p.autoReprompt)
+      return void this.fx.push({ type: 'arm', utteranceId, promptId, ms: this.L.definition.window.responseMs, kind: 'silence' });
+    // Waiting is only shown to the clinician: nothing is spoken, skipped or marked for a long silence.
+    this.fx.push(
+      { type: 'arm', utteranceId, promptId, ms: p.reminderMs, kind: 'reminder' },
+      { type: 'arm', utteranceId, promptId, ms: p.attentionMs, kind: 'attention' },
+    );
+  }
   cancelOutput() {
+    this.s.interaction.interactionEpoch++;
     this.s.pendingUtterances = [];
     this.s.window = null;
     this.s.activeUtteranceId = null;
@@ -181,15 +264,25 @@ class Machine {
     });
   }
 
-  enterMain(id: string, replaceTop = false) {
+  enterMain(id: string, replaceTop = false): void {
     const s = this.s;
     const node = this.node(id);
+    const sup = this.adapted ? node.communicationSupport : undefined;
+    if (sup?.mode === 'omit') {
+      // A purely oral question is not asked: it is recorded as omitted and the structural order continues.
+      s.visitId = this.ctx.id();
+      this.omit(node.id);
+      this.log('omitted_communication', null, 'therapist');
+      return node.next === COMPLETED ? this.finish() : this.enterMain(node.next, replaceTop);
+    }
+    s.interaction.interactionEpoch++;
     s.taskEpoch++;
     s.visitId = this.ctx.id();
     s.mainTaskId = id;
     s.phaseId = `phase${node.phase}`;
     s.motorStatus = node.type === 'motor' ? 'waiting' : 'not_applicable';
-    s.dialogueStatus = this.L.dual(id) ? 'not_started' : 'not_applicable';
+    const dual = this.L.dual(id);
+    s.dialogueStatus = dual ? (sup ? 'skipped' : 'not_started') : 'not_applicable';
     s.dialogueTaskId = null;
     s.exit = null;
     s.dialogueTrigger = null;
@@ -199,7 +292,43 @@ class Machine {
     s.visitedMainTasks.push({ taskId: id, visitId: s.visitId });
     if (replaceTop && s.trail.length) s.trail[s.trail.length - 1] = { taskId: id, visitId: s.visitId };
     else s.trail.push({ taskId: id, visitId: s.visitId });
-    this.speak(node.utterance, id, 'instruction', true);
+    if (dual && sup) for (const c of dual.children) this.omit(c);
+    this.speak(sup?.utterance ?? node.utterance, id, 'instruction', true);
+  }
+  /** Applies a freshly enabled adaptation to whatever is in progress; earlier answers are never touched. */
+  applyAdaptation() {
+    const s = this.s;
+    s.interaction.adaptationPending = false;
+    const main = this.node(s.mainTaskId);
+    const sup = main.communicationSupport;
+    const exposed = s.exposures.some((e) => e.nodeId === main.id && e.visitId === s.visitId);
+    if (s.dialogueStatus === 'active') {
+      const dual = this.L.dual(main.id)!;
+      const from = Math.max(0, dual.children.indexOf(s.dialogueTaskId!));
+      for (const c of dual.children.slice(from)) this.omit(c);
+      s.dialogueStatus = 'skipped';
+      s.dialogueTaskId = null;
+      this.cancelOutput();
+      if (s.motorStatus === 'waiting' && !exposed) this.speak(this.text(main), main.id, 'repeat', true);
+      return this.tryLeave(main);
+    }
+    if (main.type === 'motor') {
+      if (s.dialogueStatus === 'not_started') {
+        s.dialogueStatus = 'skipped';
+        for (const c of this.L.dual(main.id)?.children ?? []) this.omit(c);
+      }
+      if (s.window && !s.window.delivered) {
+        this.cancelOutput();
+        if (s.motorStatus === 'waiting') this.speak(this.text(main), main.id, 'repeat', true);
+      } else if (s.pendingUtterances.length) this.cancelOutput();
+      return this.tryLeave(main);
+    }
+    this.cancelOutput();
+    if (sup?.mode === 'inform') return this.speak(this.text(main), main.id, 'repeat', true);
+    this.omit(main.id);
+    this.log('omitted_communication', null, 'therapist');
+    if (main.next === COMPLETED) return this.finish();
+    this.enterMain(main.next, true);
   }
   private finish() {
     this.s.status = 'finished';
@@ -263,12 +392,15 @@ class Machine {
   }
 
   /** Applies one branch of the focused node. Replies are spoken before the next prompt, in order. */
-  takeBranch(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number, facts?: AnswerFacts) {
+  takeBranch(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number, facts?: AnswerFacts, turnId: string | null = null) {
     const s = this.s;
     this.log(b.trigger, b.id, source);
     this.applyMarks(node, b, source, facts);
     if (node.type === 'pain' && b.match === 'number') this.recordPain(node, numericValue, source);
-    const reply = b.reply && !b.silent ? b.reply : null;
+    if (node.type === 'motor' && b.trigger === 'complete') this.recordCompletion(node, source, turnId);
+    this.pace = source === 'patient';
+    this.from = node.id;
+    const reply = this.replyText(node, b);
     if (b.to === null) {
       // The node stays: a clarification reopens the answer window; a silent/observational row does nothing.
       if (reply) this.speak(reply, node.id, 'reply', true);
@@ -322,7 +454,7 @@ class Machine {
     r.automatic++;
     this.log(b.trigger, b.id, source);
     if (b.trigger === 'silence2') this.applyMarks(node, b, source);
-    this.speak(b.reply ?? node.utterance, node.id, 'repetition', true);
+    this.speak(this.replyText(node, b) ?? this.text(node), node.id, 'repetition', true);
   }
 
   delivered(utteranceId: string) {
@@ -334,8 +466,18 @@ class Machine {
     if (w && w.utteranceId === utteranceId) {
       w.delivered = true;
       const n = this.node(w.promptId);
+      s.exposures.push({ nodeId: n.id, visitId: s.visitId, variant: w.variant ?? 'standard' });
       // Motor steps are never timed: lack of vision is not inactivity.
-      if (n.type !== 'motor' && !w.held) this.fx.push({ type: 'arm', utteranceId, promptId: w.promptId, ms: this.L.definition.window.responseMs });
+      if (n.type !== 'motor' && !w.held) this.armWindow(utteranceId, w.promptId);
+      // A supported informative node asks for nothing: once it has been heard the walkthrough continues.
+      if (this.adapted && n.communicationSupport?.mode === 'inform' && n.id === s.mainTaskId && !s.stopped) {
+        s.window = null;
+        s.activeUtteranceId = null;
+        this.pace = true;
+        this.from = null;
+        this.fx.push({ type: 'cancelTimers' });
+        return this.goMain(n.next);
+      }
     }
     this.settle();
   }
@@ -351,6 +493,10 @@ export function reduce(
   const ignored = (reason: string): ReduceResult => ({ state: prev, effects: [], outcome: 'ignored', reason });
   if (target?.visitId !== undefined && target.visitId !== prev.visitId) return ignored('stale_visit');
   if (target?.taskEpoch !== undefined && target.taskEpoch !== prev.taskEpoch) return ignored('stale_epoch');
+  if (target?.interactionEpoch !== undefined && target.interactionEpoch !== prev.interaction.interactionEpoch)
+    return ignored('stale_interaction');
+  if (target?.communicationRevision !== undefined && target.communicationRevision !== prev.interaction.communicationRevision)
+    return ignored('stale_communication');
   if (event.type === 'observation') {
     if (prev.seenEvents.includes(event.eventId)) return ignored('duplicate');
   }
@@ -421,8 +567,61 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       m.fx.push({ type: 'cancelTimers' });
       return;
     }
+    case 'patient.speaking': {
+      live();
+      const w = s.window;
+      if (event.promptId !== m.focusId() || !w || w.promptId !== event.promptId) return reject('no_window');
+      // Someone is talking: the answer window closes until the turn ends. Not silence, not an answer yet.
+      w.held = true;
+      if (s.attention === 'waiting_response' || s.attention === 'prolonged_wait') s.attention = null;
+      m.fx.push({ type: 'cancelTimers' });
+      return;
+    }
+    case 'patient.input_released': {
+      live();
+      const w = s.window;
+      if (event.promptId !== m.focusId() || !w || w.promptId !== event.promptId || !w.held) return reject('no_window');
+      // Noise or an empty turn: waiting resumes from now, still without penalising anyone.
+      w.held = false;
+      if (w.delivered && L.node(w.promptId).type !== 'motor') m.armWindow(w.utteranceId, w.promptId);
+      return;
+    }
+    case 'patient.task_confirmed': {
+      live();
+      const node = main();
+      if (node.type !== 'motor' || s.motorStatus !== 'waiting') return reject('no_motor_step');
+      if (!node.completionPolicy?.allowPatientConfirmation) return reject('confirmation_not_allowed');
+      if (s.completions.some((c) => c.inputTurnId === event.inputTurnId)) return reject('duplicate_turn');
+      // The declaration ends the wait for the action. It proves nothing about how it was done.
+      return m.takeBranch(node, node.branches[0]!, 'patient', undefined, undefined, event.inputTurnId);
+    }
+    case 'settings.communication_changed': {
+      if (s.status === 'finished') return reject('finished');
+      const i = s.interaction;
+      if (event.enabled === i.communicationSupport) return reject('unchanged');
+      i.communicationSupport = event.enabled;
+      i.communicationRevision++;
+      i.interactionEpoch++;
+      i.changes.push({ at: m.at, enabled: event.enabled, revision: i.communicationRevision, actor: event.actor });
+      if (i.changes.length > 50) i.changes.shift();
+      if (s.attention === 'waiting_response' || s.attention === 'prolonged_wait') s.attention = null;
+      m.fx.push({ type: 'cancelTimers' }, { type: 'invalidateInput' });
+      if (!event.enabled) {
+        i.adaptationPending = false;
+        return;
+      }
+      if (s.status === 'ready') return;
+      if (s.status === 'paused' || s.stopped) {
+        i.adaptationPending = true;
+        return;
+      }
+      m.applyAdaptation();
+      m.settle();
+      return;
+    }
     case 'session.suspended': {
       if (['ready', 'paused', 'finished'].includes(s.status)) return reject('not_applicable');
+      s.interaction.interactionEpoch++;
       s.resumeStatus = s.status;
       s.status = 'paused';
       s.pendingUtterances = [];
@@ -435,8 +634,12 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       s.resumeStatus = null;
       const w = s.window;
       if (w) w.held = false;
-      if (w?.delivered && L.node(w.promptId).type !== 'motor')
-        m.fx.push({ type: 'arm', utteranceId: w.utteranceId, promptId: w.promptId, ms: L.definition.window.responseMs });
+      if (s.interaction.adaptationPending) {
+        m.applyAdaptation();
+        m.settle();
+        return;
+      }
+      if (w?.delivered && L.node(w.promptId).type !== 'motor') m.armWindow(w.utteranceId, w.promptId);
       else s.window = null; // never delivered: the therapist recovers the step with «Repetir instrucción»
       m.settle();
       return;
@@ -447,6 +650,14 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       if (!w || !w.delivered || w.held || w.utteranceId !== event.utteranceId || w.promptId !== event.promptId || w.promptId !== m.focusId())
         return reject('stale_timer');
       if (L.node(w.promptId).type === 'motor') return reject('motor_not_timed');
+      const kind = event.kind ?? 'silence';
+      if (kind === 'reminder' || kind === 'attention') {
+        const code = kind === 'reminder' ? 'waiting_response' : 'prolonged_wait';
+        s.attention = code;
+        m.fx.push({ type: 'notify', code });
+        return;
+      }
+      if (!s.interaction.profile.autoReprompt) return reject('auto_reprompt_disabled');
       return m.silenceStep(L.node(w.promptId), 'timer');
     }
     case 'patient.repeat_requested': {
@@ -457,14 +668,14 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       rep.requested++;
       const b = node.branches.find((x) => x.trigger === 'repeat');
       if (b) m.takeRepeatMarks(node, b);
-      m.speak(`${L.definition.repeatLead} ${node.utterance}`, node.id, 'repeat', true);
+      m.speak(`${L.definition.repeatLead} ${m.text(node)}`, node.id, 'repeat', true);
       return;
     }
     case 'therapist.repeat': {
       live();
       const node = focus();
       m.cancelOutput();
-      m.speak(node.utterance, node.id, 'repeat', true);
+      m.speak(m.text(node), node.id, 'repeat', true);
       return;
     }
     case 'patient.completion_claimed': {

@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   COMPLETED,
   STOP,
   WAIT_PARENT,
   definitionSchema,
+  interactionOverlaySchema,
   type ProtocolDefinition,
   type ProtocolNode,
 } from '../../shared/protocol';
@@ -76,13 +77,41 @@ export function validateDefinition(def: ProtocolDefinition) {
   if (lost.length) fail(`unreachable nodes: ${lost.join(', ')}`);
 }
 
-export function parseDefinition(raw: string): LoadedDefinition {
+/** Merges the interaction overlay (completion policies and supported variants) into the nodes. */
+function applyOverlay(def: ProtocolDefinition, overlayRaw: string) {
+  const overlay = interactionOverlaySchema.parse(JSON.parse(overlayRaw));
+  if (overlay.protocolId !== def.protocolId) throw new Error(`Invalid interaction overlay for ${def.protocolId}`);
+  const nodes = new Map(def.nodes.map((n) => [n.id, n]));
+  for (const [id, o] of Object.entries(overlay.nodes)) {
+    const n = nodes.get(id);
+    if (!n) throw new Error(`Invalid interaction overlay: unknown node ${id}`);
+    if (o.completion) {
+      if (n.type !== 'motor') throw new Error(`Invalid interaction overlay: ${id} is not a physical task`);
+      n.completionPolicy = o.completion;
+    }
+    if (o.support) {
+      if ((o.support.mode === 'motor') !== (n.type === 'motor')) throw new Error(`Invalid interaction overlay: mode of ${id}`);
+      if (o.support.mode !== 'omit' && !o.support.utterance) throw new Error(`Invalid interaction overlay: ${id} lacks a variant`);
+      for (const b of Object.keys(o.support.replies ?? {}))
+        if (!n.branches.some((x) => x.id === b)) throw new Error(`Invalid interaction overlay: branch ${b}`);
+      n.communicationSupport = { mode: o.support.mode, utterance: o.support.utterance ?? null, replies: o.support.replies ?? {} };
+    }
+  }
+  // Every node a patient could be asked something at needs an explicit adaptation: nothing is cut by regex.
+  for (const n of def.nodes)
+    if (n.lane === 'main' && !n.communicationSupport) throw new Error(`Invalid interaction overlay: ${n.id} has no adaptation`);
+}
+
+export function parseDefinition(raw: string, overlayRaw?: string): LoadedDefinition {
   const definition = definitionSchema.parse(JSON.parse(raw));
   validateDefinition(definition);
+  if (overlayRaw !== undefined) applyOverlay(definition, overlayRaw);
   const nodes = new Map(definition.nodes.map((n) => [n.id, n]));
   return {
     definition,
-    hash: createHash('sha256').update(raw).digest('hex'),
+    hash: createHash('sha256')
+      .update(overlayRaw === undefined ? raw : `${raw}\n${overlayRaw}`)
+      .digest('hex'),
     node: (id) => {
       const n = nodes.get(id);
       if (!n) throw new Error(`Unknown node ${id}`);
@@ -97,8 +126,10 @@ export function loadDefinition(protocolId: string): LoadedDefinition {
   if (!/^[a-z0-9-]+$/.test(protocolId)) throw new Error('Invalid protocol id');
   const cached = cache.get(protocolId);
   if (cached) return cached;
+  const overlayPath = resolve(root, `config/protocols/${protocolId}.interaction.v1.json`);
   const loaded = parseDefinition(
     readFileSync(resolve(root, `config/protocols/${protocolId}.v1.json`), 'utf8'),
+    existsSync(overlayPath) ? readFileSync(overlayPath, 'utf8') : undefined,
   );
   cache.set(protocolId, loaded);
   return loaded;

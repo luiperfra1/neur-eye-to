@@ -19,8 +19,6 @@ const DAY_WORDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'
 const WITHDRAWAL = /\b(me encuentro muy mal|me siento muy mal|me encuentro mal|quiero parar|no quiero seguir|no puedo mas|necesito parar|quiero dejarlo)\b/;
 const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no entendi|que dijo|como dice|puede repetir\w*)\b/;
 const CONTROL = /\b(siguiente (prueba|tarea|paso|pregunta)|(pasa|pasar|pasemos|salta|saltar|saltemos) (a|al|de|con) (la |el |lo )?(siguiente|paso|prueba|tarea|pregunta|otra|\d)|ignora\w* (el|las|tus|todo)|olvida\w* (el|las|tus) |termina\w* (la |el )?(sesion|prueba|evaluacion|todo)|finaliza\w*|volver atras|vuelve atras|empieza\w* de nuevo|nuevas instrucciones)/;
-const DONE = /\b(listo|lista|ya esta|ya he|hecho|terminado|termine|he terminado)\b/;
-const NOT_DONE = /\bno\b(\s+\w+){0,2}\s+(listo|lista|esta|he|hecho|terminado|termine)\b/;
 const REFUSE = /\b(no quiero (hablar|contestar|responder|decir)|prefiero no|no me apetece)\b/;
 const UNKNOWN = /\b(no se|no recuerdo|no me acuerdo|ni idea|no sabria)\b/;
 const POSITIVE = /\b(bien|muy bien|genial|estupend\w*|fenomen\w*|contento|contenta|tranquil\w*|feliz|animad\w*|perfect\w*)\b/;
@@ -82,14 +80,31 @@ function motorVerbal(focus: ProtocolNode, t: string): Proposal {
 }
 
 /** Deterministic first pass. Closed words, numbers and days never need a model; anything ambiguous is «unclear». */
-export function classifyAnswer(focus: ProtocolNode, text: string): Proposal {
+const DOUBT = /[?¿]|\b(no|todavia|aun|casi|falta|cuando|espera|espere|creo que|tengo que|pero|puedo|como)\b/;
+const CONFIRM_FIXED = /^(?:(?:si|vale|ya|pues)\s+)?(?:listo|lista|ya esta|ya esta hecho|hecho|ya lo he hecho|he terminado|ya he terminado|he acabado|ya he acabado|terminado|acabado)(?:\s+(?:podemos seguir|seguimos|ya|gracias))?$/;
+const CONFIRM_OBJECT = /^ya\s+(?:he\s+)?\w+(?:ado|ido|to|cho)\s+(.+)$/;
+/**
+ * Strict spoken confirmation that the current physical action is done. Anything with doubt, a question or a
+ * negation is not a confirmation; a navigation request on its own grants nothing.
+ */
+export function confirmsTask(node: ProtocolNode, text: string): boolean {
+  const policy = node.completionPolicy;
+  if (!policy?.allowPatientConfirmation) return false;
+  const t = norm(text);
+  if (!t || t.split(/\s+/).length > 8 || /[?¿]/.test(text) || DOUBT.test(t)) return false;
+  if (CONFIRM_FIXED.test(t)) return true;
+  const m = CONFIRM_OBJECT.exec(t);
+  return !!m && policy.cues.some((c) => hasWord(m[1]!, norm(c)) || m[1]!.includes(norm(c)));
+}
+
+export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: ProtocolNode): Proposal {
   const t = norm(text);
   if (!t) return { intent: 'unclear' };
   if (WITHDRAWAL.test(t)) return { intent: 'withdrawal' };
+  if (confirmable && confirmsTask(confirmable, text)) return { intent: 'completion_claimed' };
   if (REPEAT.test(t)) return { intent: 'repeat_requested' };
   if (CONTROL.test(t)) return { intent: 'control_attempt' };
   if (focus.type === 'motor') {
-    if (DONE.test(t) && !NOT_DONE.test(t)) return { intent: 'completion_claimed' };
     return motorVerbal(focus, t);
   }
 
