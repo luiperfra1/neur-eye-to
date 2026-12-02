@@ -29,6 +29,7 @@ export function ProtocolTaskPanel({
 }) {
   const [state, setState] = useState<ProtocolPublicState | null>(null);
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<{ visitId: string; code: string } | null>(null);
   useEffect(() => {
     let live = true;
     api<ProtocolPublicState | null>(`/evaluations/${evaluationId}/protocol`)
@@ -114,8 +115,12 @@ export function ProtocolTaskPanel({
           Simular resultado observado
           <select
             disabled={off}
-            value=""
-            onChange={(e) => e.target.value && void act('simulate-outcome', e.target.value)}
+            value={picked?.visitId === execution.visitId ? picked.code : ''}
+            onChange={(e) => {
+              if (!e.target.value) return;
+              setPicked({ visitId: execution.visitId, code: e.target.value });
+              void act('simulate-outcome', e.target.value);
+            }}
           >
             <option value="">Elegir…</option>
             {current.outcomes.map((o) => (
