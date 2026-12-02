@@ -1,0 +1,251 @@
+import { z } from 'zod';
+
+// ---------- Definition (config/protocols/*.json, produced by scripts/build-urjc-definition.mjs) ----------
+
+export const branchTriggers = [
+  'answer',
+  'clarify',
+  'complete',
+  'observation',
+  'repeat',
+  'silence1',
+  'silence2',
+  'silence_final',
+  'stop',
+] as const;
+export type BranchTrigger = (typeof branchTriggers)[number];
+export const sourceRef = z.object({ document: z.string(), tableIndex0: z.number(), dataRowIndex1: z.number() });
+export const markSchema = z
+  .object({
+    variable: z.number().int().min(1).max(16),
+    weight: z.union([z.literal(1), z.literal(0.5)]),
+    text: z.string(),
+    condition: z.string().nullable(),
+  })
+  .strict();
+export const branchSchema = z
+  .object({
+    id: z.string(),
+    trigger: z.enum(branchTriggers),
+    evidence: z.enum(['verbal', 'vision', 'either']),
+    match: z.string().nullable(),
+    description: z.string(),
+    reply: z.string().nullable(),
+    silent: z.boolean(),
+    placeholder: z.boolean(),
+    to: z.string().nullable(),
+    jump: z.boolean(),
+    rule: z.string().nullable(),
+    marks: z.array(markSchema),
+    observationsSource: z.string(),
+    conditionSource: z.string(),
+    nextSource: z.string(),
+    sourceRef,
+  })
+  .strict();
+export const nodeSchema = z
+  .object({
+    id: z.string(),
+    phase: z.number().int().min(0).max(3),
+    title: z.string(),
+    lane: z.enum(['main', 'dialogue']),
+    type: z.enum(['motor', 'question', 'pain']),
+    parent: z.string().nullable(),
+    utterance: z.string().min(1),
+    repetition1: z.string().nullable(),
+    repetition2: z.string().nullable(),
+    next: z.string(),
+    branches: z.array(branchSchema),
+    notes: z.array(z.string()),
+    source: z.object({ locutionTable: z.number(), pdfPages: z.array(z.number()) }),
+  })
+  .strict();
+export const definitionSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    protocolId: z.string(),
+    version: z.string(),
+    title: z.string(),
+    assistantName: z.string(),
+    repeatLead: z.string(),
+    window: z.object({ responseMs: z.number().int().positive(), automaticRepetitions: z.literal(2) }),
+    source: z.object({ file: z.string(), sha256: z.string(), priority: z.string() }),
+    start: z.string(),
+    variables: z.array(z.object({ id: z.number(), name: z.string(), instrument: z.string(), steps: z.string() })),
+    routes: z.array(z.object({ id: z.string(), description: z.string(), step: z.string() })),
+    dualTasks: z.array(
+      z.object({ parent: z.string(), trigger: z.string(), children: z.array(z.string()).min(1), triggerLabel: z.string() }),
+    ),
+    nodes: z.array(nodeSchema),
+  })
+  .strict();
+export type Branch = z.infer<typeof branchSchema>;
+export type ProtocolNode = z.infer<typeof nodeSchema>;
+export type ProtocolDefinition = z.infer<typeof definitionSchema>;
+export const WAIT_PARENT = 'WAIT_PARENT';
+export const COMPLETED = 'COMPLETED';
+export const STOP = 'STOP';
+
+// ---------- Execution state ----------
+
+export type EventSource = 'patient' | 'therapist' | 'manual_simulation' | 'mqtt' | 'timer' | 'system';
+export type EvidenceStatus = 'observed' | 'not_observed' | 'unknown' | 'simulated';
+export type ExecutionStatus =
+  | 'ready'
+  | 'presenting'
+  | 'waiting_answer'
+  | 'waiting_observation'
+  | 'waiting_motor_and_dialogue'
+  | 'transitioning'
+  | 'paused'
+  | 'needs_therapist'
+  | 'finished'
+  | 'error';
+export type Evidence = {
+  id: string;
+  variable: number;
+  weight: 1 | 0.5;
+  nodeId: string;
+  visitId: string;
+  branchId: string;
+  status: EvidenceStatus;
+  source: EventSource;
+  rule: string | null;
+  /** The rule text of the source document, never the patient's words. */
+  text: string;
+  at: string;
+};
+export type PainMeasure = {
+  nodeId: string;
+  visitId: string;
+  index: 1 | 2 | 3;
+  value: number | null;
+  valid: boolean;
+  source: EventSource;
+  at: string;
+};
+export type SkippedNode = { nodeId: string; visitId: string; cause: string };
+export type LogEntry = {
+  id: string;
+  at: string;
+  kind: string;
+  nodeId: string;
+  visitId: string;
+  taskEpoch: number;
+  code: string | null;
+  source: EventSource;
+  revision: number;
+};
+export type ProtocolExecution = {
+  id: string;
+  protocolId: string;
+  definitionVersion: string;
+  definitionHash: string;
+  revision: number;
+  taskEpoch: number;
+  phaseId: string;
+  mainTaskId: string;
+  visitId: string;
+  dialogueTaskId: string | null;
+  motorStatus: 'not_applicable' | 'waiting' | 'completed' | 'not_completed';
+  dialogueStatus: 'not_applicable' | 'not_started' | 'active' | 'completed' | 'skipped';
+  status: ExecutionStatus;
+  activeUtteranceId: string | null;
+  repetitionByPrompt: Record<string, { automatic: number; requested: number }>;
+  visitedMainTasks: Array<{ taskId: string; visitId: string }>;
+  visionMode: 'manual' | 'mqtt';
+  // Auxiliary state
+  trail: Array<{ taskId: string; visitId: string }>;
+  /** Utterance whose confirmed delivery opens the answer window. */
+  window: { utteranceId: string; promptId: string; delivered: boolean } | null;
+  pendingUtterances: string[];
+  exit: { to: string; jump: boolean; source: EventSource } | null;
+  dialogueTrigger: { source: EventSource; milestoneUnobserved: boolean } | null;
+  motorEndedBeforeDialogue: boolean;
+  patientClaimedComplete: boolean;
+  attention: 'patient_withdrawal' | 'navigation_request' | 'presentation_failed' | 'unclear_answer' | null;
+  stopped: boolean;
+  resumeStatus: ExecutionStatus | null;
+  physicalStateUnknown: boolean;
+  referenceDate: string;
+  assistantName: string;
+  evidence: Evidence[];
+  pain: PainMeasure[];
+  skipped: SkippedNode[];
+  log: LogEntry[];
+  seenEvents: string[];
+};
+
+// ---------- Events and effects ----------
+
+export type Target = { visitId?: string; taskEpoch?: number };
+export type ProtocolEvent =
+  | { type: 'start' }
+  | { type: 'presentation.delivered'; utteranceId: string }
+  | { type: 'presentation.failed'; utteranceId: string }
+  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number }
+  | { type: 'patient.repeat_requested'; promptId?: string }
+  | { type: 'patient.completion_claimed' }
+  | { type: 'patient.control_attempt' }
+  | { type: 'patient.withdrawal' }
+  | { type: 'patient.unclear' }
+  | {
+      type: 'observation';
+      eventId: string;
+      kind: 'milestone_reached' | 'task_completed' | 'task_not_completed' | 'observation';
+      code: string;
+      source: 'manual_simulation' | 'mqtt';
+      observedAt?: string;
+    }
+  | { type: 'timer.elapsed'; promptId: string; utteranceId: string }
+  | { type: 'therapist.next' }
+  | { type: 'therapist.previous' }
+  | { type: 'therapist.repeat' }
+  | { type: 'session.suspended'; reason: string }
+  | { type: 'session.resumed' };
+export type SpeakRole = 'instruction' | 'reply' | 'repeat' | 'repetition';
+export type Effect =
+  | { type: 'speak'; utteranceId: string; promptId: string; text: string; role: SpeakRole; opensWindow: boolean }
+  | { type: 'cancelSpeech' }
+  | { type: 'arm'; utteranceId: string; promptId: string; ms: number }
+  | { type: 'cancelTimers' }
+  | { type: 'stop_activity' }
+  | { type: 'notify'; code: string };
+export type ReduceResult = {
+  state: ProtocolExecution;
+  effects: Effect[];
+  outcome: 'applied' | 'ignored';
+  reason?: string;
+};
+
+// ---------- Public controls ----------
+
+export const protocolControlSchema = z
+  .object({
+    action: z.enum(['next', 'previous', 'repeat', 'simulate-milestone', 'simulate-outcome']),
+    requestId: z.string().uuid(),
+    expectedRevision: z.number().int().min(0),
+    expectedTaskEpoch: z.number().int().min(0),
+    expectedVisitId: z.string().min(1).max(64),
+    code: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+export type ProtocolControl = z.infer<typeof protocolControlSchema>;
+
+/** What the therapist UI renders: text-free except for the literal instruction of the active step. */
+export type ProtocolPublicState = {
+  execution: ProtocolExecution;
+  current: {
+    nodeId: string;
+    phase: number;
+    title: string;
+    instruction: string;
+    type: ProtocolNode['type'];
+    dual: null | { parent: string; triggerLabel: string; index: number; total: number; questionTitle: string | null };
+    outcomes: Array<{ code: string; label: string }>;
+    milestone: null | { code: string; label: string };
+  } | null;
+  canNext: boolean;
+  canPrevious: boolean;
+  canRepeat: boolean;
+};
