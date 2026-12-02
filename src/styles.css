@@ -4188,3 +4188,10 @@ tbody tr:hover {
   font-style: italic;
   opacity: 0.75;
 }
+
+.protocol-panel { display: grid; gap: 0.6rem; padding: 1rem; border: 1px solid var(--line, #d0d7de); border-radius: 12px; }
+.protocol-phase { font-weight: 600; margin: 0; }
+.protocol-status, .protocol-dual, .protocol-vision, .protocol-help { margin: 0; font-size: 0.9rem; }
+.protocol-instruction { margin: 0; padding: 0.6rem 0.8rem; border-left: 4px solid currentColor; font-size: 1.05rem; }
+.protocol-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.protocol-panel button, .protocol-panel select { min-height: 44px; }

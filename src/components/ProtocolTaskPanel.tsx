@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api';
+import { Button } from '../components';
+import type { ProtocolPublicState } from '../../shared/protocol';
+
+const STATUS: Record<string, string> = {
+  ready: 'Preparado',
+  presenting: 'Presentando instrucción',
+  waiting_answer: 'Esperando respuesta',
+  waiting_observation: 'Esperando observación',
+  waiting_motor_and_dialogue: 'Acción y preguntas en curso',
+  transitioning: 'Cambiando de tarea',
+  paused: 'En pausa',
+  needs_therapist: 'Requiere intervención del terapeuta',
+  finished: 'Protocolo finalizado',
+  error: 'Error',
+};
+
+export function ProtocolTaskPanel({
+  evaluationId,
+  revision,
+  active,
+  onError,
+}: {
+  evaluationId: string;
+  revision: number;
+  active: boolean;
+  onError: (message: string) => void;
+}) {
+  const [state, setState] = useState<ProtocolPublicState | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api<ProtocolPublicState | null>(`/evaluations/${evaluationId}/protocol`)
+      .then((s) => live && setState(s))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [evaluationId, revision]);
+  if (!state?.current) return null;
+  const { execution, current } = state;
+  async function act(action: string, code?: string) {
+    setBusy(true);
+    onError('');
+    try {
+      setState(
+        await api<ProtocolPublicState>(`/evaluations/${evaluationId}/protocol/control`, 'POST', {
+          action,
+          requestId: crypto.randomUUID(),
+          expectedRevision: execution.revision,
+          expectedTaskEpoch: execution.taskEpoch,
+          expectedVisitId: execution.visitId,
+          ...(code ? { code } : {}),
+        }),
+      );
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const off = busy || !active;
+  const motor = current.type === 'motor';
+  return (
+    <section className="protocol-panel" aria-label="Protocolo guiado">
+      <p className="protocol-phase">
+        Fase {current.phase} · {current.title}
+      </p>
+      <p className="protocol-status" role="status" aria-live="polite">
+        {STATUS[execution.status] ?? execution.status}
+      </p>
+      <blockquote className="protocol-instruction">{current.instruction}</blockquote>
+      {current.dual ? (
+        <p className="protocol-dual">
+          Doble tarea: acción física y pregunta {current.dual.index || '–'} de {current.dual.total}
+          {current.dual.questionTitle ? ` (${current.dual.questionTitle})` : ''}
+        </p>
+      ) : null}
+      <p className="protocol-vision">Visión: simulación manual</p>
+      <div className="protocol-buttons">
+        <Button variant="secondary" disabled={off || !state.canPrevious} onClick={() => void act('previous')}>
+          Tarea anterior
+        </Button>
+        <Button variant="secondary" disabled={off || !state.canRepeat} onClick={() => void act('repeat')}>
+          Repetir instrucción
+        </Button>
+        <Button disabled={off || !state.canNext} onClick={() => void act('next')}>
+          Siguiente tarea
+        </Button>
+      </div>
+      <p className="protocol-help">
+        {motor
+          ? '«Siguiente tarea» da por realizada la acción física (simulada).'
+          : '«Siguiente tarea» omite esta pregunta sin registrar respuesta.'}{' '}
+        Volver atrás no restaura el entorno físico.
+      </p>
+      {current.milestone ? (
+        <Button variant="secondary" disabled={off} onClick={() => void act('simulate-milestone', current.milestone!.code)}>
+          Simular {current.milestone.label}
+        </Button>
+      ) : null}
+      {current.outcomes.length ? (
+        <label className="protocol-outcome">
+          Simular resultado observado
+          <select
+            disabled={off}
+            value=""
+            onChange={(e) => e.target.value && void act('simulate-outcome', e.target.value)}
+          >
+            <option value="">Elegir…</option>
+            {current.outcomes.map((o) => (
+              <option key={o.code} value={o.code}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+    </section>
+  );
+}

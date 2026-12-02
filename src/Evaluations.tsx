@@ -27,6 +27,7 @@ import {
 import { api, duration, formatDate, navigate, publicUrl } from './api';
 import { useConversationAudio } from './hooks/useConversationAudio';
 import { useCapabilities } from './hooks/useCapabilities';
+import { ProtocolTaskPanel } from './components/ProtocolTaskPanel';
 import { VoiceControls } from './components/VoiceControls';
 import { Avatar, Badge, Button, Empty, EvaluationRows, Modal, PageTitle } from './components';
 
@@ -681,6 +682,14 @@ export function ActiveEvaluation({
               Siempre bajo tu supervisión.
             </p>
           </div>
+          {evaluation.protocolExecution ? (
+            <ProtocolTaskPanel
+              evaluationId={evaluation.id}
+              revision={evaluation.revision}
+              active={evaluation.status === 'active'}
+              onError={setError}
+            />
+          ) : null}
           <button
             className="text-link simulate-error"
             disabled={busy || evaluation.status !== 'active'}
