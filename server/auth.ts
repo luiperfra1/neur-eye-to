@@ -1,0 +1,116 @@
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import type { Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
+import { Store } from './database';
+import { AppError, type User } from '../shared/domain';
+
+export const credentials = z
+  .object({
+    username: z
+      .string()
+      .trim()
+      .min(3)
+      .max(40)
+      .regex(/^[a-zA-Z0-9._-]+$/),
+    password: z.string().min(12).max(128),
+    name: z.string().trim().min(2).max(70).optional(),
+  })
+  .strict();
+export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
+export function hashPassword(password: string) {
+  const salt = randomBytes(16).toString('hex');
+  return `${salt}:${scryptSync(password, salt, 64).toString('hex')}`;
+}
+function verifyPassword(password: string, hash: string) {
+  const [salt, expected] = hash.split(':');
+  if (!salt || !expected) return false;
+  const computed = scryptSync(password, salt, 64);
+  const bytes = Buffer.from(expected, 'hex');
+  return computed.length === bytes.length && timingSafeEqual(computed, bytes);
+}
+export class Auth {
+  private failures = new Map<string, { count: number; reset: number }>();
+  constructor(
+    private store: Store,
+    private secure: boolean,
+  ) {}
+  bootstrap(input: z.infer<typeof credentials>) {
+    return this.store.transaction(() => {
+      if (this.store.userCount()) throw new AppError(409, 'El acceso ya está configurado.');
+      if (!input.name) throw new AppError(400, 'Indica el nombre de la terapeuta.');
+      const id = randomUUID();
+      this.store.db
+        .prepare('INSERT INTO users VALUES (?,?,?,?)')
+        .run(id, input.username.toLowerCase(), input.name, hashPassword(input.password));
+      this.store.audit(id, 'auth.created', id);
+    });
+  }
+  login(input: z.infer<typeof credentials>, ip: string, res: Response): User {
+    const now = Date.now();
+    for (const [key, record] of this.failures) if (record.reset < now) this.failures.delete(key);
+    const key = ip;
+    const record = this.failures.get(key) ?? { count: 0, reset: now + 15 * 60000 };
+    if (record.count >= 8) throw new AppError(429, 'Demasiados intentos. Espera 15 minutos.');
+    const row = this.store.db
+      .prepare('SELECT * FROM users WHERE username=?')
+      .get(input.username.toLowerCase());
+    // Perform the same expensive operation for unknown users.
+    const fallback = '00000000000000000000000000000000:' + '0'.repeat(128);
+    if (!verifyPassword(input.password, row ? String(row.hash) : fallback) || !row) {
+      record.count++;
+      this.failures.set(key, record);
+      throw new AppError(401, 'Usuario o contraseña incorrectos.');
+    }
+    this.failures.delete(key);
+    const token = randomBytes(32).toString('hex');
+    this.store.db.prepare('DELETE FROM auth_sessions WHERE expires<?').run(now);
+    this.store.db
+      .prepare('INSERT INTO auth_sessions VALUES (?,?,?)')
+      .run(hashToken(token), String(row.id), now + 12 * 3600000);
+    res.cookie('neur_eye_session', token, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: this.secure,
+      maxAge: 12 * 3600000,
+      path: '/',
+    });
+    this.store.audit(String(row.id), 'auth.login', String(row.id));
+    return this.store.publicUser(row);
+  }
+  token(req: Request) {
+    return (
+      req.headers.cookie
+        ?.split(';')
+        .map((c) => c.trim())
+        .find((c) => c.startsWith('neur_eye_session='))
+        ?.split('=')[1] ?? ''
+    );
+  }
+  user(req: Request): User | null {
+    const token = this.token(req);
+    if (!/^[a-f0-9]{64}$/.test(token)) return null;
+    const row = this.store.db
+      .prepare(
+        'SELECT u.* FROM users u JOIN auth_sessions s ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?',
+      )
+      .get(hashToken(token), Date.now());
+    return row ? this.store.publicUser(row) : null;
+  }
+  require = (req: Request, res: Response, next: NextFunction) => {
+    const user = this.user(req);
+    if (!user) return next(new AppError(401, 'Inicia sesión para continuar.'));
+    res.locals.user = user;
+    next();
+  };
+  logout(req: Request, res: Response) {
+    this.store.db
+      .prepare('DELETE FROM auth_sessions WHERE token_hash=?')
+      .run(hashToken(this.token(req)));
+    res.clearCookie('neur_eye_session', {
+      path: '/',
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: this.secure,
+    });
+  }
+}

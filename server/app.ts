@@ -1,0 +1,270 @@
+import express, { type ErrorRequestHandler } from 'express';
+import helmet from 'helmet';
+import { z } from 'zod';
+import { AppError, patientInput, terminal, type User } from '../shared/domain';
+import { Store } from './database';
+import { Sessions } from './sessions';
+import { Auth, credentials } from './auth';
+import { loadScales } from './prompts';
+
+export function createApp(store: Store, options: { secure?: boolean; dev?: boolean } = {}) {
+  const app = express();
+  const sessions = new Sessions(store);
+  const auth = new Auth(store, options.secure ?? false);
+  app.disable('x-powered-by');
+  app.use(
+    helmet({
+      contentSecurityPolicy: options.dev
+        ? false
+        : {
+            directives: {
+              defaultSrc: ["'self'"],
+              scriptSrc: ["'self'"],
+              styleSrc: ["'self'", "'unsafe-inline'"],
+              imgSrc: ["'self'", 'data:'],
+              connectSrc: ["'self'"],
+              objectSrc: ["'none'"],
+              frameAncestors: ["'none'"],
+              upgradeInsecureRequests: null,
+            },
+          },
+      strictTransportSecurity: options.secure ? undefined : false,
+    }),
+  );
+  app.use((_req, res, next) => {
+    res.set('Permissions-Policy', 'microphone=(), camera=(), geolocation=()');
+    next();
+  });
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+  app.use('/api', (req, _res, next) => {
+    // No CORS. Non-simple custom header + same-origin check protect cookie-authenticated mutations.
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      if (req.get('X-Neur-Eye') !== '1' || !req.is('application/json'))
+        return next(new AppError(403, 'Solicitud no autorizada.'));
+      const origin = req.get('origin');
+      if (origin && origin !== `${req.protocol}://${req.get('host')}`)
+        return next(new AppError(403, 'Origen no autorizado.'));
+    }
+    next();
+  });
+  app.use(express.json({ limit: '32kb' }));
+  const actor = (res: express.Response) => (res.locals.user as User).id;
+  app.get('/api/health', (_req, res) =>
+    res.json({ ok: true, application: 'NEUR-EYE TOS', prototype: true }),
+  );
+  app.get('/api/auth/status', (req, res) =>
+    res.json({ configured: store.userCount() > 0, user: auth.user(req) }),
+  );
+  app.post('/api/auth/bootstrap', (req, res) => {
+    const ip = req.socket.remoteAddress;
+    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip ?? ''))
+      throw new AppError(403, 'La configuración inicial requiere acceso local.');
+    const data = credentials.parse(req.body);
+    auth.bootstrap(data);
+    res.json(auth.login(data, req.ip ?? 'local', res));
+  });
+  app.post('/api/auth/login', (req, res) =>
+    res.json(auth.login(credentials.parse(req.body), req.ip ?? 'local', res)),
+  );
+  app.use('/api', auth.require);
+  app.post('/api/auth/logout', async (req, res) => {
+    await sessions.shutdown();
+    auth.logout(req, res);
+    res.json({ ok: true });
+  });
+  app.get('/api/patients', (_req, res) => res.json(store.patients()));
+  app.post('/api/patients', (req, res) =>
+    res.status(201).json(store.savePatient(patientInput.parse(req.body), actor(res))),
+  );
+  app.get('/api/patients/:id', (req, res) => res.json(store.patient(req.params.id!)));
+  app.put('/api/patients/:id', (req, res) =>
+    res.json(store.savePatient(patientInput.parse(req.body), actor(res), req.params.id!)),
+  );
+  app.post('/api/patients/:id/archive', (req, res) =>
+    res.json(
+      store.archivePatient(
+        req.params.id!,
+        z.object({ archived: z.boolean() }).strict().parse(req.body).archived,
+        actor(res),
+      ),
+    ),
+  );
+  app.get('/api/scales', (_req, res) => res.json(loadScales()));
+  app.get('/api/evaluations', (_req, res) =>
+    res.json(
+      store.evaluations().map((e) => {
+        const live = sessions.get(e.id);
+        return { ...live, messages: [] };
+      }),
+    ),
+  );
+  app.post('/api/evaluations', async (req, res) => {
+    const data = z
+      .object({
+        patientId: z.string().uuid(),
+        scaleId: z.string().max(80),
+        storeTranscript: z.boolean(),
+      })
+      .strict()
+      .parse(req.body);
+    res
+      .status(201)
+      .json(
+        await sessions.start(
+          data.patientId,
+          data.scaleId,
+          data.storeTranscript,
+          actor(res),
+          (res.locals.user as User).name,
+        ),
+      );
+  });
+  app.get('/api/evaluations/:id', (req, res) => res.json(sessions.get(req.params.id!)));
+  app.post('/api/evaluations/:id/messages', async (req, res) => {
+    const data = z
+      .object({ text: z.string().trim().min(1).max(4000) })
+      .strict()
+      .parse(req.body);
+    res.json(await sessions.send(req.params.id!, data.text, actor(res)));
+  });
+  app.post('/api/evaluations/:id/control', async (req, res) => {
+    const data = z
+      .object({
+        action: z.enum([
+          'pause',
+          'resume',
+          'reconnect',
+          'complete',
+          'cancel',
+          'interrupt',
+          'simulate-error',
+        ]),
+      })
+      .strict()
+      .parse(req.body);
+    res.json(await sessions.action(req.params.id!, data.action, actor(res)));
+  });
+  app.put('/api/evaluations/:id/notes', (req, res) => {
+    const data = z
+      .object({ notes: z.string().trim().max(4000) })
+      .strict()
+      .parse(req.body);
+    const e = store.evaluation(req.params.id!);
+    if (!terminal(e.status))
+      throw new AppError(409, 'Guarda las observaciones una vez cerrada la evaluación.');
+    e.notes = data.notes;
+    e.revision++;
+    store.transaction(() => {
+      store.saveEvaluation(e);
+      store.audit(actor(res), 'evaluation.notes_updated', e.id);
+    });
+    res.json(e);
+  });
+  app.get('/api/evaluations/:id/events', (req, res, next) => {
+    try {
+      sessions.get(req.params.id!);
+    } catch (error) {
+      return next(error);
+    }
+    res.set({
+      'Content-Type': 'text/event-stream',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    let closed = false;
+    const unsubscribe = sessions.subscribe(req.params.id!, (e) => {
+      if (!closed) res.write(`data: ${JSON.stringify(e)}\n\n`);
+    });
+    const heartbeat = setInterval(() => {
+      if (!auth.user(req)) {
+        res.end();
+        return;
+      }
+      res.write(': heartbeat\n\n');
+    }, 10000);
+    res.on('close', () => {
+      closed = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  });
+  app.get('/api/settings', (_req, res) => res.json(store.settings()));
+  app.put('/api/settings', (req, res) => {
+    const settings = z
+      .object({ storeTranscripts: z.boolean(), retentionDays: z.number().int().min(1).max(365) })
+      .strict()
+      .parse(req.body);
+    store.setSettings(settings, actor(res));
+    res.json(settings);
+  });
+  app.get('/api/audit', (_req, res) => res.json(store.audits()));
+  app.post('/api/demo/seed', (_req, res) => {
+    const examples = [
+      {
+        code: 'DEMO-001',
+        alias: 'Marta · demo',
+        ageRange: '60–79',
+        context: 'Caso ficticio para demostración del proyecto.',
+        observations: 'Permitir que complete sus respuestas con tranquilidad.',
+        difficulties: ['comunicacion'],
+        adaptations: ['Tiempo de respuesta ampliado'],
+      },
+      {
+        code: 'DEMO-002',
+        alias: 'José · demo',
+        ageRange: '60–79',
+        context: 'Caso ficticio. Sin evaluación clínica.',
+        observations: '',
+        difficulties: [],
+        adaptations: [],
+      },
+      {
+        code: 'DEMO-003',
+        alias: 'Paula · demo',
+        ageRange: '40–59',
+        context: 'Caso ficticio para revisar accesibilidad.',
+        observations: '',
+        difficulties: ['audicion'],
+        adaptations: ['Intervención de la terapeuta'],
+      },
+      {
+        code: 'DEMO-004',
+        alias: 'Carlos · demo',
+        ageRange: '40–59',
+        context: 'Caso ficticio para demostración.',
+        observations: '',
+        difficulties: ['motricidad'],
+        adaptations: [],
+      },
+    ];
+    for (const data of examples)
+      if (!store.patients().some((p) => p.code.toLowerCase() === data.code.toLowerCase()))
+        store.savePatient(patientInput.parse(data), actor(res));
+    res.json(store.patients());
+  });
+  app.use('/api', (_req, _res, next) => next(new AppError(404, 'Recurso no encontrado.')));
+  const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+    if (error instanceof z.ZodError) {
+      res.status(400).json({ error: error.issues[0]?.message ?? 'Datos no válidos.' });
+      return;
+    }
+    if (error instanceof AppError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
+    if (error instanceof SyntaxError) {
+      res.status(400).json({ error: 'JSON no válido.' });
+      return;
+    }
+    res.status(500).json({ error: 'No se pudo completar la operación. Inténtalo de nuevo.' });
+  };
+  return { app, store, sessions, errors };
+}

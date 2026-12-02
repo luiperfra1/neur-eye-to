@@ -1,0 +1,13 @@
+node_modules/
+.npm-cache/
+dist/
+data/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db*
+coverage/
+artifacts/
+*.log
+.DS_Store

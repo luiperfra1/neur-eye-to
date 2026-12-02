@@ -1,0 +1,45 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { loadEnvFile } from 'node:process';
+import express from 'express';
+import { Store } from './database';
+import { createApp } from './app';
+
+if (existsSync('.env')) loadEnvFile('.env');
+const dev = process.argv.includes('--dev');
+const store = new Store(resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite'));
+const { app, sessions, errors } = createApp(store, {
+  dev,
+  secure: process.env.COOKIE_SECURE === 'true',
+});
+if (dev) {
+  const { createServer } = await import('vite');
+  const vite = await createServer({ server: { middlewareMode: true }, appType: 'spa' });
+  app.use(vite.middlewares);
+} else {
+  if (!existsSync('dist/index.html')) throw new Error('Ejecuta npm run build antes de npm start.');
+  app.use(express.static(resolve('dist')));
+  app.get('/{*path}', (_req, res) => res.sendFile(resolve('dist/index.html')));
+}
+app.use(errors);
+store.purge(true);
+const retention = setInterval(() => store.purge(true), 3600000);
+const server = app.listen(Number(process.env.PORT ?? 4310), '127.0.0.1', () =>
+  console.log(
+    `NEUR-EYE TOS · http://127.0.0.1:${process.env.PORT ?? 4310} · Prototipo de investigación / simulador`,
+  ),
+);
+let closing = false;
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  clearInterval(retention);
+  await sessions.shutdown();
+  server.closeAllConnections();
+  server.close(() => {
+    store.close();
+    process.exit(0);
+  });
+}
+process.on('SIGINT', () => void shutdown());
+process.on('SIGTERM', () => void shutdown());

@@ -1,0 +1,9 @@
+{
+  "id": "technical-demo",
+  "version": "1.0.0",
+  "title": "Demostración conversacional",
+  "description": "Comprobación técnica del flujo. Sin escala clínica, preguntas estandarizadas ni puntuaciones.",
+  "mode": "simulation",
+  "enabled": true,
+  "protocol": null
+}

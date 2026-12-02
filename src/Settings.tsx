@@ -1,0 +1,190 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { ShieldCheck, LockKeyhole, BrainCircuit, Database, Check, FileText } from 'lucide-react';
+import type { Settings as SettingsData, Audit } from '../shared/domain';
+import { api, formatDate } from './api';
+import { Button, PageTitle } from './components';
+
+export function Settings({
+  settings,
+  refresh,
+}: {
+  settings: SettingsData;
+  refresh: () => Promise<void>;
+}) {
+  const [transcripts, setTranscripts] = useState(settings.storeTranscripts);
+  const [retention, setRetention] = useState(settings.retentionDays);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+  const [audit, setAudit] = useState<Audit[]>([]);
+  useEffect(() => {
+    void api<Audit[]>('/audit')
+      .then(setAudit)
+      .catch((e) => setError(e.message));
+  }, []);
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setSaved(false);
+    setError('');
+    try {
+      await api('/settings', 'PUT', { storeTranscripts: transcripts, retentionDays: retention });
+      await refresh();
+      setAudit(await api<Audit[]>('/audit'));
+      setSaved(true);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <PageTitle
+        eyebrow="TU ENTORNO DE TRABAJO"
+        title="Configuración"
+        description="Privacidad, conservación y estado del prototipo."
+      />
+      <div className="settings-grid">
+        <div>
+          <section className="panel padded">
+            <div className="section-icon-title">
+              <ShieldCheck size={23} />
+              <h2>Privacidad y conservación</h2>
+            </div>
+            <form onSubmit={save}>
+              <div className="setting-row">
+                <div>
+                  <h3>Permitir conservar transcripciones</h3>
+                  <p>
+                    Habilita la opción en nuevas evaluaciones. Cada sesión requiere marcarla
+                    expresamente.
+                  </p>
+                </div>
+                <label className="switch">
+                  <input
+                    aria-label="Permitir conservar transcripciones"
+                    type="checkbox"
+                    checked={transcripts}
+                    onChange={(e) => {
+                      setTranscripts(e.target.checked);
+                      setSaved(false);
+                    }}
+                  />
+                  <span />
+                </label>
+              </div>
+              <label className="retention-label">
+                Conservación de registros cerrados
+                <select
+                  value={retention}
+                  onChange={(e) => {
+                    setRetention(Number(e.target.value));
+                    setSaved(false);
+                  }}
+                >
+                  {[1, 7, 30, 90, 180, 365].map((n) => (
+                    <option value={n} key={n}>
+                      {n} {n === 1 ? 'día' : 'días'}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="field-help">
+                Al arrancar y cada hora se eliminan evaluaciones cerradas anteriores al plazo y
+                pacientes archivados sin historial restante. Los pacientes activos permanecen. La
+                nueva política también afecta a registros existentes.
+              </p>
+              <div className="info-box">
+                <strong>Sin grabaciones de audio</strong>
+                <p>
+                  Este prototipo no solicita acceso al micrófono. La conversación sin conservación
+                  es temporal y se descarta al cerrar la sesión.
+                </p>
+              </div>
+              {error ? (
+                <p role="alert" className="error-box">
+                  {error}
+                </p>
+              ) : null}
+              <div className="settings-save">
+                <Button type="submit" busy={busy}>
+                  Guardar configuración
+                </Button>
+                {saved ? (
+                  <span role="status" className="success-message">
+                    <Check size={17} />
+                    Cambios guardados
+                  </span>
+                ) : null}
+              </div>
+            </form>
+          </section>
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Actividad y trazabilidad</h2>
+                <p>Últimos 20 eventos · Sin contenido de las conversaciones</p>
+              </div>
+              <FileText size={22} />
+            </div>
+            <div className="audit-list">
+              {audit.slice(0, 20).map((a) => (
+                <div key={a.id}>
+                  <span>{a.action}</span>
+                  <time>{formatDate(a.at, true)}</time>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+        <aside>
+          <section className="panel padded">
+            <div className="section-icon-title">
+              <BrainCircuit size={23} />
+              <h2>Integración conversacional</h2>
+            </div>
+            <span className="simulation-tag">Adaptador simulado</span>
+            <p>
+              Sin proveedor de IA conectado. La integración externa está preparada mediante una
+              interfaz independiente.
+            </p>
+            <dl className="stacked-info">
+              <div>
+                <dt>Escala disponible</dt>
+                <dd>Demostración técnica v1.0.0</dd>
+              </div>
+              <div>
+                <dt>Prompts</dt>
+                <dd>Cinco módulos · versión 1.0.0</dd>
+              </div>
+              <div>
+                <dt>Puntuaciones clínicas</dt>
+                <dd>No habilitadas</dd>
+              </div>
+            </dl>
+          </section>
+          <section className="panel padded">
+            <div className="section-icon-title">
+              <Database size={22} />
+              <h2>Datos en este equipo</h2>
+            </div>
+            <p>Persistencia SQLite local y acceso mediante una cuenta de terapeuta.</p>
+            <p className="field-help">
+              Sin cifrado de la base de datos en esta versión. Utiliza exclusivamente datos
+              ficticios.
+            </p>
+          </section>
+          <div className="patient-care-note">
+            <LockKeyhole size={23} />
+            <h3>Prototipo de investigación</h3>
+            <p>
+              Pendiente de validación clínica y de seguridad. No es una herramienta diagnóstica
+              validada.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}

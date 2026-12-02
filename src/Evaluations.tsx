@@ -1,0 +1,709 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  BrainCircuit,
+  Clock3,
+  Send,
+  Pause,
+  Play,
+  Square,
+  WifiOff,
+  RotateCcw,
+  ShieldCheck,
+  MessageSquare,
+  ClipboardCheck,
+  Search,
+  CircleAlert,
+  X,
+  OctagonPause,
+} from 'lucide-react';
+import {
+  labels,
+  terminal,
+  type AssistantState,
+  type Evaluation,
+  type Patient,
+} from '../shared/domain';
+import { api, duration, formatDate, navigate } from './api';
+import { Avatar, Badge, Button, Empty, EvaluationRows, Modal, PageTitle } from './components';
+
+const stateLabels: Record<AssistantState, string> = {
+  inactive: 'Inactivo',
+  listening: 'Escuchando',
+  processing: 'Procesando',
+  speaking: 'Hablando',
+  paused: 'En pausa',
+  ended: 'Finalizado',
+  error: 'Requiere atención',
+  disconnected: 'Desconectado',
+};
+export function History({
+  evaluations,
+  patients,
+}: {
+  evaluations: Evaluation[];
+  patients: Patient[];
+}) {
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
+  const filtered = evaluations.filter(
+    (e) =>
+      (filter === 'all' || (filter === 'open' ? !terminal(e.status) : e.status === filter)) &&
+      `${patients.find((p) => p.id === e.patientId)?.alias ?? e.patientAlias} ${e.patientCode} ${e.scaleTitle}`
+        .toLowerCase()
+        .includes(query.toLowerCase()),
+  );
+  return (
+    <>
+      <PageTitle
+        eyebrow="TRAZABILIDAD Y SEGUIMIENTO"
+        title="Evaluaciones"
+        description="Cada sesión, su contexto y su recorrido, en un mismo lugar."
+      />
+      <section className="panel">
+        <div className="list-toolbar">
+          <div className="search-field">
+            <Search size={20} />
+            <input
+              aria-label="Buscar evaluaciones"
+              placeholder="Buscar por paciente, código o prueba…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <label className="inline-label">
+            Estado
+            <select
+              aria-label="Estado de evaluación"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="all">Todos los estados</option>
+              <option value="open">Abiertas</option>
+              <option value="completed">Finalizadas</option>
+              <option value="cancelled">Canceladas</option>
+              <option value="interrupted">Interrumpidas</option>
+            </select>
+          </label>
+        </div>
+        {filtered.length ? (
+          <EvaluationRows evaluations={filtered} patients={patients} />
+        ) : (
+          <Empty title="No hay evaluaciones para mostrar">
+            Inicia una demostración desde la ficha de un paciente o ajusta los filtros.
+          </Empty>
+        )}
+        <div className="table-footer">
+          {filtered.length} registros<span>Sin resultados clínicos · Simulador</span>
+        </div>
+      </section>
+      <div className="info-box">
+        <strong>Resultados pendientes del protocolo</strong>
+        <p>
+          La escala de evaluación todavía no se ha incorporado. Este historial registra la actividad
+          técnica; no contiene puntuaciones clínicas.
+        </p>
+      </div>
+    </>
+  );
+}
+
+export function EvaluationDetail({
+  id,
+  patients,
+  refresh,
+}: {
+  id: string;
+  patients: Patient[];
+  refresh: () => Promise<void>;
+}) {
+  const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+  const [error, setError] = useState('');
+  const [notes, setNotes] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    api<Evaluation>(`/evaluations/${id}`)
+      .then((e) => {
+        if (alive) {
+          setEvaluation(e);
+          setNotes(e.notes);
+        }
+      })
+      .catch((e) => {
+        if (alive) setError(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    setSaved(false);
+    try {
+      setEvaluation(await api<Evaluation>(`/evaluations/${id}/notes`, 'PUT', { notes }));
+      await refresh();
+      setSaved(true);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!evaluation)
+    return <p role={error ? 'alert' : 'status'}>{error || 'Cargando evaluación…'}</p>;
+  const patient = patients.find((p) => p.id === evaluation.patientId);
+  return (
+    <>
+      <button className="back-link" onClick={() => navigate('/evaluations')}>
+        <ArrowLeft size={17} />
+        Evaluaciones
+      </button>
+      <PageTitle
+        eyebrow="DETALLE DE LA SESIÓN"
+        title={evaluation.scaleTitle}
+        description={formatDate(evaluation.startedAt)}
+      >
+        <Badge status={evaluation.status} />
+      </PageTitle>
+      <div className="profile-grid">
+        <div>
+          <section className="panel padded">
+            <div className="detail-person">
+              <Avatar name={patient?.alias ?? evaluation.patientAlias} />
+              <div>
+                <h2>{patient?.alias ?? evaluation.patientAlias}</h2>
+                <p>{evaluation.patientCode}</p>
+              </div>
+              <Button variant="ghost" onClick={() => navigate(`/patients/${evaluation.patientId}`)}>
+                Ver ficha
+              </Button>
+            </div>
+            <dl className="info-grid">
+              <div>
+                <dt>Terapeuta responsable</dt>
+                <dd>{evaluation.therapist}</dd>
+              </div>
+              <div>
+                <dt>Duración activa</dt>
+                <dd>{duration(evaluation.durationSeconds)}</dd>
+              </div>
+              <div>
+                <dt>Inicio</dt>
+                <dd>{formatDate(evaluation.startedAt)}</dd>
+              </div>
+              <div>
+                <dt>Cierre</dt>
+                <dd>{evaluation.endedAt ? formatDate(evaluation.endedAt) : 'Sesión abierta'}</dd>
+              </div>
+              <div>
+                <dt>Protocolo / prompts</dt>
+                <dd>
+                  Demo {evaluation.scaleVersion} / {evaluation.promptVersion}
+                </dd>
+              </div>
+              <div>
+                <dt>Estado</dt>
+                <dd>{labels[evaluation.status]}</dd>
+              </div>
+            </dl>
+          </section>
+          <section className="panel padded">
+            <h2>Conversación de la sesión</h2>
+            {evaluation.storeTranscript ? (
+              <div className="saved-messages">
+                {evaluation.messages.length ? (
+                  evaluation.messages.map((m) => (
+                    <div className={`saved-message ${m.role}`} key={m.id}>
+                      <strong>{m.role === 'assistant' ? 'Asistente simulado' : 'Paciente'}</strong>
+                      <p>{m.text}</p>
+                      <small>{formatDate(m.at, true)}</small>
+                    </div>
+                  ))
+                ) : (
+                  <p className="muted">Sin mensajes almacenados.</p>
+                )}
+              </div>
+            ) : (
+              <div className="privacy-empty">
+                <ShieldCheck size={26} />
+                <p>
+                  La conservación de transcripciones estaba desactivada.
+                  <br />
+                  No se ha almacenado el contenido de la conversación.
+                </p>
+              </div>
+            )}
+          </section>
+        </div>
+        <aside>
+          <section className="panel padded">
+            <span className="note-icon">
+              <ClipboardCheck size={23} />
+            </span>
+            <h2>Resultados</h2>
+            <p>
+              No disponibles. Esta demostración técnica no administra una escala ni genera
+              puntuaciones.
+            </p>
+            <span className="outline-pill">Sin validación clínica</span>
+          </section>
+          <section className="panel padded">
+            <h2>Observaciones de la terapeuta</h2>
+            {terminal(evaluation.status) ? (
+              <form onSubmit={save}>
+                <label>
+                  <span className="sr-only">Observaciones de la evaluación</span>
+                  <textarea
+                    rows={7}
+                    maxLength={4000}
+                    value={notes}
+                    onChange={(e) => {
+                      setNotes(e.target.value);
+                      setSaved(false);
+                    }}
+                    placeholder="Anota incidencias técnicas u observaciones de esta demostración…"
+                  />
+                </label>
+                {error ? (
+                  <p className="error-box" role="alert">
+                    {error}
+                  </p>
+                ) : null}
+                {saved ? (
+                  <p className="success-message" role="status">
+                    Observaciones guardadas.
+                  </p>
+                ) : null}
+                <Button busy={busy} type="submit">
+                  Guardar observaciones
+                </Button>
+              </form>
+            ) : (
+              <Button onClick={() => navigate(`/session/${id}`)}>Volver a la sesión</Button>
+            )}
+          </section>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+export function ActiveEvaluation({
+  id,
+  patients,
+  refresh,
+}: {
+  id: string;
+  patients: Patient[];
+  refresh: () => Promise<void>;
+}) {
+  const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState('');
+  const [now, setNow] = useState(Date.now());
+  const [confirmation, setConfirmation] = useState<'complete' | 'cancel' | 'interrupt' | null>(
+    null,
+  );
+  const lastUpdate = useRef(Date.now());
+  const conversationEnd = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let alive = true;
+    const accept = (e: Evaluation) => {
+      if (!alive) return;
+      setEvaluation((prev) => {
+        if (prev && prev.revision > e.revision) return prev;
+        lastUpdate.current = Date.now();
+        return e;
+      });
+    };
+    api<Evaluation>(`/evaluations/${id}`)
+      .then(accept)
+      .catch((e) => {
+        if (alive) setError(e.message);
+      });
+    const source = new EventSource(`/api/evaluations/${id}/events`);
+    source.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data) as Evaluation;
+        accept(data);
+        setConnected(true);
+        if (terminal(data.status)) {
+          source.close();
+          void refresh();
+        }
+      } catch {
+        setError('No se pudo interpretar un evento de la sesión.');
+      }
+    };
+    source.onerror = () => {
+      if (alive) setConnected(false);
+    };
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => {
+      alive = false;
+      source.close();
+      clearInterval(tick);
+    };
+  }, [id, refresh]);
+  useEffect(() => {
+    const container = conversationEnd.current?.parentElement;
+    if (container) container.scrollTop = container.scrollHeight;
+  }, [evaluation?.messages.length, evaluation?.assistantState]);
+  useEffect(() => {
+    const container = conversationEnd.current?.parentElement;
+    if (!container) return;
+    const observer = new ResizeObserver(() => {
+      container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [evaluation?.id]);
+  async function control(action: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const e = await api<Evaluation>(`/evaluations/${id}/control`, 'POST', { action });
+      setEvaluation(e);
+      lastUpdate.current = Date.now();
+      await refresh();
+      setConfirmation(null);
+      if (terminal(e.status)) navigate(`/evaluations/${id}`);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function send(e: FormEvent) {
+    e.preventDefault();
+    if (!text.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      const value = await api<Evaluation>(`/evaluations/${id}/messages`, 'POST', { text });
+      setEvaluation(value);
+      lastUpdate.current = Date.now();
+      setText('');
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!evaluation)
+    return <p role={error ? 'alert' : 'status'}>{error || 'Conectando con la sesión…'}</p>;
+  if (terminal(evaluation.status))
+    return (
+      <section className="panel">
+        <Empty
+          title="La sesión ha finalizado"
+          action={<Button onClick={() => navigate(`/evaluations/${id}`)}>Consultar detalle</Button>}
+        >
+          El asistente está detenido y el registro está disponible en el historial.
+        </Empty>
+      </section>
+    );
+  const patient = patients.find((p) => p.id === evaluation.patientId);
+  const state = evaluation.assistantState;
+  const elapsed =
+    evaluation.durationSeconds +
+    (evaluation.status === 'active'
+      ? Math.max(0, Math.floor((now - lastUpdate.current) / 1000))
+      : 0);
+  const canSend = connected && !busy && evaluation.status === 'active' && state === 'listening';
+  const attention = evaluation.status === 'error' || state === 'disconnected';
+  return (
+    <>
+      <button className="back-link" onClick={() => navigate(`/patients/${evaluation.patientId}`)}>
+        <ArrowLeft size={17} />
+        Ficha del paciente
+      </button>
+      <PageTitle
+        eyebrow="SESIÓN SUPERVISADA"
+        title="Evaluación activa"
+        description={`${patient?.alias ?? evaluation.patientAlias} · ${evaluation.patientCode} · Sesión supervisada`}
+      >
+        <span className="simulation-tag">
+          <BrainCircuit size={17} />
+          Asistente simulado
+        </span>
+        <Badge status={evaluation.status} />
+      </PageTitle>
+      <div className="session-layout">
+        <aside className="session-patient panel">
+          <div className="session-person">
+            <Avatar name={patient?.alias ?? evaluation.patientAlias} large />
+            <h2>{patient?.alias ?? evaluation.patientAlias}</h2>
+            <p>{evaluation.patientCode}</p>
+          </div>
+          <div className="session-info">
+            <span className="eyebrow">PRUEBA ACTUAL</span>
+            <strong>{evaluation.scaleTitle}</strong>
+            <p>
+              Comprobación técnica del flujo.
+              <br />
+              Sin protocolo clínico.
+            </p>
+          </div>
+          <div className="session-info">
+            <span className="eyebrow">ACOMPAÑAMIENTO</span>
+            {patient?.adaptations.length ? (
+              patient.adaptations.map((a) => (
+                <p key={a} className="adaptation-item">
+                  <ShieldCheck size={15} />
+                  {a}
+                </p>
+              ))
+            ) : (
+              <p>Comunicación clara y respetuosa, sin adaptaciones específicas.</p>
+            )}
+          </div>
+          <div className="session-info privacy-mini">
+            <ShieldCheck size={20} />
+            <p>
+              {evaluation.storeTranscript
+                ? 'Transcripción habilitada para esta sesión.'
+                : 'Conversación temporal. Se elimina al cerrar la sesión.'}
+            </p>
+          </div>
+        </aside>
+        <section className="conversation-panel panel">
+          <div className="conversation-heading">
+            <div className="assistant-symbol">
+              <BrainCircuit size={23} />
+            </div>
+            <div>
+              <h2>Asistente NEUR-EYE TOS</h2>
+              <p>Modo demostración · Interacción por texto</p>
+            </div>
+            <span
+              className={`connection-indicator ${connected ? 'online' : ''}`}
+              title={connected ? 'Canal de eventos conectado' : 'Canal de eventos desconectado'}
+              aria-label={connected ? 'Conectado' : 'Desconectado'}
+            />
+          </div>
+          <div
+            className="conversation"
+            aria-label="Conversación de la sesión"
+            role="log"
+            aria-live="polite"
+          >
+            {evaluation.messages.map((m) => (
+              <div key={m.id} className={`message ${m.role}`}>
+                <span className="message-avatar">
+                  {m.role === 'assistant' ? (
+                    <BrainCircuit size={18} />
+                  ) : (
+                    <MessageSquare size={18} />
+                  )}
+                </span>
+                <div>
+                  <strong>
+                    {m.role === 'assistant' ? 'Asistente simulado' : (patient?.alias ?? 'Paciente')}
+                  </strong>
+                  <div className="bubble">{m.text}</div>
+                  <time>
+                    {new Intl.DateTimeFormat('es-ES', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      timeZone: 'Europe/Madrid',
+                    }).format(new Date(m.at))}
+                  </time>
+                </div>
+              </div>
+            ))}
+            {['processing', 'speaking'].includes(state) ? (
+              <div className="typing-indicator" aria-label="Preparando respuesta simulada">
+                <span />
+                <span />
+                <span />
+              </div>
+            ) : null}
+            <div ref={conversationEnd} />
+          </div>
+          {!connected || attention ? (
+            <div className="connection-warning" role="status">
+              <WifiOff size={17} />
+              <span>
+                {!connected
+                  ? 'Conexión perdida. El servidor pausa la interacción al perder el canal.'
+                  : 'La interacción se ha detenido. Reconecta para continuar de forma supervisada.'}
+              </span>
+            </div>
+          ) : null}
+          {evaluation.status === 'paused' && !attention ? (
+            <div className="paused-banner">
+              <Pause size={17} />
+              Sesión en pausa. El asistente está detenido.
+            </div>
+          ) : null}
+          <form className="message-form" onSubmit={send}>
+            <label className="sr-only" htmlFor="patient-message">
+              Mensaje del paciente
+            </label>
+            <input
+              id="patient-message"
+              maxLength={4000}
+              placeholder={
+                canSend
+                  ? 'Escribe un mensaje para probar la interacción…'
+                  : 'La interacción está detenida o en proceso…'
+              }
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              disabled={!canSend}
+            />
+            <Button type="submit" disabled={!canSend || !text.trim()} aria-label="Enviar mensaje">
+              <Send size={20} />
+            </Button>
+          </form>
+          <p className="conversation-footnote">
+            Sin micrófono ni grabación. «Escuchando» y «Hablando» representan estados simulados.
+          </p>
+        </section>
+        <aside className="session-monitor">
+          <section className="panel timer-card">
+            <Clock3 size={21} />
+            <p>Tiempo de sesión</p>
+            <strong aria-label="Tiempo activo">{duration(elapsed)}</strong>
+            <small>Tiempo activo · sin pausas</small>
+          </section>
+          <section className={`panel state-card state-${state}`}>
+            <span className="eyebrow">ESTADO DEL ASISTENTE</span>
+            <div className="state-orb">
+              <BrainCircuit size={34} />
+            </div>
+            <h3 aria-live="polite">{stateLabels[state]}</h3>
+            <span className="waveform" aria-hidden="true">
+              {Array.from({ length: 15 }, (_, i) => (
+                <i key={i} style={{ height: `${10 + (1 - Math.abs(7 - i) / 7) * 28}px` }} />
+              ))}
+            </span>
+            <p>
+              {state === 'listening'
+                ? 'Listo para recibir texto'
+                : state === 'processing'
+                  ? 'Preparando respuesta técnica'
+                  : state === 'speaking'
+                    ? 'Mostrando respuesta simulada'
+                    : 'Interacción detenida'}
+            </p>
+          </section>
+          <div className="monitor-note">
+            <ShieldCheck size={19} />
+            <p>
+              Sin puntuaciones.
+              <br />
+              Sin interpretación clínica.
+              <br />
+              Siempre bajo tu supervisión.
+            </p>
+          </div>
+          <button
+            className="text-link simulate-error"
+            disabled={busy || evaluation.status !== 'active'}
+            onClick={() => void control('simulate-error')}
+          >
+            <CircleAlert size={15} />
+            Probar desconexión
+          </button>
+        </aside>
+      </div>
+      {error ? (
+        <p role="alert" className="error-box">
+          {error}
+        </p>
+      ) : null}
+      <div className="session-controls">
+        <div>
+          <ShieldCheck size={18} />
+          <span>Control de la terapeuta</span>
+        </div>
+        <div className="control-buttons">
+          {attention ? (
+            <Button
+              variant="secondary"
+              busy={busy}
+              disabled={!connected}
+              onClick={() => void control('reconnect')}
+            >
+              <RotateCcw size={19} />
+              Reconectar
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              busy={busy}
+              disabled={!connected}
+              onClick={() => void control(evaluation.status === 'paused' ? 'resume' : 'pause')}
+            >
+              {evaluation.status === 'paused' ? <Play size={19} /> : <Pause size={19} />}
+              {evaluation.status === 'paused' ? 'Reanudar' : 'Pausar'}
+            </Button>
+          )}
+          <Button variant="danger" disabled={busy} onClick={() => setConfirmation('complete')}>
+            <Square size={17} fill="currentColor" />
+            Finalizar prueba
+          </Button>
+        </div>
+      </div>
+      <div className="session-other-actions">
+        <button onClick={() => setConfirmation('interrupt')} disabled={busy}>
+          <OctagonPause size={16} />
+          Interrumpir sesión
+        </button>
+        <button onClick={() => setConfirmation('cancel')} disabled={busy}>
+          <X size={16} />
+          Cancelar evaluación
+        </button>
+      </div>
+      {confirmation ? (
+        <Modal
+          title={
+            confirmation === 'complete'
+              ? 'Finalizar prueba'
+              : confirmation === 'cancel'
+                ? 'Cancelar evaluación'
+                : 'Interrumpir sesión'
+          }
+          close={() => {
+            if (!busy) setConfirmation(null);
+          }}
+        >
+          <p>
+            Se detendrá completamente el asistente y se cerrará la sesión. El registro quedará en el
+            historial como{' '}
+            {confirmation === 'complete'
+              ? 'finalizado'
+              : confirmation === 'cancel'
+                ? 'cancelado'
+                : 'interrumpido'}
+            .
+          </p>
+          {!evaluation.storeTranscript ? (
+            <p>La conversación temporal se eliminará al cerrar.</p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="error-box">
+              {error}
+            </p>
+          ) : null}
+          <div className="modal-footer">
+            <Button variant="secondary" disabled={busy} onClick={() => setConfirmation(null)}>
+              Volver a la sesión
+            </Button>
+            <Button variant="danger" busy={busy} onClick={() => void control(confirmation)}>
+              Confirmar cierre
+            </Button>
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  );
+}

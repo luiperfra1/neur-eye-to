@@ -1,0 +1,49 @@
+# Privacidad y seguridad del prototipo
+
+**Solo datos ficticios. Pendiente de validación clínica y de seguridad.** Estas medidas técnicas son una base de desarrollo, no una afirmación de conformidad normativa ni habilitación para tratar datos sanitarios reales.
+
+## Medidas implementadas
+
+- Minimización: código seudónimo y alias obligatorios; franjas de edad opcionales; sin DNI, dirección, contacto o fecha exacta de nacimiento. Las notas y el contexto son opcionales y tienen límites.
+- Una cuenta local de terapeuta, alta inicial solo en loopback y deshabilitada al existir usuario. Contraseñas con sal aleatoria y scrypt. Sin contraseñas por defecto ni recuperación remota.
+- Token de sesión aleatorio de 256 bits; solo se guarda su hash SHA-256 en SQLite. Cookie HttpOnly, SameSite=Strict, vencimiento absoluto 12 horas, Secure configurable para HTTPS. Sin tokens en localStorage/sessionStorage.
+- Todos los datos y eventos de pacientes requieren sesión válida. SSE verifica caducidad cada 10 segundos y cierra conexiones caducadas. La cuenta representa un único puesto, con acceso al conjunto de datos de esa instalación.
+- Sin CORS; las mutaciones requieren JSON y cabecera `X-Neur-Eye: 1`; si existe Origin, debe coincidir con el origen del servidor. No se confía en cabeceras de proxy.
+- Ocho intentos fallidos de acceso por IP en 15 minutos. El límite vive en memoria y se reinicia al arrancar; no es un mecanismo de defensa para un servicio público.
+- Validación estricta Zod, límite de cuerpo 32 KiB, consultas parametrizadas, renderizado de texto sin HTML, errores genéricos y ausencia de registros de cuerpos/conversaciones.
+- Cabeceras de seguridad Helmet; CSP en producción; micrófono/cámara/geolocalización deshabilitados por Permissions-Policy. La aplicación no solicita audio. El modo desarrollo permite los recursos necesarios para Vite y no se debe publicar.
+- Conversación solo en memoria inicialmente. Conservarla exige habilitación global y consentimiento/configuración explícitos por sesión. No existe grabación de audio.
+- Identidad y textos libres excluidos del contexto del adaptador; datos e instrucciones de sistema separados; listas cerradas para dificultades/adaptaciones. Sin herramientas ni acciones externas del simulador.
+- Auditoría de acciones con IDs, actor y fecha. No incluye texto clínico, contraseñas ni datos del proveedor. Conservación configurable y limpieza automática de registros cerrados antiguos y fichas archivadas sin historial restante.
+- Datos de aplicación, archivos `.env`, SQLite, dependencias, cachés y artefactos de pruebas excluidos de Git. Los ejemplos son ficticios y se cargan solo al solicitarlo.
+
+La política global de conservación de transcripciones se aplica a nuevas sesiones. Las autorizaciones capturadas por sesiones existentes se mantienen; no hay una función de revocación y purga inmediata de una transcripción individual en esta versión.
+
+## Datos en reposo y copias
+
+SQLite no está cifrado por la aplicación. Quien tenga acceso al archivo puede leerlo. Se requieren cuentas del sistema con permisos mínimos, cifrado del disco, bloqueo de estación y copias cifradas antes de cualquier piloto con datos reales. El borrado SQLite no garantiza eliminación forense en disco, WAL, copias o snapshots; debe integrarse en la política institucional. No compartas la carpeta `data/` ni incluyas bases en incidencias o capturas.
+
+El prototipo no gestiona copias de seguridad. Para datos ficticios, detén la aplicación antes de copiar la carpeta de datos o usa la API de copia de SQLite si desarrollas una operación en caliente. La conservación no elimina backups externos. No borres la base original para recuperar credenciales sin una copia y un procedimiento administrativo.
+
+## Tablet física y publicación
+
+La UI es responsive y se comprueba mediante viewports de tablet. El servidor solo escucha en loopback: otra tablet no puede acceder directamente. Para un piloto físico se necesita un proxy HTTPS institucional que controle autenticación/red y que publique únicamente el servicio autorizado. `COOKIE_SECURE=true` requiere HTTPS. Debido a la comprobación estricta de Origin y a que no se confía en proxies, una publicación bajo otro dominio requiere configurar explícitamente un origen permitido de servidor, gestionar correctamente el proxy de confianza y probar CSRF/cookies/SSE; no basta con abrir puertos ni cambiar `host` a `0.0.0.0`.
+
+No se ha desplegado un servicio externo ni configurado un túnel. El repositorio privado contiene código, pruebas ficticias y documentación, nunca la base local.
+
+## Antes de usar datos reales
+
+Corresponde al equipo y a sus responsables de protección de datos determinar finalidad, base jurídica, información a participantes, consentimiento cuando proceda, contratos, análisis de riesgos y necesidades de evaluación de impacto. Deben validar metodología clínica, accesibilidad y condiciones de uso de la escala, además de autenticación institucional, separación por roles y organización, acceso mínimo por paciente, cifrado, continuidad, incidentes, conservación y pruebas de seguridad. No se ha realizado una auditoría independiente ni una validación de cumplimiento.
+
+## Riesgos y límites conocidos
+
+- Un proceso y una cuenta; sin aislamiento entre equipos/usuarios ni control de permisos por paciente.
+- SQLite y hashes de credenciales en el mismo equipo; la cuenta del sistema operativo es una frontera esencial.
+- No hay recuperación de contraseña en la interfaz, MFA ni cierre de sesiones desde un panel administrativo.
+- Una caída guarda la última duración persistida; las conversaciones no conservadas se pierden por diseño.
+- La auditoría es consultable pero no está firmada ni encadenada criptográficamente; un administrador con acceso a SQLite puede modificarla.
+- La protección de prompts del simulador no demuestra robustez de un LLM futuro.
+- La conversación tiene un límite de 200 mensajes por sesión. Para el adaptador externo deben añadirse duración máxima, timeouts remotos y protocolos de cierre confirmados.
+- Un resultado favorable de `npm audit` se limita a vulnerabilidades conocidas por el registro en la fecha de ejecución.
+
+Referencias técnicas: [seguridad en Express](https://expressjs.com/en/advanced/best-practice-security/), [SQLite en Node](https://nodejs.org/api/sqlite.html), [Vite](https://vite.dev/guide/). Se han usado como referencias de implementación; no sustituyen una revisión del despliegue real.

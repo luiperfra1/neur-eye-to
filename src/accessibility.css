@@ -1,0 +1,927 @@
+/* Readable task text and tablet controls take precedence over compact decoration. */
+.app-content,
+.main-content,
+.panel,
+.page-title > div:first-child {
+  min-width: 0;
+}
+.sidebar {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sidebar[inert] {
+  visibility: hidden;
+}
+.skip-link {
+  transform: translateY(-150%);
+  top: 0;
+}
+.skip-link:focus {
+  transform: none;
+  top: 12px;
+}
+.button,
+.page-title .page-actions .button,
+.profile-actions .button,
+.modal-footer > .button,
+.control-buttons > .button,
+.list-toolbar > .button,
+.tabs > button,
+.text-link,
+.back-link,
+.help-button,
+.nav-item {
+  font-size: 0.875rem;
+  min-height: 44px;
+}
+.nav-item {
+  font-size: 0.9rem;
+}
+input:not([type='checkbox']),
+textarea,
+select,
+.patient-form input,
+.patient-form textarea,
+.patient-form select,
+.search-field input,
+.message-form > input,
+.auth-card form input {
+  font-size: 1rem;
+}
+label,
+.form-grid > label,
+.patient-form > label,
+.check-option,
+.retention-label,
+.modal > label,
+.inline-label,
+.auth-card form > label {
+  font-size: 0.875rem;
+}
+.check-option {
+  min-height: 44px;
+}
+.page-title h1 + p,
+.welcome-card p,
+.empty p,
+.note-panel p,
+.padded > p,
+.section-description,
+.info-grid dd,
+.stacked-info dd,
+.research-note p,
+.form-intro,
+.field-help,
+.info-box p,
+.setting-row p,
+.patient-care-note p,
+.session-info p,
+.privacy-hint,
+.modal > p {
+  font-size: 0.875rem;
+}
+.bubble {
+  font-size: 1rem;
+  line-height: 1.75;
+}
+.row-main strong,
+.short-patient strong,
+.patient-name strong,
+.session-person h2,
+.conversation-heading h2,
+.session-info strong,
+.setting-row h3,
+.research-card h3 {
+  font-size: 0.875rem;
+}
+.row-main small,
+.short-patient small,
+.patient-name small,
+.date-cell,
+.date-cell small,
+.context-cell,
+.patient-status,
+.stat-card p,
+.stat-card > small,
+.info-grid dt,
+.stacked-info dt,
+.section-info .eyebrow,
+.message strong,
+.conversation-heading p,
+.conversation-footnote,
+.state-card .eyebrow,
+.state-card p,
+.timer-card > p,
+.timer-card small,
+.monitor-note p,
+.audit-list > div,
+.audit-list time,
+.top-date,
+.topbar .topbar-project,
+.sidebar-user small,
+.sidebar-user strong,
+.sidebar-research p,
+.sidebar-research small,
+.sidebar-research > span,
+.privacy-mini p,
+.simulation-tag,
+.outline-pill,
+.badge,
+.evaluation-row .badge,
+.badge > span,
+.research-card p,
+.app-footer,
+.app-footer > span:last-child,
+.table-footer,
+.table-footer > span,
+.detail-person p,
+.session-person p,
+.session-controls > div:first-child,
+.session-other-actions button,
+.simulate-error {
+  font-size: 0.75rem;
+}
+.eyebrow,
+.workspace-label,
+.welcome-kicker,
+.session-info .eyebrow,
+.session-page .page-title .eyebrow {
+  font-size: 0.7rem;
+  letter-spacing: 1.3px;
+}
+.message time {
+  font-size: 0.75rem;
+}
+.timer-card > strong {
+  font-variant-numeric: tabular-nums;
+}
+.stat-card {
+  min-height: 155px;
+}
+.stat-card > small {
+  max-width: calc(100% - 99px);
+  line-height: 1.5;
+}
+.stat-card p {
+  max-width: 100%;
+}
+.research-card {
+  flex-wrap: wrap;
+}
+.research-card > div {
+  flex: 1;
+  min-width: 180px;
+}
+.research-card .outline-pill {
+  font-size: 0.7rem;
+}
+.patient-name > span:last-child {
+  min-width: 140px;
+}
+.patient-name strong {
+  white-space: normal;
+  line-height: 1.6;
+}
+.context-cell {
+  max-width: 240px;
+}
+.page-title h1 + p {
+  line-height: 1.75;
+}
+.session-controls {
+  position: sticky;
+  bottom: 14px;
+  z-index: 10;
+  box-shadow: 0 6px 26px #102e4c15;
+}
+.session-controls .button {
+  min-height: 48px;
+}
+.session-other-actions button {
+  min-height: 44px;
+}
+.sidebar-user {
+  flex-shrink: 0;
+}
+.sidebar-user .icon-button {
+  width: 44px;
+  min-width: 44px;
+}
+.sidebar-user .avatar {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+}
+.sidebar-user small {
+  line-height: 1.5;
+}
+.sidebar-bottom {
+  flex-shrink: 0;
+}
+.sidebar-research p {
+  line-height: 1.7;
+}
+.tabs {
+  scrollbar-width: thin;
+}
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overscroll-behavior-x: contain;
+}
+.session-other-actions button,
+.field-help,
+.privacy-hint,
+.conversation-footnote,
+.table-footer,
+.row-main small,
+.patient-name small,
+.short-patient small,
+.date-cell small {
+  color: #657d8d;
+}
+.stat-card > small,
+.stat-card p,
+.empty p,
+.panel-heading p,
+.page-title h1 + p {
+  color: #657d8d;
+}
+.state-card p,
+.timer-card small {
+  color: #647e7c;
+}
+.main-content:focus {
+  outline: none;
+}
+@media (max-height: 820px) {
+  .sidebar-research {
+    display: none;
+  }
+  .sidebar > .brand {
+    margin-bottom: 28px;
+  }
+  .sidebar-user {
+    padding: 14px 0;
+  }
+  .active-session-link {
+    margin: 18px 2px;
+  }
+}
+@media (min-width: 701px) and (max-width: 1200px) {
+  .session-layout {
+    grid-template-columns: minmax(0, 1fr) 175px;
+    gap: 15px;
+  }
+  .session-patient {
+    display: none;
+  }
+  .session-monitor {
+    grid-column: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .session-monitor .monitor-note {
+    display: none;
+  }
+  .session-monitor .timer-card {
+    padding: 20px 12px;
+    min-height: 128px;
+  }
+  .session-monitor .timer-card > svg {
+    display: block;
+    width: 18px;
+    margin-bottom: 4px;
+  }
+  .session-monitor .state-card {
+    display: flex;
+    padding: 18px 12px;
+  }
+  .session-monitor .state-card .eyebrow {
+    font-size: 0.67rem;
+    line-height: 1.7;
+    letter-spacing: 0.5px;
+  }
+  .session-monitor .state-orb {
+    margin: 18px 0 12px;
+    width: 57px;
+    height: 57px;
+    box-shadow: 0 0 0 5px #f4faf7;
+  }
+  .session-monitor .state-card h3 {
+    margin: 0;
+    font-size: 0.95rem;
+  }
+  .session-monitor .waveform {
+    margin-top: 17px;
+    height: 30px;
+  }
+  .session-monitor .state-card p {
+    font-size: 0.75rem;
+    line-height: 1.7;
+    margin-top: 12px;
+  }
+  .session-monitor .simulate-error {
+    margin: 0;
+    line-height: 1.6;
+    min-height: 44px;
+    font-size: 0.75rem;
+    text-align: left;
+  }
+  .conversation-panel {
+    height: 440px;
+    min-height: 0;
+  }
+  .conversation {
+    min-height: 0;
+    max-height: none;
+    height: auto;
+  }
+  .conversation-heading {
+    padding: 15px 17px;
+  }
+  .conversation-heading p {
+    font-size: 0.75rem;
+  }
+  .message-form {
+    padding: 12px 15px 7px;
+  }
+  .conversation-footnote {
+    font-size: 0.7rem;
+    line-height: 1.6;
+    padding: 0 16px 13px;
+  }
+  .session-page .page-title .eyebrow {
+    display: none;
+  }
+  .session-page .page-title h1 + p {
+    margin-top: 6px;
+    max-width: none;
+  }
+  .session-page .page-title {
+    margin-bottom: 20px;
+  }
+  .session-page > .back-link {
+    padding-bottom: 10px;
+    min-height: 30px;
+    margin-bottom: 3px;
+  }
+  .session-controls {
+    padding: 17px 20px;
+    margin-top: 18px;
+    bottom: 12px;
+  }
+  .session-controls > div:first-child {
+    display: none;
+  }
+  .session-controls .control-buttons {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .session-controls .button {
+    min-width: 145px;
+  }
+}
+@media (max-width: 1000px) {
+  .sidebar {
+    width: 246px;
+    padding: 27px 19px 0;
+    transform: translateX(-100%);
+    transition:
+      transform 0.2s,
+      visibility 0.2s;
+    z-index: 30;
+  }
+  .sidebar.open {
+    transform: none;
+    visibility: visible;
+  }
+  .sidebar > .brand {
+    margin: 0 0 35px;
+    gap: 9px;
+  }
+  .sidebar .brand img {
+    width: 40px;
+    height: 40px;
+  }
+  .sidebar .brand strong {
+    font-size: 0.92rem;
+  }
+  .sidebar .brand small {
+    font-size: 0.45rem;
+    letter-spacing: 1.4px;
+  }
+  .sidebar .nav-item {
+    min-height: 49px;
+    gap: 12px;
+    padding: 0 14px;
+  }
+  .sidebar .nav-item.active::before {
+    left: -19px;
+  }
+  .sidebar .workspace-label {
+    padding-left: 14px;
+    font-size: 0.65rem;
+  }
+  .sidebar .help-button {
+    font-size: 0.8rem;
+  }
+  .sidebar .sidebar-user strong {
+    font-size: 0.8rem;
+  }
+  .sidebar .sidebar-user small {
+    font-size: 0.7rem;
+  }
+  .sidebar .sidebar-research > span {
+    font-size: 0.73rem;
+  }
+  .app-content {
+    margin-left: 0;
+  }
+  .menu-button {
+    display: flex;
+  }
+  .close-menu {
+    display: flex;
+    position: absolute;
+    right: 4px;
+    top: 3px;
+    min-width: 30px;
+    width: 30px;
+    height: 30px;
+    color: #acc3d0;
+  }
+  .close-menu svg {
+    width: 17px;
+  }
+  .menu-backdrop {
+    position: fixed;
+    inset: 0;
+    background: #072b4369;
+    z-index: 29;
+    backdrop-filter: blur(2px);
+  }
+  .topbar .topbar-project {
+    display: none;
+  }
+  .topbar > div:first-child > svg {
+    display: none;
+  }
+  .dashboard-grid {
+    grid-template-columns: 1.25fr 1fr;
+  }
+  .stats-grid .stat-card {
+    display: flex;
+    min-height: 151px;
+    padding: 20px;
+    gap: 13px;
+  }
+  .stat-card .stat-icon {
+    position: static;
+    width: 41px;
+    height: 41px;
+    min-width: 41px;
+  }
+  .stat-icon svg {
+    width: 22px;
+  }
+  .stat-card p {
+    margin: 0 0 10px;
+    font-size: 0.8rem;
+  }
+  .stat-card > small {
+    left: 74px;
+    max-width: calc(100% - 85px);
+    bottom: 17px;
+  }
+  .stat-card strong {
+    font-size: 1.9rem;
+  }
+  .evaluation-row .row-duration {
+    display: none;
+  }
+  .evaluation-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .row-main {
+    flex-basis: 60%;
+  }
+  .evaluation-row .badge {
+    margin-left: 45px;
+  }
+  .evaluation-row > svg {
+    margin-left: auto;
+  }
+}
+@media (max-width: 700px) {
+  .app-shell {
+    width: 100%;
+    overflow-x: clip;
+  }
+  .page-title {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .page-title > div:first-child {
+    flex-basis: 100%;
+  }
+  .page-title .page-actions {
+    margin-top: 0;
+  }
+  .page-title h1 + p {
+    max-width: none;
+  }
+  .page-title .page-actions .button {
+    font-size: 0.875rem;
+    min-height: 44px;
+    padding: 11px 15px;
+  }
+  .main-content {
+    padding: 24px 18px;
+  }
+  .topbar {
+    padding: 0 13px;
+  }
+  .topbar .top-date {
+    font-size: 0.75rem;
+  }
+  .welcome-card {
+    padding: 26px 23px;
+    min-height: 300px;
+  }
+  .welcome-card > div:first-child {
+    max-width: 100%;
+  }
+  .welcome-card h2 {
+    font-size: 1.7rem;
+    line-height: 1.35;
+    max-width: 300px;
+  }
+  .welcome-card p {
+    font-size: 0.875rem;
+    max-width: 280px;
+    color: #416f76;
+  }
+  .hero-art {
+    right: -85px;
+    opacity: 0.15;
+    transform: translateY(-50%) scale(0.8);
+  }
+  .floating-label {
+    display: none;
+  }
+  .welcome-kicker {
+    font-size: 0.65rem;
+  }
+  .welcome-card .button {
+    font-size: 0.875rem;
+    min-height: 44px;
+  }
+  .stats-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .stats-grid .stat-card {
+    display: flex;
+    align-items: center;
+    padding: 20px;
+    min-height: 118px;
+    gap: 16px;
+  }
+  .stat-card .stat-icon {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    margin-top: -17px;
+  }
+  .stat-card p {
+    font-size: 0.875rem;
+    margin: 0 0 9px;
+  }
+  .stat-card strong {
+    font-size: 1.9rem;
+  }
+  .stat-card > small {
+    left: 80px;
+    bottom: 15px;
+    max-width: calc(100% - 95px);
+    font-size: 0.75rem;
+  }
+  .stat-card > div {
+    padding-bottom: 17px;
+  }
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+  .panel-heading h2 {
+    font-size: 1rem;
+  }
+  .panel-heading p {
+    font-size: 0.75rem;
+    line-height: 1.7;
+  }
+  .panel-heading .text-link {
+    font-size: 0.8rem;
+  }
+  .research-card > div {
+    min-width: 0;
+  }
+  .research-card h3 {
+    font-size: 0.8rem;
+    line-height: 1.7;
+  }
+  .research-card p {
+    font-size: 0.75rem;
+    line-height: 1.8;
+  }
+  .patient-shortlist .short-patient strong {
+    font-size: 0.875rem;
+  }
+  .patient-shortlist .short-patient small,
+  .patient-shortlist .patient-status {
+    font-size: 0.75rem;
+  }
+  .row-main strong {
+    font-size: 0.875rem;
+    white-space: normal;
+    line-height: 1.6;
+  }
+  .row-main small {
+    font-size: 0.75rem;
+  }
+  .evaluation-row .badge {
+    font-size: 0.75rem;
+  }
+  .tabs {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .tabs > button {
+    padding: 10px 12px;
+    font-size: 0.875rem;
+    gap: 7px;
+  }
+  .tabs > button > span {
+    font-size: 0.75rem;
+    min-width: 19px;
+  }
+  .list-toolbar {
+    padding: 17px;
+  }
+  .list-toolbar > .button {
+    white-space: normal;
+    font-size: 0.875rem;
+    text-align: left;
+  }
+  .list-toolbar > .button span {
+    max-width: none;
+  }
+  .search-field {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .patients-panel table {
+    display: block;
+  }
+  .patients-panel thead {
+    display: none;
+  }
+  .patients-panel tbody {
+    display: flex;
+    flex-direction: column;
+    padding: 0 17px;
+  }
+  .patients-panel tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px 10px;
+    padding: 20px 0;
+    border-bottom: 1px solid #e6edf2;
+  }
+  .patients-panel tr:last-child {
+    border-bottom: 0;
+  }
+  .patients-panel td {
+    border: 0;
+    padding: 0;
+    min-width: 0;
+  }
+  .patients-panel td:first-child {
+    padding: 0;
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .patients-panel td:nth-child(2) {
+    grid-column: 1/-1;
+    grid-row: 3;
+    padding-left: 49px;
+  }
+  .patients-panel td:nth-child(3) {
+    grid-column: 1;
+    grid-row: 2;
+    padding-left: 49px;
+  }
+  .patients-panel td:nth-child(4) {
+    grid-column: 1/-1;
+    grid-row: 4;
+    padding-left: 49px;
+  }
+  .patients-panel td:last-child {
+    grid-column: 2;
+    grid-row: 1/3;
+    align-self: start;
+    width: auto;
+  }
+  .patients-panel .patient-name {
+    gap: 11px;
+    width: 100%;
+    min-height: 48px;
+  }
+  .patient-name > span:last-child {
+    min-width: 0;
+  }
+  .patient-name strong {
+    font-size: 0.875rem;
+  }
+  .patient-name small {
+    font-size: 0.75rem;
+  }
+  .patient-name .avatar {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+  }
+  .context-cell {
+    max-width: none;
+    font-size: 0.875rem;
+    color: #6b8394;
+  }
+  .date-cell {
+    font-size: 0.75rem;
+  }
+  .date-cell small {
+    font-size: 0.75rem;
+  }
+  .table-footer,
+  .table-footer > span {
+    font-size: 0.75rem;
+  }
+  .profile-header .profile-actions {
+    margin-left: 0;
+  }
+  .info-grid dt {
+    font-size: 0.75rem;
+  }
+  .info-grid dd {
+    font-size: 0.875rem;
+  }
+  .difficulty-list strong {
+    font-size: 0.875rem;
+  }
+  .difficulty-list small {
+    font-size: 0.75rem;
+  }
+  .chips > span {
+    font-size: 0.8rem;
+  }
+  .session-monitor {
+    grid-template-columns: 1fr 1fr;
+  }
+  .session-monitor .state-card {
+    display: flex;
+    align-items: center;
+    text-align: center;
+    padding: 17px 9px;
+  }
+  .session-monitor .state-card .eyebrow {
+    font-size: 0.65rem;
+    letter-spacing: 0.6px;
+  }
+  .session-monitor .state-orb {
+    margin: 16px 0 11px;
+  }
+  .session-monitor .state-card h3 {
+    font-size: 0.875rem;
+  }
+  .session-monitor .state-card p {
+    font-size: 0.75rem;
+  }
+  .session-monitor .timer-card > p {
+    font-size: 0.8rem;
+  }
+  .session-monitor .timer-card small {
+    font-size: 0.75rem;
+  }
+  .session-monitor .timer-card strong {
+    font-size: 1.9rem;
+  }
+  .session-monitor .waveform {
+    margin-top: 12px;
+  }
+  .session-monitor .simulate-error {
+    min-height: 44px;
+    font-size: 0.8rem;
+  }
+  .conversation {
+    min-height: 0;
+    height: 360px;
+    max-height: 460px;
+    padding: 23px 15px;
+  }
+  .conversation-panel {
+    min-height: 0;
+  }
+  .conversation-heading h2 {
+    font-size: 0.875rem;
+  }
+  .conversation-heading p {
+    font-size: 0.75rem;
+  }
+  .message .bubble {
+    font-size: 1rem;
+    padding: 13px;
+  }
+  .message-avatar {
+    display: none;
+  }
+  .message {
+    max-width: 100%;
+    gap: 0;
+  }
+  .message strong {
+    font-size: 0.75rem;
+  }
+  .message-form > input {
+    font-size: 1rem;
+    min-width: 0;
+  }
+  .conversation-footnote {
+    font-size: 0.75rem;
+    line-height: 1.7;
+  }
+  .session-controls {
+    bottom: 8px;
+    padding: 14px;
+    gap: 9px;
+  }
+  .session-controls > div:first-child {
+    font-size: 0.75rem;
+  }
+  .control-buttons > .button {
+    font-size: 0.875rem;
+    padding: 11px 12px;
+    gap: 7px;
+    min-height: 48px;
+  }
+  .session-other-actions {
+    flex-wrap: wrap;
+    gap: 5px 16px;
+  }
+  .session-other-actions button {
+    font-size: 0.75rem;
+  }
+  .session-person h2 {
+    font-size: 0.875rem;
+  }
+  .session-person p {
+    font-size: 0.75rem;
+    max-width: 90px;
+    white-space: normal;
+  }
+  .auth-card h1 {
+    font-size: 1.7rem;
+  }
+  .auth-card > p:not(.eyebrow),
+  .research-note p {
+    font-size: 0.875rem;
+  }
+  .research-note strong {
+    font-size: 0.875rem;
+  }
+  .auth-card > .privacy-line {
+    font-size: 0.75rem !important;
+  }
+  .modal-footer > .button {
+    font-size: 0.875rem;
+    flex: 1;
+    white-space: normal;
+  }
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .form-grid > label:nth-child(4) {
+    grid-column: auto;
+  }
+  .check-grid {
+    grid-template-columns: 1fr;
+  }
+  .check-option {
+    font-size: 0.875rem;
+  }
+  .form-intro,
+  .field-help {
+    font-size: 0.875rem;
+  }
+}

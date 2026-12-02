@@ -1,0 +1,101 @@
+import { z } from 'zod';
+
+export const difficultyKeys = [
+  'comunicacion',
+  'cognicion',
+  'audicion',
+  'motricidad',
+  'fatiga',
+] as const;
+export const adaptations = [
+  'Tiempo de respuesta ampliado',
+  'Repetir instrucciones autorizadas',
+  'Apoyo visual autorizado',
+  'Intervención de la terapeuta',
+] as const;
+export const patientInput = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .min(2)
+      .max(32)
+      .regex(/^[A-Za-z0-9_-]+$/, 'Utiliza letras, números, guiones o guiones bajos.'),
+    alias: z.string().trim().min(2).max(70),
+    ageRange: z.enum(['No indicado', '18–39', '40–59', '60–79', '80 o más']),
+    context: z.string().trim().max(800),
+    observations: z.string().trim().max(2000),
+    difficulties: z.array(z.enum(difficultyKeys)).max(5),
+    adaptations: z.array(z.enum(adaptations)).max(4),
+  })
+  .strict();
+export type PatientInput = z.infer<typeof patientInput>;
+export type Patient = PatientInput & {
+  id: string;
+  archived: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type EvaluationStatus =
+  'active' | 'paused' | 'error' | 'completed' | 'cancelled' | 'interrupted';
+export type AssistantState =
+  | 'inactive'
+  | 'listening'
+  | 'processing'
+  | 'speaking'
+  | 'paused'
+  | 'ended'
+  | 'error'
+  | 'disconnected';
+export type Message = { id: string; role: 'assistant' | 'patient'; text: string; at: string };
+export type Scale = {
+  id: string;
+  version: string;
+  title: string;
+  description: string;
+  mode: 'simulation' | 'clinical';
+  enabled: boolean;
+  protocol: string | null;
+};
+export type Evaluation = {
+  id: string;
+  patientId: string;
+  patientAlias: string;
+  patientCode: string;
+  therapist: string;
+  scaleId: string;
+  scaleTitle: string;
+  scaleVersion: string;
+  status: EvaluationStatus;
+  assistantState: AssistantState;
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+  notes: string;
+  storeTranscript: boolean;
+  messages: Message[];
+  promptVersion: string;
+  result: null;
+  revision: number;
+};
+export type Settings = { storeTranscripts: boolean; retentionDays: number };
+export type User = { id: string; username: string; name: string; role: 'therapist' };
+export type Audit = { id: string; at: string; actor: string; action: string; entityId: string };
+export const terminal = (status: EvaluationStatus) =>
+  ['completed', 'cancelled', 'interrupted'].includes(status);
+export class AppError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export const labels: Record<EvaluationStatus, string> = {
+  active: 'En curso',
+  paused: 'Pausada',
+  error: 'Requiere atención',
+  completed: 'Finalizada',
+  cancelled: 'Cancelada',
+  interrupted: 'Interrumpida',
+};

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+data/
+artifacts/
+.npm-cache/
+package-lock.json
+public/
