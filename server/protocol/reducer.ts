@@ -15,7 +15,7 @@ import {
   type SpeakRole,
   type Target,
 } from '../../shared/protocol';
-import type { LoadedDefinition } from './definition';
+import { omittedTail, type LoadedDefinition } from './definition';
 import { evaluateGuard } from './guards';
 import { ADAPTED_PROFILE } from './interaction-config';
 
@@ -378,6 +378,8 @@ class Machine {
     const resolved = s.motorStatus === 'completed' || s.motorStatus === 'not_completed';
     if (!resolved || !s.exit || s.dialogueStatus === 'active' || s.dialogueStatus === 'not_started') return this.settle();
     const { to, jump } = s.exit;
+    // With communication support a jump into an entirely oral tail would end the run and drop every motor task in between.
+    if (jump && this.adapted && omittedTail(this.L, to)) return this.goMain(origin.next);
     if (jump) this.skipChain(origin, to, 'branch_jump');
     this.goMain(to);
   }
@@ -438,6 +440,7 @@ class Machine {
       }
       return this.tryLeave(node);
     }
+    if (b.jump && this.adapted && omittedTail(this.L, b.to)) return this.goMain(node.next);
     if (b.jump) this.skipChain(node, b.to, 'branch_jump');
     this.goMain(b.to);
   }

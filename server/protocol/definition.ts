@@ -19,6 +19,17 @@ export type LoadedDefinition = {
   dual(parent: string): ProtocolDefinition['dualTasks'][number] | undefined;
 };
 
+/** True when nothing from `from` to the end would be asked under communication support: only omitted or purely informative nodes remain. */
+export function omittedTail(loaded: LoadedDefinition, from: string): boolean {
+  let id = from;
+  for (let guard = 0; id !== COMPLETED && guard < 100; guard++) {
+    const n = loaded.node(id);
+    if (!['omit', 'inform'].includes(n.communicationSupport?.mode ?? '')) return false;
+    id = n.next;
+  }
+  return true;
+}
+
 /** Validates every reference up front: a broken graph must fail at load, never in the middle of a session. */
 export function validateDefinition(def: ProtocolDefinition) {
   const nodes = new Map(def.nodes.map((n) => [n.id, n]));

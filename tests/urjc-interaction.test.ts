@@ -120,3 +120,12 @@ test('interaction: an informative greeting issued with support still advances if
   for (const sp of spoken) sim.send({ type: 'presentation.delivered', utteranceId: sp.utteranceId });
   assert.notEqual(sim.s.mainTaskId, 'F0.1.saludo');
 });
+
+test('interaction: with communication support a jump into an all-oral tail does not end the run', () => {
+  const sim = new Sim(ADAPTED_PROFILE, true).start();
+  sim.goto('1.2');
+  sim.send({ type: 'observation', eventId: 'o1', kind: 'observation', code: '1.2.b03', source: 'manual_simulation' });
+  sim.deliver();
+  assert.notEqual(sim.s.status, 'finished');
+  assert.equal(sim.s.mainTaskId, '1.3');
+});
