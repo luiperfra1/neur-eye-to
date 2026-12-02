@@ -84,6 +84,13 @@ class ClassifyAnswer(Strict):
     text: str = Field(min_length=1, max_length=2000)
 
 
+class BridgeRequest(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    executionId: str = Field(pattern=OPAQUE_ID)
+    nextQuestion: str = Field(min_length=1, max_length=600)
+
+
 class DrainedMessage(Strict):
     version: Literal[1]
     generation: int

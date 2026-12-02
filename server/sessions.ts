@@ -14,6 +14,7 @@ import {
   ConversationError,
   isVoiceAdapter,
   hasProtocolVoice,
+  type ProtocolVoice,
   type AdapterEvent,
   type AdapterFactory,
   type ConversationAdapter,
@@ -52,6 +53,8 @@ type Runtime = {
   gap: { utteranceId: string; promptId: string; abort: () => void } | null;
   /** Prompt whose presentation was cancelled by the patient speaking first: its next input is not an answer. */
   unpresented: string | null;
+  /** The previous utterance was a Word reply: it already links to the next question. */
+  lastWasReply: boolean;
   settingsRequests: Map<string, { hash: string; enabled: boolean }>;
 };
 type Stamp = { visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
@@ -182,6 +185,7 @@ export class Sessions {
       paceAnchor: 0,
       gap: null,
       unpresented: null,
+      lastWasReply: false,
       settingsRequests: new Map(),
     };
     if (loadedProtocol) {
@@ -212,6 +216,22 @@ export class Sessions {
     else await initialize();
     return this.get(id);
   }
+  /** Brief link before the next question. Sensitive questions use a neutral catalog sentence and no model. */
+  private narrate(runtime: Runtime, adapter: ProtocolVoice, fx: Extract<Effect, { type: 'speak' }>): Promise<string | null> {
+    const controller = runtime.protocol!;
+    const fallback = 'Entiendo.';
+    if (fx.promptId.startsWith('F2.') || fx.bridge!.fromNodeId.startsWith('F2.')) return Promise.resolve('Gracias por contármelo.');
+    if (!adapter.bridgeProtocolTransition) return Promise.resolve(null);
+    const budget = controller.state.interaction.profile.bridgeTimeoutMs;
+    return new Promise((resolve) => {
+      const timer = this.clock.after(budget, () => resolve(fallback));
+      adapter
+        .bridgeProtocolTransition!({ executionId: controller.state.id, nextQuestion: fx.text })
+        .then((t) => resolve(t ?? fallback))
+        .catch(() => resolve(fallback))
+        .finally(() => timer.cancel());
+    });
+  }
   private protocolHooks(runtime: Runtime) {
     const id = () => runtime.evaluation.id;
     // Output operations are chained: a new utterance never starts before the previous cut is confirmed.
@@ -239,6 +259,8 @@ export class Sessions {
         if (!runtime.mediaCloser) return void queueMicrotask(() => failed(fx.utteranceId));
         runtime.audioPending.add(fx.utteranceId);
         const state = runtime.protocol!.state;
+        // The narrator works while the pause elapses; its answer only counts inside the profile's budget.
+        const bridge = fx.bridge && !runtime.lastWasReply ? this.narrate(runtime, adapter, fx) : null;
         output = output.then(async (ok) => {
           // An instruction queued before a cut, a pause or a step change must never be spoken afterwards.
           const live = runtime.protocol?.state;
@@ -274,6 +296,15 @@ export class Sessions {
               return true;
             }
           }
+          const link = bridge ? await bridge : null;
+          if (bridge) {
+            const after = runtime.protocol?.state;
+            if (!after || !after.pendingUtterances.includes(fx.utteranceId) || !runtime.mediaCloser) {
+              runtime.audioPending.delete(fx.utteranceId);
+              return true;
+            }
+          }
+          runtime.lastWasReply = fx.role === 'reply';
           try {
             await adapter.speakProtocolUtterance({
               executionId: state.id,
@@ -281,7 +312,7 @@ export class Sessions {
               taskEpoch: live.taskEpoch,
               utteranceId: fx.utteranceId,
               promptId: fx.promptId,
-              text: fx.text,
+              text: link ? `${link} ${fx.text}` : fx.text,
             });
             return true;
           } catch {

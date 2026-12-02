@@ -34,3 +34,22 @@ def test_one_aggregated_transcript_per_turn_and_the_free_llm_stays_silent():
         assert transcripts[0]["text"] == "Listo, ya he puesto las sillas"
         assert not providers.llms[0].seen, "the model must not answer a protocol turn on its own"
         assert not any(f[0] == "msg" and f[1]["type"].startswith("assistant.") for f in frames)
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("Gracias, sigamos con otra cosa.", "Gracias, sigamos con otra cosa."),
+        ("Muy bien", "Muy bien."),
+        ("¿Y cómo está?", None),
+        ("Bien. Ahora la siguiente.", None),
+        ("<think>x</think>Vale.", None),
+        ("Mira https://x.org", None),
+        ('{"transition":"hola"}', None),
+        (" ".join(["palabra"] * 19) + ".", None),
+    ],
+)
+def test_narrator_output_is_one_short_plain_sentence_or_discarded(raw, expected):
+    from protocol_bridge import parse_transition
+
+    assert parse_transition(raw) == expected

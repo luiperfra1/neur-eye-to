@@ -21,6 +21,7 @@ import {
   serviceErrorBody,
   speakAck,
   answerProposal,
+  bridgeAck,
   type InternalEvent,
 } from './wire';
 
@@ -474,6 +475,15 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     );
     if (ack.requestId !== requestId || ack.generation !== generation || ack.utteranceId !== args.utteranceId)
       throw new ConversationError('INVALID_RESPONSE');
+  }
+  async bridgeProtocolTransition(args: { executionId: string; nextQuestion: string }) {
+    if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
+    const requestId = randomUUID();
+    const generation = this.generation;
+    const out = await this.call('POST', `/${this.evaluationId}/bridge`, { requestId, generation, ...args }, bridgeAck, this.config.turnTimeoutMs);
+    if (out.requestId !== requestId || out.generation !== generation || out.executionId !== args.executionId)
+      throw new ConversationError('INVALID_RESPONSE');
+    return out.transition;
   }
   async interruptOutput() {
     const requestId = randomUUID();

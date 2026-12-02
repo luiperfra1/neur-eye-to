@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadDefinition, parseDefinition } from '../server/protocol/definition';
 import { createExecution, reduce } from '../server/protocol/reducer';
-import { SOURCE_PROFILE } from '../server/protocol/interaction-config';
+import { ADAPTED_PROFILE, SOURCE_PROFILE } from '../server/protocol/interaction-config';
 import type { Effect, ProtocolEvent, ProtocolExecution, Target } from '../shared/protocol';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -392,6 +392,10 @@ class FakeVoice extends MockAdapter {
     return super.initialize(context, emit);
   }
   spoken: Spoken[] = [];
+  bridgeImpl: (q: string) => Promise<string | null> = async () => null;
+  async bridgeProtocolTransition(a: { nextQuestion: string }) {
+    return this.bridgeImpl(a.nextQuestion);
+  }
   interrupts = 0;
   failInterrupt = false;
   async attachMedia() {}
@@ -477,7 +481,7 @@ test('urjc-fast: a manual transition waits for the audio cut; an unconfirmed cut
 });
 
 const tick = () => new Promise((r) => setImmediate(r));
-async function voiceSession() {
+async function voiceSession(profile = SOURCE_PROFILE) {
   const store = new Store(':memory:');
   const patient = store.savePatient(
     patientInput.parse({ code: 'URJC-R', alias: 'Caso ficticio', ageRange: '60–79', context: '', observations: '', difficulties: [], adaptations: [] }),
@@ -485,7 +489,7 @@ async function voiceSession() {
   );
   const clock = new ManualClock();
   const voice = new FakeVoice();
-  const sessions = new Sessions(store, () => voice, 'mock', clock, SOURCE_PROFILE);
+  const sessions = new Sessions(store, () => voice, 'mock', clock, profile);
   const e = await sessions.start(patient.id, 'urjc-actividad01', false, 'test', 'Terapeuta');
   await tick();
   sessions.bindMedia(e.id, () => {});
@@ -725,5 +729,32 @@ test('urjc-fast: R7 a closed protocol evaluation keeps a read-only checkpoint, a
     assert.throws(() => sessions.protocolControl(id, {}));
   } finally {
     store.close();
+  }
+});
+
+test('urjc-fast: the narrator links the next question inside its budget, falls back after it, and a late result is dropped', async () => {
+  for (const mode of ['fast', 'slow'] as const) {
+    const v = await voiceSession({ ...ADAPTED_PROFILE, interquestionPauseMs: 0 });
+    try {
+      let release!: (t: string) => void;
+      v.voice.bridgeImpl = mode === 'fast' ? async () => 'Gracias, sigamos.' : () => new Promise<string>((r) => (release = r));
+      await v.flush();
+      const rt = (v.sessions as unknown as { running: Map<string, { protocol: { dispatch(e: ProtocolEvent): unknown } }> }).running.get(v.id)!;
+      const q = L.node('F0.1.saludo');
+      rt.protocol.dispatch({ type: 'patient.answer', promptId: q.id, answerCode: q.branches.find((x) => x.trigger === 'answer')!.id });
+      await v.flush();
+      if (mode === 'slow') {
+        const before = v.voice.spoken.length;
+        v.clock.advance(1500);
+        await v.flush();
+        release('Tarde.');
+        await v.flush();
+        const last = v.voice.spoken.slice(before).map((s) => s.text);
+        assert.ok(last.every((t) => !t.includes('Tarde')), 'a late narration is never spoken');
+        assert.ok(last.some((t) => t.startsWith('Entiendo.')), last.join(' | '));
+      } else assert.ok(v.voice.spoken.some((s) => s.text.startsWith('Gracias, sigamos.')), v.voice.spoken.map((s) => s.text).join(' | '));
+    } finally {
+      v.store.close();
+    }
   }
 });

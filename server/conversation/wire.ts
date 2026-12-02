@@ -148,6 +148,9 @@ export const turnResult = z.union([
 export const speakAck = z
   .object({ requestId: opaqueId, generation, utteranceId: opaqueId, accepted: z.literal(true) })
   .strict();
+export const bridgeAck = z
+  .object({ requestId: opaqueId, generation, executionId: opaqueId, transition: z.string().max(200).nullable() })
+  .strict();
 export const answerProposal = z
   .object({
     requestId: opaqueId,

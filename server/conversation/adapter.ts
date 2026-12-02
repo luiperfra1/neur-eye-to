@@ -66,6 +66,8 @@ export interface ProtocolVoice {
   speakProtocolUtterance(
     args: ProtocolRef & { utteranceId: string; promptId: string; text: string },
   ): Promise<void>;
+  /** Narrator: a brief link sentence for the next literal question, or null. Receives no patient content. */
+  bridgeProtocolTransition?(args: { executionId: string; nextQuestion: string }): Promise<string | null>;
   /** Stops and empties the audio; resolves only when the service confirmed it. */
   interruptOutput(): Promise<void>;
   classifyProtocolAnswer(

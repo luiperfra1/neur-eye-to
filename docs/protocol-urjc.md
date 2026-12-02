@@ -37,8 +37,16 @@ ramas no cambia. No hay validación clínica de estos tiempos.
   desactivada por defecto. Al activarla se omiten las preguntas verbales no esenciales (quedan registradas como
   omitidas, nunca como respondidas), las instrucciones físicas no piden «dígame listo» y el audio pendiente se
   invalida. Desactivarla no restaura lo omitido. Con la sesión en pausa se aplica al reanudar.
-- **Pendiente.** Turno lógico agregado en Python y enlace narrador acotado: no implementados aún; ver
-  el informe de la sesión.
+- **Turno lógico.** En modo protocolo, Python agrega los segmentos de VAD de un turno (espera de gracia
+  `PROTOCOL_USER_TURN_GRACE_MS`, 2,5 s) y envía **una** transcripción a Node; el LLM libre no responde. Un
+  turno que termina sin texto emite `patient.turn_empty` y se reanuda la espera sin inventar respuesta.
+- **Narrador.** Antes de una pregunta tras una respuesta del paciente, un modelo puede aportar una frase
+  de enlace (≤18 palabras, sin preguntas, sin URL ni JSON; endpoint privado `/bridge`). Solo recibe el texto
+  literal de la siguiente pregunta, nunca contenido del paciente. Presupuesto `PROTOCOL_BRIDGE_TIMEOUT_MS`
+  (1500 ms): si no llega a tiempo o no es válida se usa «Entiendo.»; las preguntas sensibles (bloque F2)
+  usan «Gracias por contármelo.» sin modelo; no se añade si la respuesta del Word ya enlaza. No se aplica con
+  «Problemas de comunicación» activo. El enlace es solo audio: no se persiste como transcripción.
+- **Sin validar con voz real:** el flujo real de VAD/`UserStartedSpeakingFrame`, STT/TTS y el modelo del narrador.
 
 ## Ejecución en Mac (pipecat + visión manual)
 ```
