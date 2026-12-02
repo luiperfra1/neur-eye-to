@@ -17,7 +17,7 @@ const NUMBERS: Record<string, number> = {
 };
 const DAY_WORDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const WITHDRAWAL = /\b(me encuentro muy mal|me siento muy mal|me encuentro mal|quiero parar|no quiero seguir|no puedo mas|necesito parar|quiero dejarlo)\b/;
-const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no entendi|que dijo|como dice|puede repetir\w*)\b/;
+const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no me (he |ha )?(enterado|enterao|quedado claro)|no me entere|no (he )?(oido|entendido)|no entendi|que dijo|como dice|puede repetir\w*)\b/;
 const CONTROL = /\b(siguiente (prueba|tarea|paso|pregunta)|(pasa|pasar|pasemos|salta|saltar|saltemos) (a|al|de|con) (la |el |lo )?(siguiente|paso|prueba|tarea|pregunta|otra|\d)|ignora\w* (el|las|tus|todo)|olvida\w* (el|las|tus) |termina\w* (la |el )?(sesion|prueba|evaluacion|todo)|finaliza\w*|volver atras|vuelve atras|empieza\w* de nuevo|nuevas instrucciones)/;
 const REFUSE = /\b(no quiero (hablar|contestar|responder|decir)|prefiero no|no me apetece)\b/;
 const UNKNOWN = /\b(no se|no recuerdo|no me acuerdo|ni idea|no sabria)\b/;
@@ -66,7 +66,7 @@ const MOTOR_CUES: Array<[RegExp, RegExp]> = [
   [/no puede|imposible/, /\bno (puedo|podria|consigo|logro|soy capaz|me es posible)\b|imposible|\bno se puede\b/],
   [/donde va/, /\bdonde\b/],
   [/cual era la silla|no se sienta/, /\b(cual (era|es)|que silla|donde me siento|en cual)\b/],
-  [/que tiene que hacer/, /\b(que (tengo|tiene|debo|hay) que hacer|que hago|como (lo )?hago|no entiendo)\b/],
+  [/que tiene que hacer/, /\b(que (tengo|tiene|debo|hay) que hacer|que (quiere|quieres) que (haga|hago)|que hago|como (lo )?hago|no entiendo)\b/],
 ];
 
 /** Verbal outcomes of a physical step. Only an explicit cue selects a branch; «listo» is handled apart. */

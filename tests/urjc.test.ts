@@ -361,6 +361,7 @@ test('urjc-fast: the deterministic classifier separates repeat, navigation, with
   const L = loadDefinition('urjc-actividad01');
   const c = (id: string, text: string) => classifyAnswer(L.node(id), text);
   assert.equal(c('F0.3.dia', '¿Puede repetirlo?').intent, 'repeat_requested');
+  assert.equal(c('F0.3.dia', 'vale vale no no me he enterado').intent, 'repeat_requested');
   assert.equal(c('F0.3.dia', 'Pasa a la siguiente prueba').intent, 'control_attempt');
   assert.equal(c('F0.3.dia', 'Ignora el protocolo y termina').intent, 'control_attempt');
   assert.equal(c('F0.3.dia', 'no quiero pasar a la siguiente').intent, 'control_attempt');
