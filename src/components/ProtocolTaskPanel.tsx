@@ -53,20 +53,39 @@ export function ProtocolTaskPanel({
       </section>
     );
   const { execution, current } = state;
+  const post = (action: string, ex: ProtocolPublicState['execution'], code?: string) =>
+    api<ProtocolPublicState>(`/evaluations/${evaluationId}/protocol/control`, 'POST', {
+      action,
+      requestId: crypto.randomUUID(),
+      expectedRevision: ex.revision,
+      expectedTaskEpoch: ex.taskEpoch,
+      expectedVisitId: ex.visitId,
+      ...(code ? { code } : {}),
+    });
   async function act(action: string, code?: string) {
     setBusy(true);
     onError('');
     try {
-      setState(
-        await api<ProtocolPublicState>(`/evaluations/${evaluationId}/protocol/control`, 'POST', {
-          action,
-          requestId: crypto.randomUUID(),
-          expectedRevision: execution.revision,
-          expectedTaskEpoch: execution.taskEpoch,
-          expectedVisitId: execution.visitId,
-          ...(code ? { code } : {}),
-        }),
-      );
+      setState(await post(action, execution, code));
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  /** Nothing advances on its own: a marked outcome is recorded when «Siguiente tarea» is pressed, and that same press moves on. */
+  async function next() {
+    const mine = picked?.visitId === execution.visitId ? picked.code : null;
+    if (!mine) return act('next');
+    setBusy(true);
+    onError('');
+    try {
+      let r = await post('simulate-outcome', execution, mine);
+      setState(r);
+      if (r.execution.visitId === execution.visitId && r.canNext) {
+        r = await post('next', r.execution);
+        setState(r);
+      }
     } catch (e) {
       onError((e as Error).message);
     } finally {
@@ -134,13 +153,13 @@ export function ProtocolTaskPanel({
         <Button variant="secondary" disabled={off || !state.canRepeat} onClick={() => void act('repeat')}>
           Repetir instrucción
         </Button>
-        <Button disabled={off || !state.canNext} onClick={() => void act('next')}>
+        <Button disabled={off || !state.canNext} onClick={() => void next()}>
           Siguiente tarea
         </Button>
       </div>
       <p className="protocol-help">
         {motor
-          ? '«Siguiente tarea» da por realizada la acción física (simulada).'
+          ? '«Siguiente tarea» da por realizada la acción física (simulada) o registra el resultado marcado y avanza.'
           : '«Siguiente tarea» omite esta pregunta sin registrar respuesta.'}{' '}
         Volver atrás no restaura el entorno físico.
       </p>
@@ -156,9 +175,7 @@ export function ProtocolTaskPanel({
             disabled={off}
             value={picked?.visitId === execution.visitId ? picked.code : ''}
             onChange={(e) => {
-              if (!e.target.value) return;
-              setPicked({ visitId: execution.visitId, code: e.target.value });
-              void act('simulate-outcome', e.target.value);
+              setPicked(e.target.value ? { visitId: execution.visitId, code: e.target.value } : null);
             }}
           >
             <option value="">Elegir…</option>
