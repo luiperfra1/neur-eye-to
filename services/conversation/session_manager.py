@@ -14,9 +14,10 @@ from loguru import logger
 from config import Settings
 from context import ActiveTurn, DialogTurn, Replay, Session, SessionContext, Tombstone, remember
 from pipeline import Engine, EngineStopError, NotSupportedError
+from protocol_assist import reply as assist_reply
 from protocol_bridge import transition as bridge_transition
 from protocol_classifier import classify
-from schemas import BridgeRequest, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
+from schemas import AssistRequest, BridgeRequest, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
 from session_state import MediaState
 
 TOMBSTONE_TTL_SECS = 300.0
@@ -434,6 +435,28 @@ class SessionManager:
             logger.error("bridge failed: {}", type(error).__name__)
             link = None
         return {"requestId": body.requestId, "generation": body.generation, "executionId": body.executionId, "transition": link}
+
+    async def assist(self, evaluation_id: str, body: AssistRequest) -> dict[str, Any]:
+        s = self.get(evaluation_id)
+        if not s.scripted:
+            raise ServiceError(409, "NOT_SUPPORTED")
+        if s.stopped or s.paused:
+            raise ServiceError(409, "NOT_ACTIVE")
+        if body.generation != s.generation:
+            raise ServiceError(409, "STALE_GENERATION")
+        try:
+            text = await assist_reply(self.engine.complete, body.instruction, body.text)
+        except Exception as error:
+            logger.error("assist failed: {}", type(error).__name__)
+            text = None
+        return {
+            "requestId": body.requestId,
+            "generation": body.generation,
+            "executionId": body.executionId,
+            "visitId": body.visitId,
+            "taskEpoch": body.taskEpoch,
+            "reply": text,
+        }
 
     async def _queue_text(self, s: Session, active: ActiveTurn, fp: str) -> dict[str, Any]:
         try:

@@ -151,6 +151,16 @@ export const speakAck = z
 export const bridgeAck = z
   .object({ requestId: opaqueId, generation, executionId: opaqueId, transition: z.string().max(200).nullable() })
   .strict();
+export const assistAck = z
+  .object({
+    requestId: opaqueId,
+    generation,
+    executionId: opaqueId,
+    visitId: opaqueId,
+    taskEpoch: z.number().int().min(0),
+    reply: z.string().max(600).nullable(),
+  })
+  .strict();
 export const answerProposal = z
   .object({
     requestId: opaqueId,

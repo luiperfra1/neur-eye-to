@@ -91,6 +91,16 @@ class BridgeRequest(Strict):
     nextQuestion: str = Field(min_length=1, max_length=600)
 
 
+class AssistRequest(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    executionId: str = Field(pattern=OPAQUE_ID)
+    visitId: str = Field(pattern=OPAQUE_ID)
+    taskEpoch: int = Field(ge=0, le=1_000_000)
+    instruction: str = Field(min_length=1, max_length=1200)
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class DrainedMessage(Strict):
     version: Literal[1]
     generation: int

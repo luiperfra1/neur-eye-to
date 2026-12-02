@@ -68,6 +68,8 @@ export interface ProtocolVoice {
   ): Promise<void>;
   /** Narrator: a brief link sentence for the next literal question, or null. Receives no patient content. */
   bridgeProtocolTransition?(args: { executionId: string; nextQuestion: string }): Promise<string | null>;
+  /** Conversational reply to a turn the protocol could not route, or null. It carries no authority over the walkthrough. */
+  assistProtocolTurn?(args: ProtocolRef & { instruction: string; text: string }): Promise<string | null>;
   /** Stops and empties the audio; resolves only when the service confirmed it. */
   interruptOutput(): Promise<void>;
   classifyProtocolAnswer(

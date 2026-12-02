@@ -396,6 +396,10 @@ class FakeVoice extends MockAdapter {
   async bridgeProtocolTransition(a: { nextQuestion: string }) {
     return this.bridgeImpl(a.nextQuestion);
   }
+  assistImpl: (instruction: string, text: string) => Promise<string | null> = async () => null;
+  async assistProtocolTurn(a: { instruction: string; text: string }) {
+    return this.assistImpl(a.instruction, a.text);
+  }
   interrupts = 0;
   failInterrupt = false;
   async attachMedia() {}
@@ -847,6 +851,33 @@ test('urjc-fast: the communication setting rejects an impossible expectedRevisio
     const b = v.sessions.protocolSettings(v.id, { requestId, expectedRevision: 999999, communicationSupportEnabled: true }, 'test');
     assert.equal(a.execution.interaction.communicationSupport, true);
     assert.equal(b.execution.interaction.communicationSupport, true);
+  } finally {
+    v.store.close();
+  }
+});
+
+test('urjc-fast: a patient turn the protocol cannot route is answered, never ignored', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('1.2');
+    await v.flush();
+    v.voice.assistImpl = async (instruction) => `Claro, le explico de otra forma: ${instruction.slice(0, 10)}`;
+    const before = v.voice.spoken.length;
+    const exec = JSON.stringify({ m: v.state().execution.mainTaskId, l: v.state().execution.log.length });
+    v.say('¿Qué tengo que hacer?');
+    await tick();
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before + 1);
+    assert.match(v.voice.spoken.at(-1)!.text, /^Claro, le explico/);
+    assert.equal(v.state().execution.mainTaskId, '1.2', 'a reply never moves the walkthrough');
+    assert.equal(JSON.stringify({ m: v.state().execution.mainTaskId, l: v.state().execution.log.length }), exec);
+    // Without a usable model reply the literal instruction is repeated instead of staying silent.
+    v.voice.assistImpl = async () => null;
+    v.say('No entiendo nada');
+    await tick();
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before + 2);
+    assert.match(v.voice.spoken.at(-1)!.text, /^Claro, se lo repito/);
   } finally {
     v.store.close();
   }

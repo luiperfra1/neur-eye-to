@@ -302,12 +302,20 @@ export class Sessions {
     if (!c || runtime.encourage.key !== key || !this.mayEncourage(runtime)) return;
     if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter)) return;
     const enc = runtime.encourage;
-    const utteranceId = randomUUID();
     const text = ENCOURAGEMENT[enc.total++ % ENCOURAGEMENT.length]!;
     enc.count++;
+    await this.speakSupport(runtime, text, true);
+  }
+  /** Speaks a phrase outside the walkthrough: it changes no evaluation state and yields to any real utterance. */
+  private async speakSupport(runtime: Runtime, text: string, capped = false) {
+    const c = runtime.protocol;
+    const adapter = runtime.adapter;
+    if (!c || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter)) return;
+    const enc = runtime.encourage;
+    const utteranceId = randomUUID();
     enc.speaking = utteranceId;
     runtime.audioPending.add(utteranceId);
-    if (runtime.evaluation.messages.length < ENCOURAGEMENT_MESSAGE_CEILING)
+    if (!capped || runtime.evaluation.messages.length < ENCOURAGEMENT_MESSAGE_CEILING)
       runtime.evaluation.messages.push({
         id: randomUUID(),
         role: 'assistant',
@@ -330,6 +338,46 @@ export class Sessions {
       enc.speaking = null;
       runtime.audioPending.delete(utteranceId);
     }
+  }
+  /** The person is never ignored: what the protocol cannot route gets a conversational reply, or the instruction again. */
+  private answerPatient(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    instruction: string,
+    text: string,
+    ref: { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number },
+  ) {
+    const adapter = runtime.adapter;
+    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || runtime.evaluation.status !== 'active') return;
+    const focusId = controller.focusNodeId();
+    const nonce = runtime.inputNonce;
+    const fresh = () =>
+      runtime.protocol === controller &&
+      runtime.inputNonce === nonce &&
+      !terminal(runtime.evaluation.status) &&
+      controller.state.status !== 'paused' &&
+      controller.state.visitId === ref.visitId &&
+      controller.state.taskEpoch === ref.taskEpoch &&
+      controller.state.interaction.interactionEpoch === ref.interactionEpoch &&
+      controller.focusNodeId() === focusId;
+    const repeat = () => {
+      if (fresh()) controller.dispatch({ type: 'patient.repeat_requested', promptId: focusId }, { ...ref });
+    };
+    if (!adapter.assistProtocolTurn) return repeat();
+    adapter
+      .assistProtocolTurn({
+        executionId: controller.state.id,
+        visitId: ref.visitId,
+        taskEpoch: ref.taskEpoch,
+        instruction,
+        text,
+      })
+      .then((reply) => {
+        if (!fresh()) return;
+        if (!reply) return repeat();
+        void this.speakSupport(runtime, reply);
+      })
+      .catch(repeat);
   }
   private protocolHooks(runtime: Runtime) {
     const id = () => runtime.evaluation.id;
@@ -525,11 +573,14 @@ export class Sessions {
           return controller.dispatch({ type: 'patient.control_attempt' }, target);
         case 'withdrawal':
           return controller.dispatch({ type: 'patient.withdrawal' }, target);
-        default:
-          return controller.dispatch(
+        default: {
+          const out = controller.dispatch(
             { type: 'patient.unclear', ...('technical' in p ? { technical: true } : {}) },
             target,
           );
+          this.answerPatient(runtime, controller, focus.utterance, text, target);
+          return out;
+        }
       }
     };
     const first = classifyAnswer(focus, text, confirmable);

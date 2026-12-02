@@ -57,3 +57,13 @@ def test_narrator_output_is_one_short_plain_sentence_or_discarded(raw, expected)
     from protocol_bridge import parse_transition
 
     assert parse_transition(raw) == expected
+
+
+def test_assist_reply_is_validated():
+    from protocol_assist import parse_reply
+
+    assert parse_reply("Claro, tiene que subir las sillas a la mesa.\n Cuando termine, dígame listo.") is not None
+    assert parse_reply("<think>x</think> hola") is None
+    assert parse_reply("Mire https://x.com") is None
+    assert parse_reply("palabra " * 60) is None
+    assert parse_reply("") is None
