@@ -42,3 +42,18 @@ Un fallo de `stop()` deja la evaluación en error para que se resuelva; no se af
 ## Credenciales y datos
 
 Las credenciales futuras se cargarán solo en el servidor desde variables de entorno excluidas de Git o un gestor institucional. Nunca mediante `VITE_`, código cliente, parámetros URL o registros. No copies credenciales del repositorio de Fisio. Configura destino permitido, minimización de contexto, cifrado en tránsito y autorización organizativa antes de cualquier salida de datos. No hay telemetría ni llamadas a proveedores en el adaptador actual.
+
+## Voz real con Pipecat (fases 1–3)
+
+Con `CONVERSATION_MODE=pipecat` el adaptador `PipecatAdapter` sustituye al simulador. Node sigue siendo la autoridad de identidad, evaluación y persistencia; el servicio Python (`services/conversation/`) nunca toca SQLite ni persiste audio.
+
+**Contrato privado (Node → Python)**, autenticado con `Authorization: Bearer $CONVERSATION_INTERNAL_TOKEN` (≥ 32 caracteres, URL en red privada/loopback):
+`POST /internal/sessions`, `POST /internal/sessions/{id}/turns`, `POST /internal/sessions/{id}/controls` (`pause|resume|stop|interrupt-output`, con ACK idempotente por `requestId`) y WebSocket `/internal/sessions/{id}/audio?generation=N`. Los esquemas autoritativos están en `server/conversation/wire.ts` y `services/conversation/schemas.py`. Un 404 o `CONTINUITY_LOST` significa que Python perdió la sesión: Node no la reanuda en silencio.
+
+**Contrato público (navegador ↔ Node)**: `GET /api/conversation/capabilities`, `POST /api/evaluations/:id/media` (concede una autorización de un solo uso ligada a cookie y generación) y WebSocket `/api/evaluations/:id/audio` (Origin exacto, cookie, una sola pestaña). Audio PCM16 LE mono: 16 kHz de entrada, 24 kHz de salida, tramas de 640 bytes. El micrófono nunca se abre al reanudar.
+
+**Semántica**: los turnos de texto devuelven el texto final y no se vocalizan; los turnos de voz se originan en Python (STT) y Node guarda cada mensaje una sola vez (dedupe por `eventId`, filtro por `generation` y `turnId`). Los deltas y eventos de reproducción son efímeros: no van a SSE ni a SQLite. El razonamiento `<think>` se elimina antes de TTS, cliente y base de datos.
+
+**Límites reales**: la cancelación de TTS es cooperativa (hilo productor con parada y espera de 5 s); si no se detiene, el servicio se marca no sano. No existe aún el *fallback* por subproceso. Falta validar con GPU, micrófono, Ollama y Phonon reales. Ollama se invoca por `/v1` con `reasoning_effort: "none"`; no se ha verificado con un modelo real que desactive el razonamiento.
+
+Pruebas: `npm test` (incluye `tests/voice.test.ts` con un servicio Python simulado) y, en `services/conversation`, `pip install -r requirements.in -r requirements-dev.txt && pytest`.

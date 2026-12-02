@@ -4,11 +4,12 @@ import { loadEnvFile } from 'node:process';
 import express from 'express';
 import { Store } from './database';
 import { createApp } from './app';
+import { attachMediaGateway } from './conversation/media-gateway';
 
 if (existsSync('.env')) loadEnvFile('.env');
 const dev = process.argv.includes('--dev');
 const store = new Store(resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite'));
-const { app, sessions, errors } = createApp(store, {
+const { app, sessions, errors, auth, leases } = createApp(store, {
   dev,
   secure: process.env.COOKIE_SECURE === 'true',
 });
@@ -29,11 +30,19 @@ const server = app.listen(Number(process.env.PORT ?? 4310), '127.0.0.1', () =>
     `NEUR-EYE TOS · http://127.0.0.1:${process.env.PORT ?? 4310} · Prototipo de investigación / simulador`,
   ),
 );
+const gateway = attachMediaGateway(server, {
+  sessions,
+  auth,
+  leases,
+  publicOrigin: process.env.PUBLIC_ORIGIN || undefined,
+  rejectUnknownPaths: !dev,
+});
 let closing = false;
 async function shutdown() {
   if (closing) return;
   closing = true;
   clearInterval(retention);
+  gateway.close();
   await sessions.shutdown();
   server.closeAllConnections();
   server.close(() => {

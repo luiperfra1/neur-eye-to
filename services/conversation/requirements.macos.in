@@ -1,0 +1,2 @@
+-r requirements.in
+pipecat-ai[mlx-whisper]==1.17.0

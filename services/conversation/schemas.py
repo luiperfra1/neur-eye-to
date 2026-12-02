@@ -1,0 +1,58 @@
+"""Strict contract of the private API shared with the Node coordinator."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+OPAQUE_ID = r"^[A-Za-z0-9_.:-]{1,80}$"
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PromptModule(Strict):
+    name: str = Field(max_length=40)
+    content: str = Field(max_length=20000)
+
+
+class AuthorizedContext(Strict):
+    difficulties: list[str] = Field(max_length=5)
+    adaptations: list[str] = Field(max_length=4)
+
+
+class PromptBundle(Strict):
+    version: str
+    instructions: list[PromptModule] = Field(min_length=1, max_length=10)
+    protocol: dict[str, Any]
+    authorizedContext: AuthorizedContext
+    session: dict[str, Any]
+
+
+class CreateSession(Strict):
+    evaluationId: str = Field(pattern=r"^[0-9a-fA-F-]{36}$")
+    generation: int = Field(ge=0, le=1_000_000)
+    promptBundle: PromptBundle
+    configSnapshot: dict[str, Any] = Field(default_factory=dict)
+
+
+class Control(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    action: Literal["pause", "resume", "stop", "interrupt-output"]
+
+
+class Turn(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    turnId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class DrainedMessage(Strict):
+    version: Literal[1]
+    generation: int
+    type: Literal["playback.drained"]
+    utteranceId: str = Field(pattern=OPAQUE_ID)

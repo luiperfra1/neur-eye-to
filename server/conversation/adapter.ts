@@ -3,11 +3,21 @@ import type { PromptBundle } from '../prompts';
 
 export type AdapterEvent =
   | { type: 'state'; state: AssistantState }
-  | { type: 'message'; text: string }
+  | { type: 'message'; text: string; eventId?: string; turnId?: string; generation?: number }
+  | {
+      type: 'patient-transcript';
+      eventId: string;
+      turnId: string;
+      generation: number;
+      text: string;
+      confidence?: number;
+    }
   | { type: 'error'; code: string };
 export interface ConversationAdapter {
+  /** Real adapters prepare heavy resources; Sessions then does not block the HTTP start on them. */
+  readonly deferInitialization?: boolean;
   initialize(context: PromptBundle, emit: (event: AdapterEvent) => void): Promise<void>;
-  send(text: string): Promise<void>;
+  send(text: string, turnId?: string): Promise<void>;
   pause(): Promise<void>;
   resume(): Promise<void>;
   reconnect(): Promise<void>;
@@ -15,3 +25,32 @@ export interface ConversationAdapter {
   simulateFailure?(): Promise<void>;
 }
 export type AdapterFactory = () => ConversationAdapter;
+
+/** Ephemeral media events relayed to the browser. They are never persisted or published over SSE. */
+export type MediaEvent =
+  | { type: 'assistant.delta'; generation: number; turnId: string; text: string }
+  | { type: 'playback.begin'; generation: number; turnId: string; utteranceId: string }
+  | { type: 'playback.end'; generation: number; turnId: string; utteranceId: string }
+  | { type: 'playback.clear'; generation: number; utteranceId?: string };
+export type MediaSink = {
+  audio(chunk: Buffer): void;
+  event(event: MediaEvent): void;
+  /** The adapter lost or closed the media channel; the sink must close the browser socket. */
+  closed(reason: string): void;
+};
+export interface VoiceConversationAdapter extends ConversationAdapter {
+  readonly voice: true;
+  readonly generation: number;
+  attachMedia(sink: MediaSink): Promise<void>;
+  detachMedia(): Promise<void>;
+  receivePcm(chunk: Buffer): void;
+  playbackDrained(utteranceId: string, generation: number): void;
+}
+export const isVoiceAdapter = (adapter: ConversationAdapter): adapter is VoiceConversationAdapter =>
+  (adapter as Partial<VoiceConversationAdapter>).voice === true;
+
+export class ConversationError extends Error {
+  constructor(public code: string) {
+    super(code);
+  }
+}

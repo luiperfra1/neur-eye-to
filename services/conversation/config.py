@@ -1,0 +1,62 @@
+"""Validated settings for the private conversation service."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+
+class ConfigError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Settings:
+    token: str
+    llm_base_url: str = "http://127.0.0.1:11434/v1"
+    llm_model: str = "qwen3.5:9b"
+    llm_max_tokens: int = 220
+    whisper_device: str = "cuda"
+    whisper_model: str = "large-v3-turbo"
+    whisper_compute_type: str = "float16"
+    phonon_model_uri: str = "hf://gradium/phonon-40m-es"
+    phonon_voice_index: int = 0
+    vad_stop_secs: float = 0.8
+    max_context_messages: int = 40
+    tts_cancel_timeout_secs: float = 5.0
+    turn_timeout_secs: float = 40.0
+
+
+def _int(env: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
+    try:
+        value = int(env.get(name, default))
+    except ValueError as error:
+        raise ConfigError(f"{name} must be an integer") from error
+    if not low <= value <= high:
+        raise ConfigError(f"{name} must be between {low} and {high}")
+    return value
+
+
+def load_settings(env: Mapping[str, str] | None = None) -> Settings:
+    env = os.environ if env is None else env
+    token = env.get("CONVERSATION_INTERNAL_TOKEN", "")
+    if len(token) < 32:
+        raise ConfigError("CONVERSATION_INTERNAL_TOKEN must have at least 32 characters")
+    device = env.get("WHISPER_DEVICE", "cuda")
+    if device not in {"cuda", "cpu", "mlx"}:
+        raise ConfigError("WHISPER_DEVICE must be cuda, cpu or mlx")
+    compute = env.get("WHISPER_COMPUTE_TYPE", "int8" if device == "cpu" else "float16")
+    return Settings(
+        token=token,
+        llm_base_url=env.get("LLM_BASE_URL", Settings.llm_base_url),
+        llm_model=env.get("LLM_MODEL", Settings.llm_model),
+        llm_max_tokens=_int(env, "LLM_MAX_TOKENS", 220, 16, 2048),
+        whisper_device=device,
+        whisper_model=env.get("WHISPER_MODEL", Settings.whisper_model),
+        whisper_compute_type=compute,
+        phonon_model_uri=env.get("PHONON_MODEL_URI", Settings.phonon_model_uri),
+        phonon_voice_index=_int(env, "PHONON_VOICE_INDEX", 0, 0, 1000),
+        vad_stop_secs=float(env.get("VAD_STOP_SECS", Settings.vad_stop_secs)),
+        max_context_messages=_int(env, "MAX_CONTEXT_MESSAGES", 40, 4, 200),
+    )

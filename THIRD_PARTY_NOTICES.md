@@ -6,3 +6,8 @@
 - El mockup del usuario se utilizó como referencia de composición; no se incorporó la fotografía al producto ni al repositorio.
 
 El proyecto no añade una licencia pública al código institucional. Antes de redistribuirlo, el equipo debe determinar las licencias y autorizaciones aplicables.
+
+# Servicio de voz (`services/conversation/`)
+
+- Adaptación de `phonon_tts_service.py` y de la estructura de pipeline de `conversational/web/voice-assistant-web/backend/` (repositorio del usuario `luiperfra1`, commit 7de1468, licencia MIT). Se conserva el aviso de copyright del repositorio original.
+- Pipecat (BSD-2-Clause), faster-whisper (MIT), Silero VAD (MIT), FastAPI (MIT), Uvicorn (BSD-3-Clause), `ptts` y el modelo Phonon: licencias y términos de los modelos a verificar antes de redistribuir. Los pesos de los modelos no se incluyen en este repositorio.

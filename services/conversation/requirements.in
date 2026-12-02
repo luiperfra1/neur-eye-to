@@ -1,0 +1,7 @@
+pipecat-ai[silero,whisper,openai,websocket]==1.17.0
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+ptts==0.8.0
+pydantic>=2.7,<3
+numpy
+loguru

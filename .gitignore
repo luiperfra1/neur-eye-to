@@ -66,3 +66,8 @@ node_modules/
 ._*
 Thumbs.db
 Desktop.ini
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/

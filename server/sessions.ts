@@ -1,8 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { AppError, terminal, type Evaluation, type Message } from '../shared/domain';
+import {
+  AppError,
+  terminal,
+  type CaptureState,
+  type ConversationMode,
+  type Evaluation,
+  type Message,
+  type PlaybackState,
+} from '../shared/domain';
 import { Store } from './database';
 import { composePrompt, loadScales, promptVersion } from './prompts';
-import type { AdapterEvent, AdapterFactory, ConversationAdapter } from './conversation/adapter';
+import {
+  ConversationError,
+  isVoiceAdapter,
+  type AdapterEvent,
+  type AdapterFactory,
+  type ConversationAdapter,
+  type VoiceConversationAdapter,
+} from './conversation/adapter';
 import { MockAdapter } from './conversation/mock';
 
 type Runtime = {
@@ -12,12 +27,18 @@ type Runtime = {
   blocked: boolean;
   subscribers: Set<(e: Evaluation) => void>;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
+  activeTurnId: string | null;
+  seen: Map<string, true>;
+  mediaCloser: ((reason: string) => void) | null;
 };
+const SEEN_LIMIT = 500;
+type PatientTranscript = Extract<AdapterEvent, { type: 'patient-transcript' }>;
 export class Sessions {
   private running = new Map<string, Runtime>();
   constructor(
     readonly store: Store,
     private factory: AdapterFactory = () => new MockAdapter(),
+    private mode: ConversationMode = 'mock',
   ) {
     // An adapter cannot survive process restart. Never silently resume an assessment.
     for (const e of store.evaluations().filter((e) => !terminal(e.status))) {
@@ -89,6 +110,10 @@ export class Sessions {
       promptVersion,
       result: null,
       revision: 1,
+      conversationMode: this.mode,
+      ...(this.mode === 'pipecat' ? { transportVersion: 'pcm-v1' as const } : {}),
+      captureState: 'off',
+      playbackState: 'idle',
     };
     let adapter: ConversationAdapter;
     try {
@@ -104,20 +129,99 @@ export class Sessions {
       blocked: false,
       subscribers: new Set(),
       disconnectTimer: null,
+      activeTurnId: null,
+      seen: new Map(),
+      mediaCloser: null,
     };
     this.running.set(id, runtime);
     runtime.disconnectTimer = setTimeout(() => {
       if (!runtime.subscribers.size && runtime.evaluation.status === 'active')
         void this.action(id, 'pause', 'system').catch(() => {});
     }, 10000);
-    try {
-      await runtime.adapter.initialize(composePrompt(patient, scale, id), (event) =>
-        this.onEvent(id, event),
-      );
-    } catch {
-      this.onEvent(id, { type: 'error', code: 'INITIALIZATION_FAILED' });
-    }
+    const initialize = () =>
+      runtime.adapter
+        .initialize(composePrompt(patient, scale, id), (event) => this.onEvent(id, event))
+        .then(() => {
+          if (isVoiceAdapter(runtime.adapter)) this.setMediaState(id, { captureState: 'ready' });
+        })
+        .catch(() => this.onEvent(id, { type: 'error', code: 'INITIALIZATION_FAILED' }));
+    // Model loading can outlast the HTTP request: real adapters report readiness over SSE.
+    if (runtime.adapter.deferInitialization) void initialize();
+    else await initialize();
     return this.get(id);
+  }
+  /** Narrow accessor for the media gateway; never exposes the runtime map. */
+  voiceAdapter(id: string): VoiceConversationAdapter {
+    const runtime = this.running.get(id);
+    if (!runtime) {
+      this.store.evaluation(id);
+      throw new AppError(409, 'La sesión ya está cerrada.');
+    }
+    const e = runtime.evaluation;
+    if (!isVoiceAdapter(runtime.adapter))
+      throw new AppError(409, 'Esta evaluación no admite voz real.');
+    if (runtime.blocked || e.status !== 'active' || e.assistantState === 'inactive')
+      throw new AppError(409, 'La voz no está disponible en este momento.');
+    return runtime.adapter;
+  }
+  bindMedia(id: string, closer: (reason: string) => void): () => void {
+    const runtime = this.runtime(id);
+    runtime.mediaCloser = closer;
+    return () => {
+      if (runtime.mediaCloser === closer) runtime.mediaCloser = null;
+    };
+  }
+  /** Explicit «disable»: closes the media channel but keeps the evaluation running. */
+  detachMedia(id: string) {
+    const runtime = this.running.get(id);
+    if (!runtime) return;
+    const closer = runtime.mediaCloser;
+    runtime.mediaCloser = null;
+    closer?.('disabled');
+    this.setMediaState(id, { captureState: 'ready', playbackState: 'idle' });
+  }
+  hasMedia(id: string) {
+    return Boolean(this.running.get(id)?.mediaCloser);
+  }
+  setMediaState(id: string, patch: { captureState?: CaptureState; playbackState?: PlaybackState }) {
+    const runtime = this.running.get(id);
+    if (!runtime || terminal(runtime.evaluation.status)) return;
+    const e = runtime.evaluation;
+    if (
+      (patch.captureState ?? e.captureState) === e.captureState &&
+      (patch.playbackState ?? e.playbackState) === e.playbackState
+    )
+      return;
+    Object.assign(e, patch);
+    this.publish(runtime);
+  }
+  private closeMedia(runtime: Runtime, reason: string, capture: CaptureState = 'off') {
+    const closer = runtime.mediaCloser;
+    runtime.mediaCloser = null;
+    runtime.evaluation.captureState = capture;
+    runtime.evaluation.playbackState = 'idle';
+    try {
+      closer?.(reason);
+    } catch {
+      // Closing an already broken socket must not block the control flow.
+    }
+  }
+  private firstSeen(runtime: Runtime, key: string) {
+    if (runtime.seen.has(key)) return false;
+    runtime.seen.set(key, true);
+    if (runtime.seen.size > SEEN_LIMIT) runtime.seen.delete(runtime.seen.keys().next().value!);
+    return true;
+  }
+  private stale(runtime: Runtime, generation?: number) {
+    return (
+      generation !== undefined &&
+      isVoiceAdapter(runtime.adapter) &&
+      generation !== runtime.adapter.generation
+    );
+  }
+  /** Final STT transcript from the provider: stored once and never sent back to the model by Node. */
+  acceptPatientTranscript(id: string, event: PatientTranscript) {
+    this.onEvent(id, event);
   }
   private onEvent(id: string, event: AdapterEvent): void {
     const runtime = this.running.get(id);
@@ -129,6 +233,7 @@ export class Sessions {
     )
       return;
     if (event.type === 'error') {
+      this.closeMedia(runtime, 'error', 'error');
       this.captureTime(runtime);
       runtime.evaluation.status = 'error';
       runtime.evaluation.assistantState = 'error';
@@ -136,17 +241,33 @@ export class Sessions {
       this.store.audit('system', 'adapter.error', id); // No untrusted provider error text in logs.
     } else if (runtime.evaluation.status !== 'active') return;
     else if (event.type === 'state') runtime.evaluation.assistantState = event.state;
-    else if (event.type === 'message') {
+    else if (event.type === 'message' || event.type === 'patient-transcript') {
+      if (this.stale(runtime, event.generation)) return;
+      // A response to a superseded or cancelled turn must never surface later.
+      if (event.type === 'message' && event.turnId && event.turnId !== runtime.activeTurnId) return;
+      if (
+        event.eventId &&
+        !this.firstSeen(runtime, `${event.generation ?? 0}:${event.type}:${event.eventId}`)
+      )
+        return;
       if (runtime.evaluation.messages.length >= 200)
         return this.onEvent(id, { type: 'error', code: 'MESSAGE_LIMIT' });
       if (typeof event.text !== 'string' || event.text.length > 8000)
         return this.onEvent(id, { type: 'error', code: 'INVALID_RESPONSE' });
+      if (event.type === 'patient-transcript' && !event.text.trim()) return;
+      const patient = event.type === 'patient-transcript';
       runtime.evaluation.messages.push({
         id: randomUUID(),
-        role: 'assistant',
+        role: patient ? 'patient' : 'assistant',
         text: event.text,
         at: new Date().toISOString(),
+        ...(event.turnId ? { turnId: event.turnId } : {}),
       });
+      if (patient) {
+        runtime.activeTurnId = event.turnId;
+        runtime.evaluation.assistantState = 'processing';
+        this.store.audit('system', 'session.voice_message', id);
+      }
     }
     this.publish(runtime);
   }
@@ -163,18 +284,21 @@ export class Sessions {
         409,
         'Se ha alcanzado el límite de la demostración. Finaliza esta sesión antes de continuar.',
       );
+    const turnId = randomUUID();
     const message: Message = {
       id: randomUUID(),
       role: 'patient',
       text,
       at: new Date().toISOString(),
+      turnId,
     };
+    runtime.activeTurnId = turnId;
     runtime.evaluation.messages.push(message);
     runtime.evaluation.assistantState = 'processing';
     this.store.audit(actor, 'session.message', id);
     this.publish(runtime);
     void runtime.adapter
-      .send(text)
+      .send(text, turnId)
       .catch(() => this.onEvent(id, { type: 'error', code: 'SEND_FAILED' }));
     return this.get(id);
   }
@@ -210,6 +334,8 @@ export class Sessions {
     runtime.blocked = true;
     try {
       if (action === 'pause') {
+        this.closeMedia(runtime, 'paused');
+        runtime.activeTurnId = null;
         this.captureTime(runtime);
         e.status = 'paused';
         e.assistantState = 'paused';
@@ -218,9 +344,12 @@ export class Sessions {
         await (action === 'reconnect' ? runtime.adapter.reconnect() : runtime.adapter.resume());
         e.status = 'active';
         e.assistantState = 'listening';
+        if (isVoiceAdapter(runtime.adapter)) e.captureState = 'ready'; // The microphone is never reopened automatically.
         runtime.tick = Date.now();
       } else {
         this.captureTime(runtime);
+        this.closeMedia(runtime, 'stopped');
+        runtime.activeTurnId = null;
         // Make terminal before stop so late callbacks cannot affect the session.
         e.status =
           action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'interrupted';
@@ -229,8 +358,11 @@ export class Sessions {
         await runtime.adapter.stop();
         if (!e.storeTranscript) e.messages = [];
       }
-    } catch {
+    } catch (error) {
       // Stop failure must not be reported as a successful close.
+      this.closeMedia(runtime, 'error', 'error');
+      if (error instanceof ConversationError && error.code === 'CONTINUITY_LOST')
+        this.store.audit('system', 'adapter.continuity_lost', id);
       e.status = 'error';
       e.endedAt = null;
       e.assistantState = 'error';

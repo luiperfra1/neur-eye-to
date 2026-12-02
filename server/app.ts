@@ -6,10 +6,28 @@ import { Store } from './database';
 import { Sessions } from './sessions';
 import { Auth, credentials } from './auth';
 import { loadScales } from './prompts';
+import { loadConversationConfig, type ConversationConfig } from './conversation/config';
+import { MockAdapter } from './conversation/mock';
+import { PipecatAdapter } from './conversation/pipecat';
+import { MediaLeases, mediaPath } from './conversation/media-gateway';
+import { PCM } from './conversation/wire';
+import type { AdapterFactory } from './conversation/adapter';
 
-export function createApp(store: Store, options: { secure?: boolean; dev?: boolean } = {}) {
+export type AppOptions = {
+  secure?: boolean;
+  dev?: boolean;
+  conversation?: ConversationConfig;
+  /** Test seam: replaces the adapter built from the conversation mode. */
+  adapterFactory?: AdapterFactory;
+};
+export function createApp(store: Store, options: AppOptions = {}) {
   const app = express();
-  const sessions = new Sessions(store);
+  const config = options.conversation ?? loadConversationConfig();
+  const factory: AdapterFactory =
+    options.adapterFactory ??
+    (config.mode === 'pipecat' ? () => new PipecatAdapter(config) : () => new MockAdapter());
+  const sessions = new Sessions(store, factory, config.mode);
+  const leases = new MediaLeases(config.mediaLeaseTtlMs);
   const auth = new Auth(store, options.secure ?? false);
   app.disable('x-powered-by');
   app.use(
@@ -32,7 +50,7 @@ export function createApp(store: Store, options: { secure?: boolean; dev?: boole
     }),
   );
   app.use((_req, res, next) => {
-    res.set('Permissions-Policy', 'microphone=(), camera=(), geolocation=()');
+    res.set('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
     next();
   });
   app.use('/api', (_req, res, next) => {
@@ -92,6 +110,16 @@ export function createApp(store: Store, options: { secure?: boolean; dev?: boole
       ),
     ),
   );
+  app.get('/api/conversation/capabilities', (_req, res) =>
+    res.json({
+      mode: config.mode,
+      voiceAvailable: config.mode === 'pipecat',
+      inputRate: PCM.inputRate,
+      outputRate: PCM.outputRate,
+      protocolResearchEnabled: false,
+      mqtt: { enabled: false, status: 'disabled', processingEnabled: false },
+    }),
+  );
   app.get('/api/scales', (_req, res) => res.json(loadScales()));
   app.get('/api/evaluations', (_req, res) =>
     res.json(
@@ -129,6 +157,29 @@ export function createApp(store: Store, options: { secure?: boolean; dev?: boole
       .strict()
       .parse(req.body);
     res.json(await sessions.send(req.params.id!, data.text, actor(res)));
+  });
+  app.post('/api/evaluations/:id/media', (req, res) => {
+    const { action } = z
+      .object({ action: z.enum(['enable', 'disable']) })
+      .strict()
+      .parse(req.body);
+    const id = req.params.id!;
+    if (action === 'disable') {
+      leases.revoke(id);
+      sessions.detachMedia(id);
+      return res.json({ ok: true });
+    }
+    const adapter = sessions.voiceAdapter(id);
+    if (sessions.hasMedia(id)) throw new AppError(409, 'La voz ya está activa en otra pestaña.');
+    leases.issue(id, auth.sessionHash(req)!, adapter.generation);
+    res.json({
+      generation: adapter.generation,
+      version: PCM.version,
+      inputRate: PCM.inputRate,
+      outputRate: PCM.outputRate,
+      frameBytes: PCM.frameBytes,
+      path: mediaPath(id),
+    });
   });
   app.post('/api/evaluations/:id/control', async (req, res) => {
     const data = z
@@ -266,5 +317,5 @@ export function createApp(store: Store, options: { secure?: boolean; dev?: boole
     }
     res.status(500).json({ error: 'No se pudo completar la operación. Inténtalo de nuevo.' });
   };
-  return { app, store, sessions, errors };
+  return { app, store, sessions, errors, auth, leases, config };
 }

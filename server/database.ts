@@ -13,6 +13,13 @@ import {
   type User,
 } from '../shared/domain';
 
+// Historic documents predate the voice fields: read them as mock evaluations without rewriting.
+const normalize = (e: Evaluation): Evaluation => ({
+  ...e,
+  conversationMode: e.conversationMode ?? 'mock',
+  captureState: e.captureState ?? 'off',
+  playbackState: e.playbackState ?? 'idle',
+});
 export class Store {
   readonly db: DatabaseSync;
   constructor(path: string) {
@@ -94,12 +101,12 @@ export class Store {
     return this.db
       .prepare('SELECT document FROM evaluations ORDER BY rowid DESC')
       .all()
-      .map((row) => JSON.parse(String(row.document)) as Evaluation);
+      .map((row) => normalize(JSON.parse(String(row.document)) as Evaluation));
   }
   evaluation(id: string): Evaluation {
     const row = this.db.prepare('SELECT document FROM evaluations WHERE id=?').get(id);
     if (!row) throw new AppError(404, 'Evaluación no encontrada.');
-    return JSON.parse(String(row.document)) as Evaluation;
+    return normalize(JSON.parse(String(row.document)) as Evaluation);
   }
   insertEvaluation(evaluation: Evaluation, actor: string) {
     this.transaction(() => {

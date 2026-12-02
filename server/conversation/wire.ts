@@ -1,0 +1,100 @@
+import { z } from 'zod';
+
+export const PCM = {
+  version: 'pcm-v1',
+  inputRate: 16000,
+  outputRate: 24000,
+  frameBytes: 640,
+  maxMessageBytes: 65536,
+  maxInputBytesPerSecond: 40 * 1024,
+  maxOutputBacklogBytes: 256 * 1024,
+} as const;
+
+const opaqueId = z.string().regex(/^[A-Za-z0-9_.:-]{1,80}$/);
+const generation = z.number().int().min(0).max(1_000_000);
+const errorCode = z.string().regex(/^[A-Z][A-Z0-9_]{2,40}$/);
+const text = z.string().max(8000);
+
+// Messages Python -> Node on the private WebSocket. Audio travels as binary frames, never JSON.
+const base = { version: z.literal(1), generation };
+export const internalEvent = z.discriminatedUnion('type', [
+  z.object({
+    ...base,
+    type: z.literal('patient.transcript'),
+    eventId: opaqueId,
+    turnId: opaqueId,
+    text: text.min(1),
+    confidence: z.number().min(0).max(1).optional(),
+  }).strict(),
+  z.object({
+    ...base,
+    type: z.literal('assistant.final'),
+    eventId: opaqueId,
+    turnId: opaqueId,
+    text: text.min(1),
+  }).strict(),
+  z.object({
+    ...base,
+    type: z.literal('assistant.state'),
+    state: z.enum(['listening', 'processing', 'speaking']),
+  }).strict(),
+  z.object({
+    ...base,
+    type: z.literal('assistant.delta'),
+    turnId: opaqueId,
+    text: z.string().max(2000),
+  }).strict(),
+  z.object({
+    ...base,
+    type: z.literal('playback.begin'),
+    turnId: opaqueId,
+    utteranceId: opaqueId,
+  }).strict(),
+  z.object({
+    ...base,
+    type: z.literal('playback.end'),
+    turnId: opaqueId,
+    utteranceId: opaqueId,
+  }).strict(),
+  z.object({ ...base, type: z.literal('playback.clear'), utteranceId: opaqueId.optional() }).strict(),
+  z.object({ ...base, type: z.literal('service.error'), code: errorCode }).strict(),
+]);
+export type InternalEvent = z.infer<typeof internalEvent>;
+
+// Browser -> Node. Evaluation controls always use authenticated HTTP, never this socket.
+export const clientMessage = z.discriminatedUnion('type', [
+  z.object({
+    version: z.literal(1),
+    type: z.literal('playback.drained'),
+    generation,
+    utteranceId: opaqueId,
+  }).strict(),
+  z.object({ version: z.literal(1), type: z.literal('heartbeat') }).strict(),
+]);
+export type ClientMessage = z.infer<typeof clientMessage>;
+
+// Node -> browser envelope: version, evaluationId and a monotonic seq are added by the gateway.
+export type PublicMessage =
+  | { type: 'media.ready'; generation: number; inputRate: number; outputRate: number }
+  | { type: 'media.error'; generation: number; code: string }
+  | { type: 'assistant.delta'; generation: number; turnId: string; text: string }
+  | { type: 'playback.begin'; generation: number; turnId: string; utteranceId: string }
+  | { type: 'playback.end'; generation: number; turnId: string; utteranceId: string }
+  | { type: 'playback.clear'; generation: number; utteranceId?: string };
+
+// REST responses from the private Python service.
+export const sessionCreated = z
+  .object({ ready: z.literal(true), generation })
+  .strict();
+export const controlAck = z
+  .object({
+    requestId: opaqueId,
+    generation,
+    action: z.enum(['pause', 'resume', 'stop', 'interrupt-output']),
+    ack: z.literal(true),
+  })
+  .strict();
+export const turnResult = z
+  .object({ requestId: opaqueId, turnId: opaqueId, generation, text: text.min(1) })
+  .strict();
+export const serviceErrorBody = z.object({ code: errorCode }).passthrough();

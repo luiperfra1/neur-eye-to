@@ -47,7 +47,16 @@ export type AssistantState =
   | 'ended'
   | 'error'
   | 'disconnected';
-export type Message = { id: string; role: 'assistant' | 'patient'; text: string; at: string };
+export type ConversationMode = 'mock' | 'pipecat';
+export type CaptureState = 'off' | 'ready' | 'on' | 'error';
+export type PlaybackState = 'idle' | 'playing';
+export type Message = {
+  id: string;
+  role: 'assistant' | 'patient';
+  text: string;
+  at: string;
+  turnId?: string;
+};
 export type Scale = {
   id: string;
   version: string;
@@ -77,6 +86,10 @@ export type Evaluation = {
   promptVersion: string;
   result: null;
   revision: number;
+  conversationMode?: ConversationMode;
+  transportVersion?: 'pcm-v1';
+  captureState?: CaptureState;
+  playbackState?: PlaybackState;
 };
 export type Settings = { storeTranscripts: boolean; retentionDays: number };
 export type User = { id: string; username: string; name: string; role: 'therapist' };

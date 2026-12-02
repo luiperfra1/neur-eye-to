@@ -1,0 +1,192 @@
+import asyncio
+import json
+import time
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from app import create_app
+from config import ConfigError, Settings, load_settings
+from phonon_tts_service import PhononTTSService, TTSCancelTimeout
+from session_state import MediaState
+from think_filter import ThinkFilter
+
+TOKEN = "t" * 40
+SECRET_PHRASE = "frase-secreta-del-paciente"
+EID = "11111111-1111-1111-1111-111111111111"
+H = {"Authorization": f"Bearer {TOKEN}"}
+
+
+class FakeEngine:
+    def __init__(self):
+        self.calls, self.cancelled = [], 0
+
+    async def prepare(self): ...
+
+    async def complete(self, messages):
+        self.calls.append(messages)
+        return "respuesta"
+
+    async def run_pipeline(self, websocket, state, history): ...
+
+    async def cancel(self):
+        self.cancelled += 1
+
+
+def bundle():
+    return {
+        "version": "1",
+        "instructions": [{"name": "base", "content": "Eres un entrevistador."}],
+        "protocol": {},
+        "authorizedContext": {"difficulties": [], "adaptations": []},
+        "session": {},
+    }
+
+
+@pytest.fixture
+async def client():
+    engine = FakeEngine()
+    app = create_app(Settings(token=TOKEN), engine, prepare=False)
+    await app.state.manager.prepare()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+        c.engine = engine
+        yield c
+
+
+def chunks(text, size):
+    f = ThinkFilter()
+    out = "".join(f.feed(text[i : i + size]) for i in range(0, len(text), size))
+    return out + f.flush()
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 100])
+def test_think_filter_split_tags(size):
+    assert chunks("Hola <think>razono\nmucho</think>mundo", size) == "Hola mundo"
+    assert chunks("a <think>sin cierre", size) == "a "
+    assert chunks("x < y <t", size) == "x < y <t"
+
+
+def test_config_requires_token():
+    with pytest.raises(ConfigError):
+        load_settings({"CONVERSATION_INTERNAL_TOKEN": "short"})
+    assert load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN}).token == TOKEN
+
+
+async def test_auth_required(client):
+    r = await client.post("/internal/sessions", json={})
+    assert r.status_code == 401
+    assert (await client.get("/health/ready")).status_code == 200
+
+
+async def test_strict_schema_and_flow(client):
+    bad = await client.post("/internal/sessions", headers=H, json={"x": 1})
+    assert bad.status_code == 422
+    r = await client.post(
+        "/internal/sessions", headers=H, json={"evaluationId": EID, "generation": 1, "promptBundle": bundle()}
+    )
+    assert r.json() == {"ready": True, "generation": 1}
+    t = {"requestId": "t1", "turnId": "t1", "generation": 1, "text": SECRET_PHRASE}
+    first = await client.post(f"/internal/sessions/{EID}/turns", headers=H, json=t)
+    again = await client.post(f"/internal/sessions/{EID}/turns", headers=H, json=t)
+    assert first.json() == again.json() and len(client.engine.calls) == 1
+    stale = await client.post(f"/internal/sessions/{EID}/turns", headers=H, json={**t, "requestId": "t2", "generation": 0})
+    assert stale.status_code == 409 and stale.json() == {"code": "STALE_GENERATION"}
+
+
+async def test_controls_idempotent_and_fenced(client):
+    await client.post("/internal/sessions", headers=H, json={"evaluationId": EID, "generation": 1, "promptBundle": bundle()})
+    c = {"requestId": "c1", "generation": 1, "action": "pause"}
+    a = await client.post(f"/internal/sessions/{EID}/controls", headers=H, json=c)
+    b = await client.post(f"/internal/sessions/{EID}/controls", headers=H, json=c)
+    assert a.json() == b.json() == {"requestId": "c1", "generation": 1, "action": "pause", "ack": True}
+    assert client.engine.cancelled == 1
+    r = await client.post(f"/internal/sessions/{EID}/controls", headers=H, json={**c, "requestId": "c2", "generation": 2, "action": "resume"})
+    assert r.status_code == 200
+    old = await client.post(f"/internal/sessions/{EID}/controls", headers=H, json={**c, "requestId": "c3"})
+    assert old.status_code == 409
+    miss = await client.post("/internal/sessions/zzz/controls", headers=H, json=c)
+    assert miss.status_code == 404 and miss.json() == {"code": "CONTINUITY_LOST"}
+
+
+async def test_no_secrets_in_logs(client, capsys):
+    from loguru import logger
+
+    lines = []
+    sink = logger.add(lines.append)
+    await client.post("/internal/sessions", headers=H, json={"evaluationId": EID, "generation": 1, "promptBundle": bundle()})
+    await client.post(f"/internal/sessions/{EID}/turns", headers=H, json={"requestId": "t1", "turnId": "t1", "generation": 1, "text": SECRET_PHRASE})
+    logger.remove(sink)
+    text = "".join(map(str, lines)) + capsys.readouterr().out
+    assert SECRET_PHRASE not in text and TOKEN not in text
+
+
+async def test_serializer_contract():
+    from serializer import RawPCMSerializer
+
+    state = MediaState(EID, 3)
+    s = RawPCMSerializer(state)
+    assert await s.deserialize(b"\x00") is None  # odd length
+    assert await s.deserialize(b"\x00" * 70000) is None
+    assert (await s.deserialize(b"\x00\x00" * 320)).sample_rate == 16000
+    stale = json.dumps({"version": 1, "generation": 2, "type": "playback.drained", "utteranceId": "u1"})
+    assert await s.deserialize(stale) is None
+    assert await s.deserialize("{not json") is None
+
+
+class FakeStream:
+    sample_rate = 24000
+
+    def __init__(self, mode):
+        self.mode = mode
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        FakeStream.exited = True
+        return False
+
+    def __iter__(self):
+        import numpy as np
+
+        if self.mode == "fail":
+            yield np.zeros(10, dtype="float32")
+            raise RuntimeError("boom")
+        for _ in range(10_000):
+            time.sleep(0.005)
+            yield np.zeros(240, dtype="float32")
+
+
+class FakeTTS:
+    voices = ["v"]
+
+    def __init__(self, mode):
+        self.mode = mode
+
+    def stream(self, text, voice=None):
+        return FakeStream(self.mode)
+
+
+async def collect(tts, limit=None):
+    frames = []
+    gen = tts.run_tts("hola", "ctx")
+    try:
+        async for f in gen:
+            frames.append(f)
+            if limit and len(frames) >= limit:
+                break
+    finally:
+        await gen.aclose()
+    return frames
+
+
+async def test_tts_error_is_not_success():
+    frames = await collect(PhononTTSService(FakeTTS("fail")))
+    assert type(frames[-1]).__name__ == "ErrorFrame"
+
+
+async def test_tts_cancellation_stops_producer():
+    FakeStream.exited = False
+    tts = PhononTTSService(FakeTTS("long"))
+    await collect(tts, limit=3)
+    assert FakeStream.exited and not tts.unhealthy

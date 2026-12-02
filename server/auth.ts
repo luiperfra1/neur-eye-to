@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
 import type { Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { Store } from './database';
@@ -77,7 +78,7 @@ export class Auth {
     this.store.audit(String(row.id), 'auth.login', String(row.id));
     return this.store.publicUser(row);
   }
-  token(req: Request) {
+  token(req: Pick<IncomingMessage, 'headers'>) {
     return (
       req.headers.cookie
         ?.split(';')
@@ -86,15 +87,27 @@ export class Auth {
         ?.split('=')[1] ?? ''
     );
   }
-  user(req: Request): User | null {
-    const token = this.token(req);
-    if (!/^[a-f0-9]{64}$/.test(token)) return null;
+  private userByHash(hash: string): User | null {
     const row = this.store.db
       .prepare(
         'SELECT u.* FROM users u JOIN auth_sessions s ON u.id=s.user_id WHERE s.token_hash=? AND s.expires>?',
       )
-      .get(hashToken(token), Date.now());
+      .get(hash, Date.now());
     return row ? this.store.publicUser(row) : null;
+  }
+  /** Reusable by HTTP and WebSocket upgrade: returns the session hash only for a live session. */
+  sessionHash(req: Pick<IncomingMessage, 'headers'>): string | null {
+    const token = this.token(req);
+    if (!/^[a-f0-9]{64}$/.test(token)) return null;
+    const hash = hashToken(token);
+    return this.userByHash(hash) ? hash : null;
+  }
+  sessionActive(hash: string) {
+    return this.userByHash(hash) !== null;
+  }
+  user(req: Pick<IncomingMessage, 'headers'>): User | null {
+    const hash = this.sessionHash(req);
+    return hash ? this.userByHash(hash) : null;
   }
   require = (req: Request, res: Response, next: NextFunction) => {
     const user = this.user(req);
