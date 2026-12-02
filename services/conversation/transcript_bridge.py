@@ -85,12 +85,36 @@ class PatientTranscriptBridge(_Emitter):
             text = frame.text.strip()
             if not text:
                 return
+            if self._state.scripted:
+                # Protocol mode: the aggregator joins the segments of one logical turn; LogicalTurnGate emits it once.
+                await self.push_frame(frame, direction)
+                return
             turn_id = self._state.new_turn()
             await self._emit("patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, text=text)
             if self._state.scripted:
                 return  # Node's protocol engine decides what is said next; no free LLM reply
             await self._emit("assistant.state", state="processing")
         await self.push_frame(frame, direction)
+
+
+class LogicalTurnGate(_Emitter):
+    """Protocol mode only, placed after the user aggregator. One aggregated transcript per logical
+    turn goes to Node; the context frame never reaches the free LLM. A turn that closes with no
+    transcript is reported as empty so waiting resumes without inventing an answer."""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if self._state.scripted and isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
+            text = _last_user_text(frame.context)
+            if text:
+                turn_id = self._state.new_turn()
+                await self._emit("patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, text=text)
+            return
+        await self.push_frame(frame, direction)
+
+    async def turn_closed(self, text: str | None) -> None:
+        if self._state.scripted and not (text or "").strip():
+            await self._emit_now("patient.turn_empty")
 
 
 def _last_user_text(context: LLMContext) -> str:

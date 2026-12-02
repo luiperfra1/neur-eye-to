@@ -23,6 +23,7 @@ class Settings:
     phonon_model_uri: str = "hf://gradium/phonon-40m-es"
     phonon_voice_index: int = 0
     vad_stop_secs: float = 0.8
+    user_turn_grace_secs: float = 2.5
     max_context_messages: int = 40
     tts_cancel_timeout_secs: float = 2.5
     cancel_timeout_secs: float = 4.0  # total budget of a control; Node waits 5 s
@@ -62,5 +63,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         phonon_model_uri=env.get("PHONON_MODEL_URI", Settings.phonon_model_uri),
         phonon_voice_index=_int(env, "PHONON_VOICE_INDEX", 0, 0, 1000),
         vad_stop_secs=float(env.get("VAD_STOP_SECS", Settings.vad_stop_secs)),
+        user_turn_grace_secs=float(env.get("PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000)) / 1000,
         max_context_messages=_int(env, "MAX_CONTEXT_MESSAGES", 40, 4, 200),
     )

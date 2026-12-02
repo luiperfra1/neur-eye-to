@@ -149,6 +149,7 @@ class PipecatEngine:
             AssistantBridge,
             ContextSync,
             ErrorBridge,
+            LogicalTurnGate,
             PatientTranscriptBridge,
             PlaybackBridge,
         )
@@ -162,9 +163,30 @@ class PipecatEngine:
             logger.error("pipeline construction failed: {}", type(error).__name__)
             raise PipelineBuildError(type(error).__name__) from None
         transport = build_transport(websocket, state)
-        aggregators = LLMContextAggregatorPair(
-            LLMContext(), user_params=LLMUserAggregatorParams(vad_analyzer=vad)
-        )
+        gate = LogicalTurnGate(state)
+        if context.scripted:
+            from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
+            from pipecat.turns.user_turn_strategies import UserTurnStrategies
+
+            user_params = LLMUserAggregatorParams(
+                vad_analyzer=vad,
+                user_turn_strategies=UserTurnStrategies(
+                    stop=[
+                        SpeechTimeoutUserTurnStopStrategy(
+                            user_speech_timeout=self.settings.user_turn_grace_secs, wait_for_transcript=True
+                        )
+                    ]
+                ),
+                empty_user_turn=None,
+            )
+        else:
+            user_params = LLMUserAggregatorParams(vad_analyzer=vad)
+        aggregators = LLMContextAggregatorPair(LLMContext(), user_params=user_params)
+
+        @aggregators.user().event_handler("on_user_turn_stopped")
+        async def turn_stopped(_aggregator: Any, _strategy: Any, message: Any) -> None:
+            await gate.turn_closed(getattr(message, "content", None))
+
         pipeline = Pipeline(
             [
                 transport.input(),
@@ -172,6 +194,7 @@ class PipecatEngine:
                 stt,
                 PatientTranscriptBridge(state),
                 aggregators.user(),
+                gate,
                 ContextSync(state, context),
                 llm,
                 AssistantBridge(state, context),

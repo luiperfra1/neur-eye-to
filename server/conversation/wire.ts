@@ -32,6 +32,7 @@ export const internalEvent = z.discriminatedUnion('type', [
     .strict(),
   // The person began to speak; carries no content, only lets Node bind the transcript to a step.
   z.object({ ...base, type: z.literal('patient.speech_started') }).strict(),
+  z.object({ ...base, type: z.literal('patient.turn_empty') }).strict(),
   z
     .object({
       ...base,
