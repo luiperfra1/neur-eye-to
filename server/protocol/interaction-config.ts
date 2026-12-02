@@ -9,7 +9,7 @@ export const ADAPTED_PROFILE: InteractionProfile = {
   reminderMs: 30_000,
   attentionMs: 60_000,
   interquestionPauseMs: 1200,
-  autoReprompt: false,
+  autoReprompt: true,
   bridgeEnabled: true,
   bridgeTimeoutMs: 1500,
   encouragementEnabled: true,

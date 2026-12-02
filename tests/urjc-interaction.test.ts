@@ -47,7 +47,7 @@ class Sim {
 }
 
 test('interaction: env profile is validated and the adapted defaults differ from the Word', () => {
-  assert.equal(readInteractionProfile({}).autoReprompt, false);
+  assert.equal(readInteractionProfile({}).autoReprompt, true);
   assert.equal(SOURCE_PROFILE.autoReprompt, true);
   assert.throws(() => readInteractionProfile({ PROTOCOL_USER_TURN_GRACE_MS: '-1' }));
   assert.throws(() => readInteractionProfile({ PROTOCOL_RESPONSE_REMINDER_MS: '60000', PROTOCOL_RESPONSE_ATTENTION_MS: '1000' }));

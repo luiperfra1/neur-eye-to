@@ -29,10 +29,12 @@ ramas no cambia. No hay validación clínica de estos tiempos.
   equivale a visión). Dudas, preguntas o negaciones («no», «todavía», «casi», «¿ya está?») no la confirman; una
   petición de avanzar no concede autoridad. Una declaración del LLM se trata como poco clara. Se deduplica por
   `inputTurnId`.
-- **Ritmo.** Sin repetición automática por defecto: tras la entrega se espera con un aviso a los 30 s
-  («Esperando respuesta») y atención a los 60 s («Espera prolongada») para el terapeuta; hay una pausa de
-  1,2 s entre preguntas, cancelable si la persona empieza a hablar. `PROTOCOL_AUTO_REPROMPT_ENABLED=true`
-  restaura el comportamiento del Word (repetir tras 10 s). Variables en `.env.example`.
+- **Ritmo.** Repetición automática activa por defecto, como en el Word: si no hay respuesta tras el tiempo de
+  la ficha (`window.responseMs`, 10 s) se repite la pregunta (1.ª y 2.ª repetición) y, tras la segunda, se
+  aplica la rama «sigue sin responder» de la ficha. Las acciones físicas no tienen temporizador. Hay una pausa
+  de 1,2 s entre preguntas, cancelable si la persona empieza a hablar. Con
+  `PROTOCOL_AUTO_REPROMPT_ENABLED=false` no se repite nada: solo aviso a la terapeuta a los 30 s
+  («Esperando respuesta») y atención a los 60 s («Espera prolongada»). Variables en `.env.example`.
 - **Problemas de comunicación.** Casilla del terapeuta (`PATCH /api/evaluations/:id/interaction-settings`),
   desactivada por defecto. Al activarla se omiten las preguntas verbales no esenciales (quedan registradas como
   omitidas, nunca como respondidas), las instrucciones físicas no piden «dígame listo» y el audio pendiente se

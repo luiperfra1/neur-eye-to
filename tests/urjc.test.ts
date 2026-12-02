@@ -784,7 +784,7 @@ test('urjc-fast: the narrator links the next question inside its budget, falls b
 });
 
 test('urjc-fast: encouragement comes after a real wait, is capped, changes nothing and yields to the patient', async () => {
-  const v = await voiceSession({ ...ADAPTED_PROFILE, interquestionPauseMs: 0, reminderMs: 120_000, attentionMs: 240_000 });
+  const v = await voiceSession({ ...ADAPTED_PROFILE, autoReprompt: false, interquestionPauseMs: 0, reminderMs: 120_000, attentionMs: 240_000 });
   try {
     await v.goTo('F0.3.dia');
     await v.flush();
