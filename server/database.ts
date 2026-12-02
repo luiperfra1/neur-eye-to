@@ -37,7 +37,20 @@ export class Store {
       PRAGMA user_version=1;`);
     this.db
       .prepare('INSERT OR IGNORE INTO settings VALUES (1, ?)')
-      .run(JSON.stringify({ storeTranscripts: false, retentionDays: 30 }));
+      .run(JSON.stringify({ storeTranscripts: true, retentionDays: 30, transcriptPolicy: 1 }));
+    this.migrateTranscriptDefault();
+  }
+  /** One-time: the legacy initial default (false) becomes true unless an explicit settings change exists. */
+  private migrateTranscriptDefault() {
+    const row = this.db.prepare('SELECT document FROM settings WHERE id=1').get()!;
+    const doc = JSON.parse(String(row.document)) as Settings & { transcriptPolicy?: number };
+    if (doc.transcriptPolicy) return;
+    const explicit = this.db
+      .prepare("SELECT 1 FROM audit WHERE action='settings.updated' LIMIT 1")
+      .get();
+    if (!explicit) doc.storeTranscripts = true;
+    doc.transcriptPolicy = 1;
+    this.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify(doc));
   }
   transaction<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -138,7 +151,9 @@ export class Store {
   }
   setSettings(settings: Settings, actor: string) {
     this.transaction(() => {
-      this.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify(settings));
+      this.db
+        .prepare('UPDATE settings SET document=? WHERE id=1')
+        .run(JSON.stringify({ ...settings, transcriptPolicy: 1 }));
       this.audit(actor, 'settings.updated', 'settings');
     });
   }

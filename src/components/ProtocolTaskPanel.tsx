@@ -20,11 +20,14 @@ export function ProtocolTaskPanel({
   evaluationId,
   revision,
   active,
+  paused = false,
   onError,
 }: {
   evaluationId: string;
   revision: number;
   active: boolean;
+  /** The adaptation can be edited while paused; physical navigation cannot. */
+  paused?: boolean;
   onError: (message: string) => void;
 }) {
   const [state, setState] = useState<ProtocolPublicState | null>(null);
@@ -114,7 +117,7 @@ export function ProtocolTaskPanel({
         <input
           type="checkbox"
           checked={support}
-          disabled={busy || !active || state.readOnly === true}
+          disabled={busy || !(active || paused) || state.readOnly === true}
           onChange={(e) => void setSupport(e.target.checked)}
         />{' '}
         Problemas de comunicación

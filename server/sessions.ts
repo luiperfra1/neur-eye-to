@@ -24,7 +24,7 @@ import { MockAdapter } from './conversation/mock';
 import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
 import { loadDefinition } from './protocol/definition';
-import type { Effect, InteractionProfile, ProtocolPublicState } from '../shared/protocol';
+import { interactionSettingsSchema, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
 import { historicalState } from './protocol/public';
 import { classifyAnswer, type Proposal } from './protocol/classifier';
@@ -34,6 +34,10 @@ type Runtime = {
   evaluation: Evaluation;
   tick: number | null;
   blocked: boolean;
+  /** In-flight control operation; closing waits for it instead of failing with 409. */
+  control: Promise<unknown> | null;
+  /** Evaluation revision when the communication setting last changed. */
+  settingsRevision: number;
   subscribers: Set<(e: Evaluation) => void>;
   disconnectTimer: ReturnType<typeof setTimeout> | null;
   activeTurnId: string | null;
@@ -172,6 +176,8 @@ export class Sessions {
       evaluation,
       tick: Date.now(),
       blocked: false,
+      control: null,
+      settingsRevision: 0,
       subscribers: new Set(),
       disconnectTimer: null,
       activeTurnId: null,
@@ -482,7 +488,20 @@ export class Sessions {
     const runtime = this.runtime(id);
     if (!runtime.protocol) throw new AppError(409, 'Esta sesión no usa un protocolo guiado.');
     if (terminal(runtime.evaluation.status)) throw new AppError(409, 'La sesión está cerrada.');
-    return runtime.protocol.setCommunication(body, actor);
+    const parsed = interactionSettingsSchema.parse(body);
+    // An identical retry is answered from memory before the revision is compared.
+    if (!runtime.protocol.knowsRequest(parsed.requestId)) {
+      const current = runtime.evaluation.revision;
+      if (parsed.expectedRevision > current || parsed.expectedRevision < runtime.settingsRevision)
+        throw new AppError(409, 'La evaluación ha cambiado; revisa el estado actual.', {
+          protocol: runtime.protocol.view(),
+        });
+    }
+    const before = runtime.protocol.view();
+    const view = runtime.protocol.setCommunication(parsed, actor);
+    if (view.execution.interaction.communicationSupport !== before.execution.interaction.communicationSupport)
+      runtime.settingsRevision = runtime.evaluation.revision;
+    return view;
   }
   protocolState(id: string): ProtocolPublicState | null {
     const live = this.running.get(id)?.protocol;
@@ -811,7 +830,17 @@ export class Sessions {
       'pause' | 'resume' | 'reconnect' | 'complete' | 'cancel' | 'interrupt' | 'simulate-error',
     actor: string,
   ) {
-    const runtime = this.runtime(id);
+    const runtime = this.running.get(id);
+    if (!runtime) {
+      const stored = this.store.evaluation(id);
+      // Closing again (retry or double click) returns the same finished evaluation.
+      if ((action === 'complete' || action === 'cancel') && terminal(stored.status)) return stored;
+      throw new AppError(409, 'La sesión ya está cerrada.');
+    }
+    if (runtime.blocked && (action === 'complete' || action === 'cancel') && runtime.control) {
+      await Promise.race([runtime.control.catch(() => {}), new Promise((r) => setTimeout(r, 5000).unref())]);
+      if (!this.running.has(id)) return this.get(id);
+    }
     if (runtime.blocked) throw new AppError(409, 'Hay una operación de control en curso.');
     const e = runtime.evaluation;
     if (action === 'simulate-error') {
@@ -827,6 +856,8 @@ export class Sessions {
     if (action === 'reconnect' && !['error', 'paused'].includes(e.status))
       throw new AppError(409, 'No se necesita reconexión.');
     runtime.blocked = true;
+    let release = () => {};
+    runtime.control = new Promise<void>((r) => (release = r));
     try {
       if (action === 'pause') {
         this.closeMedia(runtime, 'paused');
@@ -853,6 +884,11 @@ export class Sessions {
           action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'interrupted';
         e.assistantState = 'ended';
         e.endedAt = new Date().toISOString();
+        const frozen = runtime.protocol?.snapshotResult(
+          action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'interrupted',
+          e.endedAt,
+        );
+        if (frozen) e.result = frozen;
         await runtime.adapter.stop();
         if (!e.storeTranscript) e.messages = [];
       }
@@ -868,6 +904,8 @@ export class Sessions {
       this.store.audit('system', 'adapter.control_error', id);
     } finally {
       runtime.blocked = false;
+      runtime.control = null;
+      release();
       this.store.audit(actor, `session.${action}`, id);
       this.publish(runtime);
     }

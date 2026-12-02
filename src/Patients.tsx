@@ -599,7 +599,7 @@ export function StartEvaluation({
   close: () => void;
   started: (evaluation: Evaluation) => Promise<void>;
 }) {
-  const [storeTranscript, setStoreTranscript] = useState(false);
+  const [storeTranscript, setStoreTranscript] = useState(settings.storeTranscripts);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const voiceMode = useCapabilities()?.voiceAvailable === true;
@@ -679,11 +679,11 @@ export function StartEvaluation({
           disabled={!settings.storeTranscripts}
           onChange={(e) => setStoreTranscript(e.target.checked)}
         />
-        Conservar transcripción de esta demostración
+        Conservar transcripción de esta evaluación
       </label>
       <p className="field-help">
         {settings.storeTranscripts
-          ? 'Solo se almacenará si marcas esta opción. Utiliza datos ficticios.'
+          ? 'Puedes desmarcarla: entonces solo se conservará el resultado estructurado. Utiliza datos ficticios.'
           : 'La conservación está desactivada en Configuración. La conversación se eliminará al cerrar la sesión.'}
       </p>
       {error ? (

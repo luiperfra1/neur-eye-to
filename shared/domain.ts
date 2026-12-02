@@ -1,4 +1,4 @@
-import type { ProtocolExecution } from './protocol';
+import type { ProtocolExecution, ProtocolResult } from './protocol';
 import { z } from 'zod';
 
 export const difficultyKeys = [
@@ -90,7 +90,7 @@ export type Evaluation = {
   storeTranscript: boolean;
   messages: Message[];
   promptVersion: string;
-  result: null;
+  result: ProtocolResult | null;
   revision: number;
   conversationMode?: ConversationMode;
   transportVersion?: 'pcm-v1';
@@ -99,7 +99,7 @@ export type Evaluation = {
   /** Guided protocol state (protocol scales only). Codes and timings, never audio. */
   protocolExecution?: ProtocolExecution;
 };
-export type Settings = { storeTranscripts: boolean; retentionDays: number };
+export type Settings = { storeTranscripts: boolean; retentionDays: number; transcriptPolicy?: number };
 export type User = { id: string; username: string; name: string; role: 'therapist' };
 export type Audit = { id: string; at: string; actor: string; action: string; entityId: string };
 export const terminal = (status: EvaluationStatus) =>

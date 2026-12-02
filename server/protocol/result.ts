@@ -1,0 +1,88 @@
+import type { ProtocolExecution, ProtocolResult, TaskResult, TaskResultStatus } from '../../shared/protocol';
+import type { LoadedDefinition } from './definition';
+
+const ANSWER_LOGS = new Set(['answer', 'clarify', 'silence', 'timeout']);
+
+/**
+ * Pure summary of what the structured execution recorded. No model, no free text from the patient and no
+ * invented scores: a score exists only where a configured rule exists, and none is configured yet.
+ */
+export function buildProtocolResult(
+  loaded: LoadedDefinition,
+  ex: ProtocolExecution,
+  outcome: ProtocolResult['outcome'],
+  at: string,
+  reconstructed = false,
+): ProtocolResult {
+  const rows = new Map<string, { nodeId: string; visitId: string }>();
+  const key = (n: string, v: string) => `${n}@${v}`;
+  const touch = (nodeId: string, visitId: string) => {
+    if (!loaded.definition.nodes.some((n) => n.id === nodeId)) return;
+    rows.set(key(nodeId, visitId), { nodeId, visitId });
+  };
+  for (const v of ex.visitedMainTasks) touch(v.taskId, v.visitId);
+  for (const l of ex.log) touch(l.nodeId, l.visitId);
+  for (const o of ex.omissions) touch(o.questionId, o.visitId);
+  for (const s of ex.skipped) touch(s.nodeId, s.visitId);
+  for (const x of ex.exposures) touch(x.nodeId, x.visitId);
+
+  const tasks: TaskResult[] = [...rows.values()].map(({ nodeId, visitId }) => {
+    const node = loaded.node(nodeId);
+    const logs = ex.log.filter((l) => l.nodeId === nodeId && l.visitId === visitId);
+    const omitted = ex.omissions.some((o) => o.questionId === nodeId && o.visitId === visitId);
+    const skipped = ex.skipped.find((s) => s.nodeId === nodeId && s.visitId === visitId);
+    const done = [...ex.completions].reverse().find((c) => c.taskId === nodeId && c.visitId === visitId);
+    const taken = [...logs].reverse().find((l) => l.code && ANSWER_LOGS.has(l.kind));
+    const branch = taken ? node.branches.find((b) => b.id === taken.code) : undefined;
+    const withdrawn = logs.some((l) => l.kind === 'withdrawal');
+    let status: TaskResultStatus;
+    if (omitted) status = 'omitted_communication';
+    else if (done) status = 'completed';
+    else if (branch && node.type === 'motor') status = 'completed';
+    else if (branch) status = 'answered';
+    else if (skipped) status = skipped.cause === 'manual_skip' ? 'skipped_manual' : 'skipped_branch';
+    else if (withdrawn) status = 'withdrawn';
+    else status = 'presented';
+    const rep = ex.repetitionByPrompt[`${visitId}:${nodeId}`] ?? { automatic: 0, requested: 0 };
+    return {
+      nodeId,
+      visitId,
+      phase: node.phase,
+      title: node.title,
+      type: node.type,
+      lane: node.lane,
+      status,
+      response: branch ? { branchId: branch.id, description: branch.description } : null,
+      resolution: done?.kind ?? null,
+      repetitions: { requested: rep.requested, automatic: rep.automatic },
+      current: ex.visitId === visitId || ex.visitedMainTasks.at(-1)?.visitId === visitId,
+      score: null,
+      scoreNote: omitted ? 'not_evaluable_communication_support' : node.type === 'motor' && !done ? 'no_observation' : 'not_configured',
+    };
+  });
+  const seen = new Set(ex.visitedMainTasks.map((v) => v.taskId));
+  const notReached = loaded.definition.nodes
+    .filter((n) => n.lane === 'main' && !seen.has(n.id))
+    .map((n) => ({ nodeId: n.id, title: n.title, phase: n.phase }));
+  return {
+    kind: 'protocol',
+    schemaVersion: 1,
+    reconstructed,
+    protocol: {
+      id: ex.protocolId,
+      title: loaded.definition.title,
+      definitionVersion: ex.definitionVersion,
+      definitionHash: ex.definitionHash,
+      interactionProfileVersion: ex.interaction?.profile.version ?? 'unknown',
+    },
+    outcome,
+    generatedAt: at,
+    communicationSupport: { enabled: !!ex.interaction?.communicationSupport, changes: ex.interaction?.changes ?? [] },
+    tasks,
+    notReached: outcome === 'completed' && ex.status === 'finished' ? [] : notReached,
+    pain: ex.pain,
+    evidence: ex.evidence,
+    omissions: ex.omissions,
+    scoring: { status: 'not_configured', rulesVersion: null },
+  };
+}

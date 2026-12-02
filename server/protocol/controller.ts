@@ -1,3 +1,5 @@
+import { buildProtocolResult } from './result';
+import type { ProtocolResult } from '../../shared/protocol';
 import { createHash, randomUUID } from 'node:crypto';
 import { AppError } from '../../shared/domain';
 import {
@@ -111,10 +113,17 @@ export class ProtocolController {
     for (const t of this.timers) t.cancel();
     this.timers = [];
   }
+  snapshotResult(outcome: ProtocolResult['outcome'], at: string) {
+    const finished = this.state.status === 'finished';
+    return buildProtocolResult(this.loaded, this.state, outcome === 'completed' && !finished ? 'partial' : outcome, at);
+  }
   dispose() {
     this.cancelTimers();
   }
   /** Clinician switch for «Problemas de comunicación»; idempotent by requestId and a level, not a toggle. */
+  knowsRequest(requestId: string) {
+    return this.requests.has(requestId);
+  }
   setCommunication(raw: unknown, actor: string): ProtocolPublicState {
     const body = interactionSettingsSchema.parse(raw);
     const hash = createHash('sha256').update(JSON.stringify({ e: body.communicationSupportEnabled })).digest('hex');

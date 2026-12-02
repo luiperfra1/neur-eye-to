@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ProtocolResultView } from './components/ProtocolResultView';
 import {
   ArrowLeft,
   BrainCircuit,
@@ -98,7 +99,7 @@ export function History({
           </Empty>
         )}
         <div className="table-footer">
-          {filtered.length} registros<span>Sin resultados clínicos · Simulador</span>
+          {filtered.length} registros
         </div>
       </section>
       <div className="info-box">
@@ -206,7 +207,9 @@ export function EvaluationDetail({
               <div>
                 <dt>Protocolo / prompts</dt>
                 <dd>
-                  Demo {evaluation.scaleVersion} / {evaluation.promptVersion}
+                  {evaluation.protocolExecution
+                    ? `${evaluation.scaleTitle} · v${evaluation.protocolExecution.definitionVersion} · Prompts ${evaluation.promptVersion} · Interacción ${evaluation.protocolExecution.interaction?.profile.version ?? '—'}`
+                    : `Demo ${evaluation.scaleVersion} / ${evaluation.promptVersion}`}
                 </dd>
               </div>
               <div>
@@ -249,10 +252,13 @@ export function EvaluationDetail({
               <ClipboardCheck size={23} />
             </span>
             <h2>Resultados</h2>
-            <p>
-              No disponibles. Esta demostración técnica no administra una escala ni genera
-              puntuaciones.
-            </p>
+            {evaluation.result ? (
+              <ProtocolResultView result={evaluation.result} />
+            ) : evaluation.protocolExecution ? (
+              <p>Dato no disponible: esta evaluación se guardó sin resumen de resultado.</p>
+            ) : (
+              <p>La demostración no administra una escala ni genera puntuaciones.</p>
+            )}
             <span className="outline-pill">Sin validación clínica</span>
           </section>
           <section className="panel padded">
@@ -476,9 +482,9 @@ export function ActiveEvaluation({
             <span className="eyebrow">PRUEBA ACTUAL</span>
             <strong>{evaluation.scaleTitle}</strong>
             <p>
-              Comprobación técnica del flujo.
-              <br />
-              Sin protocolo clínico.
+              {evaluation.protocolExecution
+                ? `Protocolo guiado · v${evaluation.protocolExecution.definitionVersion}`
+                : 'Comprobación técnica del flujo. Sin protocolo clínico.'}
             </p>
           </div>
           <div className="session-info">
@@ -687,6 +693,7 @@ export function ActiveEvaluation({
               evaluationId={evaluation.id}
               revision={evaluation.revision}
               active={evaluation.status === 'active'}
+              paused={evaluation.status === 'paused'}
               onError={setError}
             />
           ) : null}
@@ -732,9 +739,14 @@ export function ActiveEvaluation({
               {evaluation.status === 'paused' ? 'Reanudar' : 'Pausar'}
             </Button>
           )}
+          {evaluation.protocolExecution?.status === 'finished' ? (
+            <span className="outline-pill">Recorrido completado · Pendiente de cierre</span>
+          ) : null}
           <Button variant="danger" disabled={busy} onClick={() => setConfirmation('complete')}>
             <Square size={17} fill="currentColor" />
-            Finalizar prueba
+            {evaluation.protocolExecution?.status === 'finished'
+              ? 'Finalizar y guardar evaluación'
+              : 'Finalizar prueba'}
           </Button>
         </div>
       </div>

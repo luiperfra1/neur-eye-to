@@ -344,6 +344,50 @@ export const interactionSettingsSchema = z
 export type InteractionSettings = z.infer<typeof interactionSettingsSchema>;
 export type ProtocolControl = z.infer<typeof protocolControlSchema>;
 
+// ---------- Result (frozen when the evaluation closes) ----------
+
+export type TaskResultStatus =
+  | 'completed'
+  | 'answered'
+  | 'presented'
+  | 'omitted_communication'
+  | 'skipped_manual'
+  | 'skipped_branch'
+  | 'withdrawn'
+  | 'not_reached';
+export type TaskResult = {
+  nodeId: string;
+  visitId: string;
+  phase: number;
+  title: string;
+  type: 'motor' | 'question' | 'pain';
+  lane: 'main' | 'dialogue';
+  status: TaskResultStatus;
+  /** Only the Word's description of the branch taken: never the patient's words. */
+  response: { branchId: string; description: string } | null;
+  resolution: 'patient_reported' | 'manual_simulation' | 'vision_observed' | null;
+  repetitions: { requested: number; automatic: number };
+  current: boolean;
+  /** Null when the item cannot be evaluated; never zero. */
+  score: null;
+  scoreNote: 'not_configured' | 'not_evaluable_communication_support' | 'no_observation';
+};
+export type ProtocolResult = {
+  kind: 'protocol';
+  schemaVersion: 1;
+  reconstructed: boolean;
+  protocol: { id: string; title: string; definitionVersion: string; definitionHash: string; interactionProfileVersion: string };
+  outcome: 'completed' | 'partial' | 'cancelled' | 'interrupted';
+  generatedAt: string;
+  communicationSupport: { enabled: boolean; changes: InteractionState['changes'] };
+  tasks: TaskResult[];
+  notReached: Array<{ nodeId: string; title: string; phase: number }>;
+  pain: PainMeasure[];
+  evidence: Evidence[];
+  omissions: Omission[];
+  scoring: { status: 'not_configured'; rulesVersion: null };
+};
+
 /** What the therapist UI renders: text-free except for the literal instruction of the active step. */
 export type ProtocolPublicState = {
   execution: ProtocolExecution;
