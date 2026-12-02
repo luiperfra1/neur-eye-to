@@ -509,6 +509,7 @@ export function ActiveEvaluation({
             </p>
           </div>
         </aside>
+        <div className="session-center">
         <section className="conversation-panel panel">
           <div className="conversation-heading">
             <div className="assistant-symbol">
@@ -646,6 +647,16 @@ export function ActiveEvaluation({
               : 'Sin micrófono ni grabación. «Escuchando» y «Hablando» representan estados simulados.'}
           </p>
         </section>
+        {evaluation.protocolExecution ? (
+            <ProtocolTaskPanel
+              evaluationId={evaluation.id}
+              revision={evaluation.revision}
+              active={evaluation.status === 'active'}
+              paused={evaluation.status === 'paused'}
+              onError={setError}
+            />
+          ) : null}
+        </div>
         <aside className="session-monitor">
           <section className="panel timer-card">
             <Clock3 size={21} />
@@ -688,15 +699,6 @@ export function ActiveEvaluation({
               Siempre bajo tu supervisión.
             </p>
           </div>
-          {evaluation.protocolExecution ? (
-            <ProtocolTaskPanel
-              evaluationId={evaluation.id}
-              revision={evaluation.revision}
-              active={evaluation.status === 'active'}
-              paused={evaluation.status === 'paused'}
-              onError={setError}
-            />
-          ) : null}
           <button
             className="text-link simulate-error"
             disabled={busy || evaluation.status !== 'active'}

@@ -55,3 +55,18 @@ export PROTOCOL_VISION_MODE=manual MQTT_ENABLED=false MQTT_PROCESS_EVENTS=false
 npm run dev
 ```
 Crear la evaluación con la escala «urjc-actividad01» y adaptador de voz `pipecat`.
+
+## Cierre, resultado y acompañamiento
+
+- **Cierre:** `complete`/`cancel` esperan (máx. 5 s) a una pausa automática en curso y son idempotentes: repetirlos devuelve la misma
+  evaluación finalizada sin duplicar resultado ni auditoría. Un recorrido terminado queda «Pendiente de cierre» hasta «Finalizar y guardar evaluación».
+- **Resultado:** `ProtocolResult` (`server/protocol/result.ts`) se genera sin modelo al cerrar y se congela. Contiene estados por tarea, omisiones por
+  adaptación («No evaluable», nunca 0), dolor, evidencias y tareas no alcanzadas. No hay regla de puntuación: `scoring.status = not_configured`.
+  Nunca copia frases libres del paciente. Las evaluaciones antiguas sin resultado muestran «Dato no disponible» (la reconstrucción queda pendiente).
+- **Transcripción:** por defecto activada en instalaciones nuevas; migración única (`transcriptPolicy`) del valor inicial heredado, respetando cambios
+  explícitos previos. Cada evaluación puede desmarcarla.
+- **Turnos tardíos:** cada inicio de habla guarda su propio sello (cola FIFO); una transcripción tardía se juzga contra su paso, no contra el último.
+- **Acompañamiento (`encouragement`):** frases breves de catálogo tras `PROTOCOL_ENCOURAGEMENT_DELAY_MS` de espera continua (máx.
+  `PROTOCOL_ENCOURAGEMENT_MAX_PER_PROMPT` por pregunta, separadas `PROTOCOL_ENCOURAGEMENT_COOLDOWN_MS`). No se emiten con habla, locución, pausa, error
+  o control en curso; no abren ventana de respuesta, no cuentan como repetición y ceden ante preguntas. Son ajustes técnicos, no límites clínicos.
+- **Narrador:** el validador rechaza identidad, números, pistas, peticiones y valoraciones; el chat guarda el enlace realmente emitido.

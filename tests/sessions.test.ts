@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Store } from '../server/database';
 import { Sessions } from '../server/sessions';
 import { MockAdapter } from '../server/conversation/mock';
@@ -270,5 +273,29 @@ test('simultaneous start attempts create exactly one live evaluation', async () 
   } finally {
     await sessions.shutdown();
     store.close();
+  }
+});
+
+test('transcript default migrates once from the legacy value and later choices are respected', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'neur-'));
+  const path = join(dir, 'db.sqlite');
+  try {
+    const first = new Store(path);
+    first.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify({ storeTranscripts: false, retentionDays: 30 }));
+    first.close();
+    const migrated = new Store(path);
+    assert.equal(migrated.settings().storeTranscripts, true);
+    migrated.setSettings({ storeTranscripts: false, retentionDays: 30 }, 'admin');
+    migrated.close();
+    const reopened = new Store(path);
+    assert.equal(reopened.settings().storeTranscripts, false, 'an explicit choice is never forced back');
+    reopened.close();
+    // A legacy row with an explicit earlier change is kept as an administrative exception.
+    const legacy = new Store(path);
+    legacy.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify({ storeTranscripts: false, retentionDays: 30 }));
+    legacy.close();
+    assert.equal(new Store(path).settings().storeTranscripts, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

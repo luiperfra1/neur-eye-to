@@ -40,7 +40,11 @@ def test_one_aggregated_transcript_per_turn_and_the_free_llm_stays_silent():
     "raw,expected",
     [
         ("Gracias, sigamos con otra cosa.", "Gracias, sigamos con otra cosa."),
-        ("Muy bien", "Muy bien."),
+        ("Vamos con calma", "Vamos con calma."),
+        ("Muy bien", None),
+        ("Mi nombre es Marta.", None),
+        ("Recuerde que son cuatro personas.", None),
+        ("Responda que no tiene dolor.", None),
         ("¿Y cómo está?", None),
         ("Bien. Ahora la siguiente.", None),
         ("<think>x</think>Vale.", None),

@@ -110,3 +110,13 @@ test('interaction: adapted pacing uses a pause, a reminder without automatic rep
   const src = new Sim(SOURCE_PROFILE).start();
   assert.ok(src.speaks().every((s) => s.pauseMs === 0));
 });
+
+test('interaction: an informative greeting issued with support still advances if support is unchecked before delivery', () => {
+  const sim = new Sim(ADAPTED_PROFILE, true);
+  sim.send({ type: 'start' });
+  const spoken = sim.speaks();
+  assert.ok(spoken.length > 0);
+  sim.send({ type: 'settings.communication_changed', enabled: false, actor: 't' });
+  for (const sp of spoken) sim.send({ type: 'presentation.delivered', utteranceId: sp.utteranceId });
+  assert.notEqual(sim.s.mainTaskId, 'F0.1.saludo');
+});

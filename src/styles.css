@@ -4195,3 +4195,10 @@ tbody tr:hover {
 .protocol-instruction { margin: 0; padding: 0.6rem 0.8rem; border-left: 4px solid currentColor; font-size: 1.05rem; }
 .protocol-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .protocol-panel button, .protocol-panel select { min-height: 44px; }
+
+.session-center { display: grid; gap: 18px; min-width: 0; align-content: start; }
+.session-center > * { min-width: 0; }
+.session-center .protocol-panel { max-width: 100%; }
+.protocol-panel select { width: 100%; max-width: 100%; min-width: 0; white-space: normal; }
+.protocol-panel label, .protocol-panel p { overflow-wrap: anywhere; }
+.protocol-panel .protocol-buttons > button { flex: 1 1 160px; }

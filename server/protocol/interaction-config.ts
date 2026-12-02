@@ -1,6 +1,6 @@
 import type { InteractionProfile } from '../../shared/protocol';
 
-export const PROFILE_VERSION = 'urjc-interaction-adapted-1';
+export const PROFILE_VERSION = 'urjc-interaction-adapted-2';
 
 /** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
 export const ADAPTED_PROFILE: InteractionProfile = {
@@ -12,6 +12,10 @@ export const ADAPTED_PROFILE: InteractionProfile = {
   autoReprompt: false,
   bridgeEnabled: true,
   bridgeTimeoutMs: 1500,
+  encouragementEnabled: true,
+  encouragementDelayMs: 35_000,
+  encouragementCooldownMs: 60_000,
+  encouragementMaxPerPrompt: 2,
 };
 /** The windows of the Word source: three automatic prompts after 10 s of silence. Reference only. */
 export const SOURCE_PROFILE: InteractionProfile = {
@@ -19,6 +23,7 @@ export const SOURCE_PROFILE: InteractionProfile = {
   version: 'urjc-word-source-1',
   autoReprompt: true,
   bridgeEnabled: false,
+  encouragementEnabled: false,
 };
 
 const int = (env: NodeJS.ProcessEnv, key: string, fallback: number, min: number, max: number) => {
@@ -47,6 +52,10 @@ export function readInteractionProfile(env: NodeJS.ProcessEnv = process.env): In
     autoReprompt: bool(env, 'PROTOCOL_AUTO_REPROMPT_ENABLED', d.autoReprompt),
     bridgeEnabled: bool(env, 'PROTOCOL_BRIDGE_ENABLED', d.bridgeEnabled),
     bridgeTimeoutMs: int(env, 'PROTOCOL_BRIDGE_TIMEOUT_MS', d.bridgeTimeoutMs, 100, 10_000),
+    encouragementEnabled: bool(env, 'PROTOCOL_ENCOURAGEMENT_ENABLED', d.encouragementEnabled!),
+    encouragementDelayMs: int(env, 'PROTOCOL_ENCOURAGEMENT_DELAY_MS', d.encouragementDelayMs!, 1000, 600_000),
+    encouragementCooldownMs: int(env, 'PROTOCOL_ENCOURAGEMENT_COOLDOWN_MS', d.encouragementCooldownMs!, 1000, 600_000),
+    encouragementMaxPerPrompt: int(env, 'PROTOCOL_ENCOURAGEMENT_MAX_PER_PROMPT', d.encouragementMaxPerPrompt!, 0, 5),
   };
   if (profile.attentionMs <= profile.reminderMs)
     throw new Error('PROTOCOL_RESPONSE_ATTENTION_MS debe ser mayor que PROTOCOL_RESPONSE_REMINDER_MS.');

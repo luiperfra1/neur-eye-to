@@ -496,6 +496,11 @@ async function voiceSession(profile = SOURCE_PROFILE) {
   sessions.setMediaState(e.id, { captureState: 'on' });
   await tick();
   const id = e.id;
+  const closeStore = store.close.bind(store);
+  store.close = () => {
+    sessions.dispose();
+    closeStore();
+  };
   const gen = () => (voice as unknown as { generation: number }).generation;
   const delivered = new Set<string>();
   const flush = async () => {
@@ -694,6 +699,25 @@ test('urjc-fast: R4 a late transcript belongs to the step where the person began
   }
 });
 
+test('urjc-fast: R4b a delayed transcript of speech A is not applied to the question where speech B began', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('F0.3.dia');
+    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    await v.control('next');
+    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    v.say('lunes');
+    await tick();
+    assert.equal(v.state().execution.mainTaskId, 'F0.3.manana', 'A is discarded and nothing advances');
+    assert.equal(v.logged('F0.3.manana.b01'), false);
+    v.say('Por la mañana');
+    await tick();
+    assert.ok(v.state().execution.log.some((l) => l.nodeId === 'F0.3.manana' && l.kind === 'answer'), 'B still answers its own question');
+  } finally {
+    v.store.close();
+  }
+});
+
 test('urjc-fast: R6 an interrupted instruction leaves no orphan and can be repeated without penalty', async () => {
   const v = await voiceSession();
   try {
@@ -756,5 +780,74 @@ test('urjc-fast: the narrator links the next question inside its budget, falls b
     } finally {
       v.store.close();
     }
+  }
+});
+
+test('urjc-fast: encouragement comes after a real wait, is capped, changes nothing and yields to the patient', async () => {
+  const v = await voiceSession({ ...ADAPTED_PROFILE, interquestionPauseMs: 0, reminderMs: 120_000, attentionMs: 240_000 });
+  try {
+    await v.goTo('F0.3.dia');
+    await v.flush();
+    const before = v.voice.spoken.length;
+    const exec = JSON.stringify({ r: v.state().execution.repetitionByPrompt, l: v.state().execution.log.length, m: v.state().execution.mainTaskId });
+    v.clock.advance(34_900);
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before, 'nothing before the configured delay');
+    v.clock.advance(200);
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before + 1);
+    assert.match(v.voice.spoken.at(-1)!.text, /ritmo|calma|poco a poco|tiempo/i);
+    assert.equal(JSON.stringify({ r: v.state().execution.repetitionByPrompt, l: v.state().execution.log.length, m: v.state().execution.mainTaskId }), exec, 'support changes no evaluation state');
+    v.clock.advance(60_000);
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before + 2);
+    v.clock.advance(300_000);
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before + 2, 'at most two per prompt');
+    // The patient taking the floor suppresses the phrase.
+    await v.control('next');
+    const mark = v.voice.spoken.length;
+    v.clock.advance(20_000);
+    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    v.clock.advance(60_000);
+    await v.flush();
+    assert.equal(v.voice.spoken.length, mark, 'no phrase while the patient has the turn');
+  } finally {
+    v.store.close();
+  }
+});
+
+test('urjc-fast: closing is idempotent, freezes a result once and survives a pending automatic pause', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('F0.3.dia');
+    const pausing = v.sessions.action(v.id, 'pause', 'system');
+    const closing = v.sessions.action(v.id, 'complete', 'test');
+    const [, closed] = await Promise.all([pausing, closing]);
+    assert.equal(closed.status, 'completed');
+    assert.equal(closed.result?.kind, 'protocol');
+    assert.equal(closed.result?.outcome, 'partial');
+    const again = await v.sessions.action(v.id, 'complete', 'test');
+    assert.equal(again.status, 'completed');
+    assert.equal(again.result?.generatedAt, closed.result?.generatedAt);
+    const audits = v.store.audits().filter((a) => a.action === 'session.complete' && a.entityId === v.id);
+    assert.equal(audits.length, 1);
+  } finally {
+    v.store.close();
+  }
+});
+
+test('urjc-fast: the communication setting rejects an impossible expectedRevision but answers an identical retry', async () => {
+  const v = await voiceSession();
+  try {
+    const requestId = randomUUID();
+    assert.throws(() => v.sessions.protocolSettings(v.id, { requestId: randomUUID(), expectedRevision: 999999, communicationSupportEnabled: true }, 'test'), /ha cambiado/);
+    const rev = v.sessions.get(v.id).revision;
+    const a = v.sessions.protocolSettings(v.id, { requestId, expectedRevision: rev, communicationSupportEnabled: true }, 'test');
+    const b = v.sessions.protocolSettings(v.id, { requestId, expectedRevision: 999999, communicationSupportEnabled: true }, 'test');
+    assert.equal(a.execution.interaction.communicationSupport, true);
+    assert.equal(b.execution.interaction.communicationSupport, true);
+  } finally {
+    v.store.close();
   }
 });

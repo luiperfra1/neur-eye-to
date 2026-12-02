@@ -468,9 +468,12 @@ class Machine {
       const n = this.node(w.promptId);
       s.exposures.push({ nodeId: n.id, visitId: s.visitId, variant: w.variant ?? 'standard' });
       // Motor steps are never timed: lack of vision is not inactivity.
-      if (n.type !== 'motor' && !w.held) this.armWindow(utteranceId, w.promptId);
+      // The variant was frozen when the utterance was issued: toggling the adaptation later cannot turn an
+      // informative utterance into a question that was never asked.
+      const informative = w.variant === 'supported' && n.communicationSupport?.mode === 'inform';
+      if (n.type !== 'motor' && !w.held && !informative) this.armWindow(utteranceId, w.promptId);
       // A supported informative node asks for nothing: once it has been heard the walkthrough continues.
-      if (this.adapted && n.communicationSupport?.mode === 'inform' && n.id === s.mainTaskId && !s.stopped) {
+      if (informative && n.id === s.mainTaskId && !s.stopped) {
         s.window = null;
         s.activeUtteranceId = null;
         this.pace = true;

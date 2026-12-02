@@ -177,6 +177,11 @@ export type InteractionProfile = {
   autoReprompt: boolean;
   bridgeEnabled: boolean;
   bridgeTimeoutMs: number;
+  /** Brief supportive phrases during a long wait. Absent in checkpoints written before they existed. */
+  encouragementEnabled?: boolean;
+  encouragementDelayMs?: number;
+  encouragementCooldownMs?: number;
+  encouragementMaxPerPrompt?: number;
 };
 export type InteractionState = {
   profile: InteractionProfile;

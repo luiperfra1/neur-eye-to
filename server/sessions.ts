@@ -50,7 +50,8 @@ type Runtime = {
   /** Bumped whenever pending interpretations of patient input must be discarded. */
   inputNonce: number;
   /** Step that was active when the patient started speaking; trusted, set by the media channel. */
-  speechStamp: Stamp | null;
+  /** One stamp per speech start, oldest first: a delayed transcript is judged against its own step. */
+  speechStamps: Stamp[];
   /** Clock time (ms) of the last boundary the next question is paced from: turn end or last drain. */
   paceAnchor: number;
   /** The utterance waiting out its pause, and how to cut that wait. */
@@ -60,7 +61,17 @@ type Runtime = {
   /** The previous utterance was a Word reply: it already links to the next question. */
   lastWasReply: boolean;
   settingsRequests: Map<string, { hash: string; enabled: boolean }>;
+  /** Supportive phrases during long waits: own identity, never an answer window or a repetition. */
+  encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; sig: string; speaking: string | null };
 };
+const ENCOURAGEMENT = [
+  'Tómese el tiempo que necesite. Estoy aquí con usted.',
+  'Puede continuar a su ritmo.',
+  'Vamos poco a poco.',
+  'Seguimos con calma.',
+];
+// Auxiliary phrases never consume the room a complete walkthrough needs inside the message limit.
+const ENCOURAGEMENT_MESSAGE_CEILING = 150;
 type Stamp = { visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
 // Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
 const STREAM_PUBLISH_MS = 40;
@@ -178,6 +189,7 @@ export class Sessions {
       blocked: false,
       control: null,
       settingsRevision: 0,
+      encourage: { timer: null, key: '', count: 0, total: 0, sig: '', speaking: null },
       subscribers: new Set(),
       disconnectTimer: null,
       activeTurnId: null,
@@ -187,7 +199,7 @@ export class Sessions {
       streamTimer: null,
       protocol: null,
       inputNonce: 0,
-      speechStamp: null,
+      speechStamps: [],
       paceAnchor: 0,
       gap: null,
       unpresented: null,
@@ -238,6 +250,87 @@ export class Sessions {
         .finally(() => timer.cancel());
     });
   }
+  /** Releases every timer of every live runtime (shutdown and test fixtures). */
+  dispose() {
+    for (const runtime of this.running.values()) {
+      runtime.protocol?.dispose();
+      runtime.encourage.timer?.cancel();
+      runtime.gap?.abort();
+      if (runtime.disconnectTimer) clearTimeout(runtime.disconnectTimer);
+      if (runtime.streamTimer) clearTimeout(runtime.streamTimer);
+    }
+    this.running.clear();
+  }
+  private mayEncourage(runtime: Runtime): boolean {
+    const c = runtime.protocol;
+    const e = runtime.evaluation;
+    if (!c || e.status !== 'active' || runtime.blocked || !runtime.mediaCloser) return false;
+    if (e.assistantState === 'error' || e.assistantState === 'disconnected' || e.playbackState === 'playing') return false;
+    const s = c.state;
+    if (!['waiting_answer', 'waiting_observation', 'waiting_motor_and_dialogue'].includes(s.status)) return false;
+    if (s.attention && !['waiting_response', 'prolonged_wait'].includes(s.attention)) return false;
+    if (s.pendingUtterances.length || s.window?.held || runtime.speechStamps.length) return false;
+    return !runtime.gap && !runtime.audioPending.size && !runtime.encourage.speaking;
+  }
+  /** Keeps at most one pending supportive phrase, scheduled from the last pertinent activity. */
+  private rearmEncouragement(runtime: Runtime, afterSpoken = false) {
+    const enc = runtime.encourage;
+    const c = runtime.protocol;
+    const p = c?.state.interaction.profile;
+    if (!c || !p?.encouragementEnabled) return;
+    const key = `${c.state.visitId}:${c.focusNodeId()}`;
+    if (key !== enc.key) {
+      enc.key = key;
+      enc.count = 0;
+    }
+    const sig = `${key}|${c.state.status}|${c.state.window?.utteranceId}|${c.state.window?.held}|${c.state.pendingUtterances.length}|${runtime.speechStamps.length}|${runtime.evaluation.status}`;
+    if (!afterSpoken && enc.timer && enc.sig === sig) return;
+    enc.timer?.cancel();
+    enc.timer = null;
+    enc.sig = sig;
+    if (!this.mayEncourage(runtime) || enc.count >= (p.encouragementMaxPerPrompt ?? 0)) return;
+    const ms = enc.count === 0 ? p.encouragementDelayMs ?? 35_000 : p.encouragementCooldownMs ?? 60_000;
+    enc.timer = this.clock.after(ms, () => {
+      enc.timer = null;
+      void this.encourageNow(runtime, key);
+    });
+  }
+  private async encourageNow(runtime: Runtime, key: string) {
+    const c = runtime.protocol;
+    const adapter = runtime.adapter;
+    // Anything that changed while waiting cancels the phrase: it is never held back and released later.
+    if (!c || runtime.encourage.key !== key || !this.mayEncourage(runtime)) return;
+    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter)) return;
+    const enc = runtime.encourage;
+    const utteranceId = randomUUID();
+    const text = ENCOURAGEMENT[enc.total++ % ENCOURAGEMENT.length]!;
+    enc.count++;
+    enc.speaking = utteranceId;
+    runtime.audioPending.add(utteranceId);
+    if (runtime.evaluation.messages.length < ENCOURAGEMENT_MESSAGE_CEILING)
+      runtime.evaluation.messages.push({
+        id: randomUUID(),
+        role: 'assistant',
+        text,
+        at: this.clock.now().toISOString(),
+        turnId: utteranceId,
+        status: 'complete',
+      });
+    this.publish(runtime);
+    try {
+      await adapter.speakProtocolUtterance({
+        executionId: c.state.id,
+        visitId: c.state.visitId,
+        taskEpoch: c.state.taskEpoch,
+        utteranceId,
+        promptId: c.focusNodeId(),
+        text,
+      });
+    } catch {
+      enc.speaking = null;
+      runtime.audioPending.delete(utteranceId);
+    }
+  }
   private protocolHooks(runtime: Runtime) {
     const id = () => runtime.evaluation.id;
     // Output operations are chained: a new utterance never starts before the previous cut is confirmed.
@@ -246,6 +339,14 @@ export class Sessions {
       runtime.protocol?.dispatch({ type: 'presentation.failed', utteranceId });
     return {
       speak: (fx: Extract<Effect, { type: 'speak' }>) => {
+        // Questions and instructions outrank a supportive phrase that may still be playing.
+        if (runtime.encourage.speaking) {
+          runtime.encourage.speaking = null;
+          this.cutPlayback(runtime);
+          const a = runtime.adapter;
+          if (isVoiceAdapter(a) && hasProtocolVoice(a) && runtime.mediaCloser)
+            output = output.then(() => a.interruptOutput().then(() => true, () => false));
+        }
         if (runtime.evaluation.messages.length < 200)
           runtime.evaluation.messages.push({
             id: randomUUID(),
@@ -311,6 +412,11 @@ export class Sessions {
             }
           }
           runtime.lastWasReply = fx.role === 'reply';
+          // The chat shows what is actually spoken, link included.
+          if (link) {
+            const shown = runtime.evaluation.messages.find((m) => m.turnId === fx.utteranceId);
+            if (shown) shown.text = `${link} ${fx.text}`;
+          }
           try {
             await adapter.speakProtocolUtterance({
               executionId: state.id,
@@ -329,8 +435,8 @@ export class Sessions {
         });
       },
       invalidateInput: () => {
+        // Stamps are kept: each stale one is rejected by its own epoch when its transcript arrives.
         runtime.inputNonce++;
-        runtime.speechStamp = null;
         runtime.unpresented = null;
       },
       cancelSpeech: () => {
@@ -353,11 +459,12 @@ export class Sessions {
       changed: (execution: Evaluation['protocolExecution']) => {
         runtime.evaluation.protocolExecution = execution;
         if (!terminal(runtime.evaluation.status)) this.publish(runtime);
+        this.rearmEncouragement(runtime);
       },
     };
   }
   /** Routes what the patient said into the engine. The text itself never leaves this method as a command. */
-  private routePatientText(runtime: Runtime, transcriptId: string, text: string, stamp?: Runtime['speechStamp']) {
+  private routePatientText(runtime: Runtime, transcriptId: string, text: string, stamp?: Stamp) {
     const controller = runtime.protocol;
     if (!controller || controller.state.status === 'finished') return;
     runtime.paceAnchor = this.clock.now().getTime(); // the pause before the next question counts from the turn's end
@@ -548,7 +655,7 @@ export class Sessions {
     closer?.('disabled');
     const cut = this.cutPlayback(runtime);
     runtime.inputNonce++;
-    runtime.speechStamp = null;
+    runtime.speechStamps = [];
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     this.setMediaState(id, { captureState: 'ready', playbackState: 'idle' });
     if (cut) this.publish(runtime);
@@ -573,6 +680,7 @@ export class Sessions {
       return;
     Object.assign(e, patch);
     this.publish(runtime);
+    this.rearmEncouragement(runtime);
     // The greeting goes out once, when the media channel is really up; a later reattach only resumes.
     if (patch.captureState === 'on' && runtime.protocol) {
       const status = runtime.protocol.state.status;
@@ -584,6 +692,12 @@ export class Sessions {
   audioDelivered(id: string, turnId: string) {
     const runtime = this.running.get(id);
     runtime?.audioPending.delete(turnId);
+    if (runtime && runtime.encourage.speaking === turnId) {
+      // The drain of a supportive phrase confirms nothing about any question.
+      runtime.encourage.speaking = null;
+      this.rearmEncouragement(runtime);
+      return;
+    }
     if (runtime) runtime.paceAnchor = this.clock.now().getTime();
     runtime?.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: turnId });
   }
@@ -635,6 +749,10 @@ export class Sessions {
   }
   private onInterrupted(runtime: Runtime, event: Extract<AdapterEvent, { type: 'interrupted' }>) {
     if (this.stale(runtime, event.generation)) return false;
+    if (runtime.encourage.speaking === event.turnId) {
+      runtime.encourage.speaking = null;
+      this.rearmEncouragement(runtime);
+    }
     // A cut protocol utterance never drains; the engine must not wait for it.
     runtime.protocol?.dispatch({ type: 'presentation.interrupted', utteranceId: event.turnId });
     const message = this.assistantMessage(runtime, event.turnId);
@@ -650,7 +768,7 @@ export class Sessions {
     runtime.mediaCloser = null;
     this.cutPlayback(runtime);
     runtime.inputNonce++;
-    runtime.speechStamp = null;
+    runtime.speechStamps = [];
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     runtime.evaluation.captureState = capture;
     runtime.evaluation.playbackState = 'idle';
@@ -705,10 +823,10 @@ export class Sessions {
           interactionEpoch: st.interaction.interactionEpoch,
           communicationRevision: st.interaction.communicationRevision,
         };
-        const old = runtime.speechStamp;
-        // Keep the first stamp of a step; a stamp from a step that is gone gives way to the new speech.
+        const old = runtime.speechStamps.at(-1);
+        // Repeated starts inside the same step belong to one turn; a different step opens a new one.
         const same = old && (Object.keys(now) as Array<keyof Stamp>).every((k) => old[k] === now[k]);
-        if (!same) runtime.speechStamp = now;
+        if (!same) runtime.speechStamps = [...runtime.speechStamps, now].slice(-4);
         // The patient takes the floor: a next question still waiting out its pause is never presented over them.
         const waiting = runtime.gap;
         if (waiting) {
@@ -724,7 +842,7 @@ export class Sessions {
       // The turn closed without a usable transcript: waiting resumes, nothing is invented.
       if (!this.stale(runtime, event.generation) && runtime.protocol)
         runtime.protocol.dispatch({ type: 'patient.input_released', promptId: runtime.protocol.focusNodeId() });
-      runtime.speechStamp = null;
+      runtime.speechStamps.shift();
       return;
     } else if (event.type === 'delta') return this.onDelta(runtime, event);
     else if (event.type === 'interrupted') {
@@ -770,8 +888,7 @@ export class Sessions {
         this.store.audit('system', 'session.voice_message', id);
         if (runtime.protocol) {
           runtime.evaluation.assistantState = 'listening';
-          const stamp = runtime.speechStamp;
-          runtime.speechStamp = null;
+          const stamp = runtime.speechStamps.shift();
           this.routePatientText(runtime, event.eventId, event.text, stamp);
         }
       }
@@ -911,6 +1028,7 @@ export class Sessions {
     }
     if (terminal(e.status)) {
       if (runtime.disconnectTimer) clearTimeout(runtime.disconnectTimer);
+      runtime.encourage.timer?.cancel();
       this.running.delete(id);
     }
     return this.get(id);
