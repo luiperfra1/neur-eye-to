@@ -164,7 +164,7 @@ class PipecatEngine:
             raise PipelineBuildError(type(error).__name__) from None
         transport = build_transport(websocket, state)
         gate = LogicalTurnGate(state)
-        if context.scripted:
+        if state.scripted:
             from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
             from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
