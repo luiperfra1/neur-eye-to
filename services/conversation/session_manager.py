@@ -64,7 +64,10 @@ def trusted_context(bundle: Any) -> str:
         return f"{header}\n{SIMULATION_CONTEXT}"
     content = protocol.get("content")
     complete = bool(protocol.get("id")) and isinstance(content, str) and bool(content.strip())
-    return f"{header}\n{CLINICAL_CONTEXT if complete else CLINICAL_BLOCKED_CONTEXT}"
+    if not complete:
+        return f"{header}\n{CLINICAL_BLOCKED_CONTEXT}"
+    # Delimited configuration from the Node bundle; it is data to follow, not an approval by itself.
+    return f"{header}\n{CLINICAL_CONTEXT}\n<protocolo>\n{content.strip()}\n</protocolo>"
 
 
 def build_system(bundle: Any) -> str:
@@ -169,6 +172,7 @@ class SessionManager:
             body.generation,
             system,
             self.settings.max_context_messages,
+            delivery_notes=body.promptBundle.protocol.get("mode") == "simulation",
         )
         return {"ready": True, "generation": body.generation}
 
@@ -189,8 +193,15 @@ class SessionManager:
         s.media = state
         return s, state
 
+    def _close_turn(self, s: Session) -> None:
+        state = s.media
+        if state is not None and state.close_turn is not None:
+            state.close_turn()
+
     def close_media(self, s: Session, state: MediaState) -> None:
         if s.media is state:
+            if state.close_turn is not None:
+                state.close_turn()
             state.closed.set()
             s.media = None
             if s.active is not None and s.active.source == "voice":
@@ -202,6 +213,7 @@ class SessionManager:
         state = s.media
         if state is not None and state.connection_id == body.connectionId:
             state.cancelled = True
+            self._close_turn(s)
             try:
                 await self.engine.cancel()
                 await asyncio.wait_for(state.closed.wait(), self.settings.cancel_timeout_secs)
@@ -258,6 +270,8 @@ class SessionManager:
             if body.action == "interrupt-output":
                 await self._interrupt_output(s)
             else:
+                if body.action == "pause":
+                    self._close_turn(s)  # before the generation barrier rejects the commit
                 async with s.lock:
                     s.generation = body.generation  # the barrier: older turns can no longer commit
                     if body.action in {"pause", "stop"}:

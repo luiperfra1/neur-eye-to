@@ -352,12 +352,12 @@ export class PipecatAdapter implements VoiceConversationAdapter {
       case 'assistant.delta': {
         const nodeAt = Date.now();
         // Only identifiers and times are logged, once per turn: never the text.
-        if (event.seq === 1)
+        if (event.deltaSeq === 1)
           console.info(
             `voice-timing turn=${event.turnId} token=${event.tokenAt} emit=${event.emitAt} node=${nodeAt}`,
           );
         const timing = {
-          ...(event.seq === undefined ? {} : { seq: event.seq }),
+          ...(event.deltaSeq === undefined ? {} : { deltaSeq: event.deltaSeq }),
           ...(event.tokenAt === undefined ? {} : { tokenAt: event.tokenAt }),
           ...(event.emitAt === undefined ? {} : { emitAt: event.emitAt }),
         };
@@ -412,7 +412,8 @@ export class PipecatAdapter implements VoiceConversationAdapter {
     sink?.closed(reason);
   }
   get detachPending() {
-    return this.pendingDetach !== null;
+    // A live socket owns its connection id; only a closed one with an unconfirmed release is pending.
+    return this.pendingDetach !== null && this.socket === null;
   }
   /** Closes locally at once, then waits for the service to confirm the connection is gone. */
   async detachMedia() {

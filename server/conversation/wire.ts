@@ -53,7 +53,7 @@ export const internalEvent = z.discriminatedUnion('type', [
       turnId: opaqueId,
       text: z.string().max(2000),
       // Timing metadata (identifiers and epoch milliseconds, never content).
-      seq: z.number().int().min(0).max(1_000_000).optional(),
+      deltaSeq: z.number().int().min(0).max(1_000_000).optional(),
       tokenAt: z.number().int().min(0).optional(),
       emitAt: z.number().int().min(0).optional(),
     })
@@ -113,7 +113,7 @@ export type PublicMessage =
       generation: number;
       turnId: string;
       text: string;
-      seq?: number;
+      deltaSeq?: number;
       tokenAt?: number;
       emitAt?: number;
       nodeAt: number;

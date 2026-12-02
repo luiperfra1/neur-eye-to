@@ -72,6 +72,7 @@ OUTBOUND_TYPES = frozenset(
         "assistant.final",
         "assistant.state",
         "assistant.delta",
+        "assistant.interrupted",
         "playback.begin",
         "playback.end",
         "playback.clear",

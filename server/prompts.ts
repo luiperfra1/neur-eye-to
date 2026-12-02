@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { z } from 'zod';
 import type { Patient, Scale } from '../shared/domain';
 
-export const promptVersion = '1.0.0';
+export const promptVersion = '1.1.0';
 const root = resolve(import.meta.dirname, '..');
 const schema = z
   .object({

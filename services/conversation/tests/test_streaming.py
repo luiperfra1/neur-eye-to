@@ -43,7 +43,7 @@ def test_deltas_arrive_before_the_slow_audio_ends():
         assert order[:end].count("assistant.delta") == 3
         assert order.index("assistant.final") < end  # the text is confirmed while audio still plays
         deltas = [f[1] for f in frames if f[0] == "msg" and f[1]["type"] == "assistant.delta"]
-        assert [d["seq"] for d in deltas] == [1, 2, 3]
+        assert [d["deltaSeq"] for d in deltas] == [1, 2, 3]
         assert all(d["tokenAt"] <= d["emitAt"] for d in deltas)
         assert "".join(d["text"] for d in deltas) == "Primera frase. Segunda frase. Tercera frase."
         # Timings carry identifiers and times, never content.
@@ -68,7 +68,7 @@ def test_partial_interruption_keeps_text_and_next_turn_has_no_duplicates():
         with c.websocket_connect(url(), headers=H) as ws:
             open_session(c, frames, ws)
             turn(c, "r1", "T1", "uno")
-            read_until(ws, is_msg("assistant.delta", turnId="T1", seq=2), frames)
+            read_until(ws, is_msg("assistant.delta", turnId="T1", deltaSeq=2), frames)
             ack = post(c, "/controls", {"requestId": "i1", "generation": 1, "action": "interrupt-output"})
             assert ack.status_code == 200
             assert read_until(ws, is_msg("assistant.interrupted", turnId="T1"), frames)

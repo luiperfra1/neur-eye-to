@@ -142,6 +142,21 @@ class AssistantBridge(_Emitter):
         self._text: list[str] = []
         self._turn: str | None = None
         self._seq = 0
+        state.close_turn = self.close_turn
+
+    def close_turn(self) -> None:
+        """Idempotent, synchronous: keep the text produced so far and how it was delivered.
+
+        Called by the manager BEFORE a pause/detach changes the generation, because after that the
+        context no longer accepts commits. Late tokens find no turn and are dropped."""
+        turn, partial = self._turn, "".join(self._text).strip()
+        if turn and partial and turn == self._context.active_turn_id:
+            self._context.commit(turn, partial, RESPONSE_INTERRUPTED)
+        elif turn:
+            self._context.abandon(turn)
+        self._reset()
+        for earlier in self._state.interrupt_audio():
+            self._context.mark_interrupted(earlier, AUDIO_INTERRUPTED)
 
     def _reset(self) -> None:
         self._filter.reset()
@@ -177,7 +192,7 @@ class AssistantBridge(_Emitter):
             self._state.record(self._turn, "llm_token", self._seq, received)
             emitted = self._state.record(self._turn, "delta_emit", self._seq)
             await self._emit_now(
-                "assistant.delta", turnId=self._turn, text=clean, seq=self._seq, tokenAt=received, emitAt=emitted
+                "assistant.delta", turnId=self._turn, text=clean, deltaSeq=self._seq, tokenAt=received, emitAt=emitted
             )
             frame = LLMTextFrame(clean)
         elif isinstance(frame, LLMFullResponseEndFrame) and self._turn:

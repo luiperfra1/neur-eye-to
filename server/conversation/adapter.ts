@@ -40,7 +40,7 @@ export type MediaEvent =
       generation: number;
       turnId: string;
       text: string;
-      seq?: number;
+      deltaSeq?: number;
       tokenAt?: number;
       emitAt?: number;
       nodeAt: number;

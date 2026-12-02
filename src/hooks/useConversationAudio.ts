@@ -34,6 +34,8 @@ const messages: Record<string, string> = {
   MEDIA_UNAVAILABLE: 'El servicio de voz no está disponible ahora mismo. La voz no se ha activado.',
   SERVICE_DISCONNECTED: 'Se ha perdido la conexión con el servicio de voz.',
   MEDIA_BUSY: 'La voz ya está activa en otra pestaña o ventana.',
+  TEARDOWN_UNCONFIRMED:
+    'El micrófono está apagado, pero el servicio de voz no ha confirmado el cierre. Vuelve a activar la voz para reintentar el cierre.',
   PROTOCOL: 'El canal de voz ha enviado datos no válidos y se ha cerrado.',
 };
 const describe = (code: string) => messages[code] ?? `El canal de voz se ha detenido (${code}).`;
@@ -98,8 +100,18 @@ export function useConversationAudio(
     ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
     if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) ws.close(1000);
   };
+  // True while the service has not confirmed it released the last connection (capture is already off).
+  const unconfirmed = useRef(false);
   const disableRemote = () =>
-    api(`/evaluations/${evaluationId}/media`, 'POST', { action: 'disable' }).catch(() => {});
+    api(`/evaluations/${evaluationId}/media`, 'POST', { action: 'disable' }).then(
+      () => {
+        unconfirmed.current = false;
+      },
+      () => {
+        unconfirmed.current = true;
+        if (mounted.current) setIssue({ code: 'TEARDOWN_UNCONFIRMED', message: describe('TEARDOWN_UNCONFIRMED') });
+      },
+    );
 
   /**
    * Local cleanup is synchronous and complete before any HTTP. `remote` asks the server to detach
@@ -256,7 +268,7 @@ export function useConversationAudio(
               performance.mark('voice.delta', {
                 detail: {
                   turnId,
-                  seq: message.seq,
+                  deltaSeq: message.deltaSeq,
                   tokenAt: message.tokenAt,
                   emitAt: message.emitAt,
                   nodeAt: message.nodeAt,
@@ -287,6 +299,11 @@ export function useConversationAudio(
     // Double clicks and StrictMode re-entries never open a second microphone or socket.
     if (current.current || !supported) return;
     setIssue(null);
+    if (unconfirmed.current) {
+      // The same disable request retries the release of the previous connection only.
+      await disableRemote();
+      if (unconfirmed.current) return;
+    }
     const run: Run = {
       cancelled: false,
       released: false,

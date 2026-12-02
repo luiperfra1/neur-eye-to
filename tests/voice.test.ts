@@ -513,24 +513,24 @@ test('streaming: one stable message per turn, final confirms it, interruptions a
 
     // Turn A: two deltas, then a partial interruption.
     send({ type: 'patient.transcript', eventId: 'a:patient', turnId: 'a', text: 'hola' });
-    send({ type: 'assistant.delta', turnId: 'a', text: 'Uno, ', seq: 1, tokenAt: 1, emitAt: 2 });
-    send({ type: 'assistant.delta', turnId: 'a', text: 'dos', seq: 2, tokenAt: 3, emitAt: 4 });
+    send({ type: 'assistant.delta', turnId: 'a', text: 'Uno, ', deltaSeq: 1, tokenAt: 1, emitAt: 2 });
+    send({ type: 'assistant.delta', turnId: 'a', text: 'dos', deltaSeq: 2, tokenAt: 3, emitAt: 4 });
     await until(() => true);
     await wait(150);
     let m = (await messages()).filter((x) => x.role === 'assistant');
     assert.deepEqual(m.map((x) => [x.turnId, x.text, x.status]), [['a', 'Uno, dos', 'streaming']]);
     send({ type: 'assistant.interrupted', turnId: 'a', textComplete: false });
-    send({ type: 'assistant.delta', turnId: 'a', text: ' tres', seq: 3 }); // late: must not grow
+    send({ type: 'assistant.delta', turnId: 'a', text: ' tres', deltaSeq: 3 }); // late: must not grow
     await wait(150);
     m = (await messages()).filter((x) => x.role === 'assistant');
     assert.deepEqual(m.map((x) => [x.text, x.status]), [['Uno, dos', 'interrupted']]);
 
     // Turn B: final confirms the same message; a later audio interruption keeps the full text.
     send({ type: 'patient.transcript', eventId: 'b:patient', turnId: 'b', text: 'otra' });
-    send({ type: 'assistant.delta', turnId: 'b', text: 'Hola', seq: 1 });
+    send({ type: 'assistant.delta', turnId: 'b', text: 'Hola', deltaSeq: 1 });
     send({ type: 'assistant.final', eventId: 'b:assistant', turnId: 'b', text: 'Hola mundo.' });
     send({ type: 'assistant.interrupted', turnId: 'b', textComplete: true });
-    send({ type: 'assistant.delta', turnId: 'a', text: 'zombi', seq: 9 }); // old turn
+    send({ type: 'assistant.delta', turnId: 'a', text: 'zombi', deltaSeq: 9 }); // old turn
     send({ type: 'playback.clear', generation });
     await wait(200);
     m = (await messages()).filter((x) => x.role === 'assistant');
@@ -538,6 +538,88 @@ test('streaming: one stable message per turn, final confirms it, interruptions a
       m.map((x) => [x.turnId, x.text, x.status, Boolean(x.audioInterrupted)]),
       [['a', 'Uno, dos', 'interrupted', false], ['b', 'Hola mundo.', 'complete', true]],
     );
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('review-fast: the public seq stays strictly increasing whatever deltaSeq a turn reports', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    const generation = await enable(t);
+    const ws = t.ws();
+    const seqs: number[] = [];
+    const deltas: number[] = [];
+    ws.on('message', (d, bin) => {
+      if (bin) return;
+      const m = JSON.parse(d.toString());
+      seqs.push(m.seq);
+      if (m.type === 'assistant.delta') deltas.push(m.deltaSeq);
+    });
+    assert.equal(await outcome(ws), 'open');
+    await until(() => py.sockets.length > 0);
+    const send = (e: object) => py.sockets[0]!.send(JSON.stringify({ version: 1, generation, ...e }));
+    send({ type: 'patient.transcript', eventId: 'a:patient', turnId: 'a', text: 'hola' });
+    send({ type: 'playback.clear', generation });
+    send({ type: 'assistant.delta', turnId: 'a', text: 'x', deltaSeq: 1 });
+    send({ type: 'assistant.delta', turnId: 'a', text: 'y', deltaSeq: 2 });
+    send({ type: 'playback.begin', turnId: 'a', utteranceId: 'u1' });
+    send({ type: 'assistant.final', eventId: 'a:assistant', turnId: 'a', text: 'xy' });
+    send({ type: 'patient.transcript', eventId: 'b:patient', turnId: 'b', text: 'otra' });
+    send({ type: 'assistant.delta', turnId: 'b', text: 'z', deltaSeq: 1 });
+    await until(() => deltas.length === 3);
+    assert.deepEqual(deltas, [1, 2, 1]);
+    assert.ok(seqs.every((s, i) => i === 0 || s > seqs[i - 1]!), `seqs ${seqs}`);
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('review-fast: a second enable gets 409 and never detaches the live connection', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    await enable(t);
+    const ws = t.ws();
+    assert.equal(await outcome(ws), 'open');
+    await until(() => py.sockets.length > 0);
+    const enableAgain = () => t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' });
+    assert.equal((await enableAgain()).status, 409);
+    const [x, y] = await Promise.all([enableAgain(), enableAgain()]);
+    assert.deepEqual([x.status, y.status], [409, 409]);
+    assert.equal(ws.readyState, WebSocket.OPEN);
+    assert.equal(py.calls.filter((c) => c.path.endsWith('/media/detach')).length, 0);
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('review-fast: the 200th message can complete from streaming; the next new one is refused', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    const generation = await enable(t);
+    const ws = t.ws();
+    assert.equal(await outcome(ws), 'open');
+    await until(() => py.sockets.length > 0);
+    const send = (e: object) => py.sockets[0]!.send(JSON.stringify({ version: 1, generation, ...e }));
+    for (let i = 0; i < 199; i++)
+      send({ type: 'patient.transcript', eventId: `p${i}:patient`, turnId: `p${i}`, text: `m${i}` });
+    const count = async () => (await (await t.request(`/evaluations/${t.evaluation.id}`)).json()).messages.length;
+    await until(() => (t.sessions.get(t.evaluation.id) as any).messages.length === 199, 8000);
+    send({ type: 'assistant.delta', turnId: 'p198', text: 'Hola' });
+    await until(() => (t.sessions.get(t.evaluation.id) as any).messages.length === 200);
+    send({ type: 'assistant.final', eventId: 'p198:assistant', turnId: 'p198', text: 'Hola mundo.' });
+    await until(() => (t.sessions.get(t.evaluation.id) as any).messages[199].status === 'complete');
+    const e = t.sessions.get(t.evaluation.id) as any;
+    assert.equal(e.status, 'active');
+    assert.equal(await count(), 200);
+    send({ type: 'patient.transcript', eventId: 'extra:patient', turnId: 'extra', text: 'otro' });
+    await until(() => (t.sessions.get(t.evaluation.id) as any).status === 'error');
   } finally {
     await t.close();
     py.close();

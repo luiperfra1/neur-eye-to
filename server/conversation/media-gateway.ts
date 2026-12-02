@@ -90,7 +90,7 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
     let unbind = () => {};
     const send = (message: PublicMessage) => {
       if (ws.readyState === WebSocket.OPEN)
-        ws.send(JSON.stringify({ version: 1, evaluationId: id, seq: seq++, ...message }));
+        ws.send(JSON.stringify({ ...message, version: 1, evaluationId: id, seq: seq++ }));
     };
     const timer = setInterval(() => {
       if (!auth.sessionActive(authHash)) return shutdown('SESSION_EXPIRED', true);

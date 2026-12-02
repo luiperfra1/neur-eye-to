@@ -58,7 +58,9 @@ class Replay:
 class Conversation:
     """Immutable system prompt + confirmed (user, assistant) pairs. Trimming drops whole old pairs."""
 
-    def __init__(self, system: str, max_messages: int) -> None:
+    def __init__(self, system: str, max_messages: int, delivery_notes: bool = False) -> None:
+        # Technical delivery notes are a demonstration aid: they are never added outside simulation.
+        self._notes = delivery_notes
         self._system = system
         self._max = max_messages
         self.turns: list[DialogTurn] = []
@@ -73,7 +75,7 @@ class Conversation:
         messages: list[dict[str, str]] = [{"role": "system", "content": self._system}]
         for turn in self.turns[-keep:]:
             messages.append({"role": "user", "content": turn.user})
-            note = DELIVERY_NOTES.get(turn.delivery)
+            note = DELIVERY_NOTES.get(turn.delivery) if self._notes else None
             messages.append({"role": "assistant", "content": f"{turn.assistant}\n{note}" if note else turn.assistant})
         if candidate is not None:
             messages.append({"role": "user", "content": candidate})
@@ -85,10 +87,12 @@ class Conversation:
 
 
 class Session:
-    def __init__(self, evaluation_id: str, generation: int, system: str, max_messages: int) -> None:
+    def __init__(
+        self, evaluation_id: str, generation: int, system: str, max_messages: int, delivery_notes: bool = False
+    ) -> None:
         self.evaluation_id = evaluation_id
         self.generation = generation
-        self.conversation = Conversation(system, max_messages)
+        self.conversation = Conversation(system, max_messages, delivery_notes)
         self.active: ActiveTurn | None = None
         self.turn_results: dict[str, Replay] = {}
         self.control_results: dict[str, Replay] = {}

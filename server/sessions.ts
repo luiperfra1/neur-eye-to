@@ -334,8 +334,6 @@ export class Sessions {
         !this.firstSeen(runtime, `${event.generation ?? 0}:${event.type}:${event.eventId}`)
       )
         return;
-      if (runtime.evaluation.messages.length >= 200)
-        return this.onEvent(id, { type: 'error', code: 'MESSAGE_LIMIT' });
       if (typeof event.text !== 'string' || event.text.length > 8000)
         return this.onEvent(id, { type: 'error', code: 'INVALID_RESPONSE' });
       if (event.type === 'patient-transcript' && !event.text.trim()) return;
@@ -348,6 +346,9 @@ export class Sessions {
         existing.text = event.text;
         existing.status = 'complete';
       } else {
+        // The limit applies to inserting a message, never to completing one that already exists.
+        if (runtime.evaluation.messages.length >= 200)
+          return this.onEvent(id, { type: 'error', code: 'MESSAGE_LIMIT' });
         runtime.evaluation.messages.push({
           id: randomUUID(),
           role: patient ? 'patient' : 'assistant',
