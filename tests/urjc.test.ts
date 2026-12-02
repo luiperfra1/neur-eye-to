@@ -545,10 +545,6 @@ test('urjc-fast: R1 verbal outcomes of physical steps reach the engine through t
     v.say('No puedo levantar las sillas');
     await tick();
     assert.ok(v.logged('1.1.b03'));
-    v.say('Listo');
-    await tick();
-    assert.equal(v.state().execution.mainTaskId, '2.1', 'a spoken confirmation resolves the physical step');
-    assert.equal(v.state().execution.completions.at(-1)?.kind, 'patient_reported');
     await v.goTo('1.3');
     v.say('¿Dónde pongo las cucharas?');
     await tick();
@@ -557,6 +553,11 @@ test('urjc-fast: R1 verbal outcomes of physical steps reach the engine through t
     v.say('No encuentro los platos');
     await tick();
     assert.ok(v.logged('3.1.b02'));
+    await v.goTo('4.1');
+    v.say('Listo');
+    await tick();
+    assert.equal(v.state().execution.motorStatus, 'completed', 'a spoken confirmation resolves the physical step');
+    assert.equal(v.state().execution.completions.at(-1)?.kind, 'patient_reported');
   } finally {
     v.store.close();
   }
