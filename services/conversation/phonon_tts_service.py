@@ -39,6 +39,7 @@ class PhononTTSService(TTSService):
         sample_rate: int = 24000,
         cancel_timeout_secs: float = 2.5,
         on_unhealthy: Callable[[], None] | None = None,
+        voice_name: str | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(
@@ -54,10 +55,14 @@ class PhononTTSService(TTSService):
         )
         # The loaded ptts.TTS is injected so reconnections never reload the model.
         self._engine = engine
-        voices = engine.voices
-        if not 0 <= voice_index < len(voices):
-            raise ValueError("voice_index is out of range")
-        self._voice = voices[voice_index]
+        if voice_name:
+            # Phonon resolves a catalog voice by name (any case, accents optional) and fetches only that one.
+            self._voice = voice_name
+        else:
+            voices = engine.voices
+            if not 0 <= voice_index < len(voices):
+                raise ValueError("voice_index is out of range")
+            self._voice = voices[voice_index]
         self._target_sr = sample_rate
         self._cancel_timeout = cancel_timeout_secs
         self.unhealthy = False

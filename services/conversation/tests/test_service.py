@@ -175,3 +175,8 @@ async def test_tts_cancellation_stops_producer():
     tts = PhononTTSService(FakeTTS("long"))
     await collect(tts, limit=3)
     assert FakeStream.exited and not tts.unhealthy
+
+
+def test_phonon_voice_is_selected_by_name():
+    tts = PhononTTSService(FakeTTS("ok"), 0, voice_name="Alicia")
+    assert tts._voice == "Alicia"

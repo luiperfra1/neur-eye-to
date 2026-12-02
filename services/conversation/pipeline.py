@@ -101,7 +101,12 @@ class RealProviders:
 
         s = self.settings
         return PhononTTSService(
-            self._tts_engine, s.phonon_voice_index, 24000, s.tts_cancel_timeout_secs, on_unhealthy=on_unhealthy
+            self._tts_engine,
+            s.phonon_voice_index,
+            24000,
+            s.tts_cancel_timeout_secs,
+            on_unhealthy=on_unhealthy,
+            voice_name=s.phonon_voice or None,
         )
 
     def vad(self) -> Any:
