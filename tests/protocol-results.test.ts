@@ -32,3 +32,14 @@ test('result: partial walkthrough lists reached and unreached tasks, with no sco
   assert.equal(r.protocol.definitionHash, L.hash);
   assert.doesNotThrow(() => JSON.parse(JSON.stringify(r)));
 });
+
+test('result: a node that was jumped over and later completed is not also listed as skipped', () => {
+  const s = run([{ type: 'start' }, { type: 'therapist.next' }]);
+  const first = s.visitedMainTasks[0]!;
+  s.skipped.push({ nodeId: first.taskId, visitId: 'earlier-visit', cause: 'branch_jump:x' });
+  s.completions.push({ taskId: first.taskId, visitId: first.visitId, kind: 'manual_simulation', source: 'manual_simulation', inputTurnId: null, interactionEpoch: 0, at: 't' } as never);
+  const r = buildProtocolResult(L, s, 'partial', 't');
+  const rows = r.tasks.filter((t) => t.nodeId === first.taskId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.status, 'completed');
+});

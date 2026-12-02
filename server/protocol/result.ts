@@ -1,7 +1,8 @@
 import type { ProtocolExecution, ProtocolResult, TaskResult, TaskResultStatus } from '../../shared/protocol';
 import type { LoadedDefinition } from './definition';
 
-const ANSWER_LOGS = new Set(['answer', 'clarify', 'silence', 'timeout']);
+// Log kinds equal the branch trigger. Repetitions, silences and stops are not outcomes.
+const OUTCOME_LOGS = new Set(['answer', 'complete', 'observation']);
 
 /**
  * Pure summary of what the structured execution recorded. No model, no free text from the patient and no
@@ -23,7 +24,10 @@ export function buildProtocolResult(
   for (const v of ex.visitedMainTasks) touch(v.taskId, v.visitId);
   for (const l of ex.log) touch(l.nodeId, l.visitId);
   for (const o of ex.omissions) touch(o.questionId, o.visitId);
-  for (const s of ex.skipped) touch(s.nodeId, s.visitId);
+  // A skip is recorded under the visit that jumped over the node. It only shows as its own row when the
+  // node was never actually reached: otherwise the real visit (completed, answered…) is the truth.
+  const reached = new Set([...rows.values()].map((r) => r.nodeId));
+  for (const s of ex.skipped) if (!reached.has(s.nodeId)) touch(s.nodeId, s.visitId);
   for (const x of ex.exposures) touch(x.nodeId, x.visitId);
 
   const tasks: TaskResult[] = [...rows.values()].map(({ nodeId, visitId }) => {
@@ -32,13 +36,13 @@ export function buildProtocolResult(
     const omitted = ex.omissions.some((o) => o.questionId === nodeId && o.visitId === visitId);
     const skipped = ex.skipped.find((s) => s.nodeId === nodeId && s.visitId === visitId);
     const done = [...ex.completions].reverse().find((c) => c.taskId === nodeId && c.visitId === visitId);
-    const taken = [...logs].reverse().find((l) => l.code && ANSWER_LOGS.has(l.kind));
+    const taken = [...logs].reverse().find((l) => l.code && OUTCOME_LOGS.has(l.kind) && node.branches.some((b) => b.id === l.code));
     const branch = taken ? node.branches.find((b) => b.id === taken.code) : undefined;
     const withdrawn = logs.some((l) => l.kind === 'withdrawal');
     let status: TaskResultStatus;
     if (omitted) status = 'omitted_communication';
     else if (done) status = 'completed';
-    else if (branch && node.type === 'motor') status = 'completed';
+    else if (branch?.trigger === 'complete') status = 'completed';
     else if (branch) status = 'answered';
     else if (skipped) status = skipped.cause === 'manual_skip' ? 'skipped_manual' : 'skipped_branch';
     else if (withdrawn) status = 'withdrawn';

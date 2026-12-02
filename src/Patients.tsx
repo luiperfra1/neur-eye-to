@@ -668,7 +668,7 @@ export function StartEvaluation({
         </strong>
         <p>
           {voiceMode
-            ? 'Prueba técnica de texto y voz. El micrófono solo se activa cuando lo pides dentro de la sesión; no se generarán puntuaciones.'
+            ? 'El micrófono se activa en todo momento dentro de la sesión.'
             : 'Prueba el intercambio de mensajes y los controles de sesión. No se capturará audio ni se generarán puntuaciones.'}
         </p>
       </div>
