@@ -15,6 +15,7 @@ import {
 import type { Evaluation, Patient, Settings as SettingsData, User } from '../shared/domain';
 import { terminal } from '../shared/domain';
 import { api, ApiError, navigate } from './api';
+import { VOICE_STOP_EVENT } from './hooks/useConversationAudio';
 import { Avatar, Brand, Button, Empty } from './components';
 import { AuthScreen } from './Auth';
 import { Dashboard } from './Dashboard';
@@ -125,8 +126,12 @@ export default function App() {
     }
   }
   async function logout() {
+    // Microphone, sockets and playback close locally before the server is asked to end the session.
+    const pending: Promise<void>[] = [];
+    window.dispatchEvent(new CustomEvent(VOICE_STOP_EVENT, { detail: { pending } }));
     setBusy(true);
     try {
+      await Promise.allSettled(pending);
       await api('/auth/logout', 'POST', {});
       setAuth({ configured: true, user: null });
       setData(null);

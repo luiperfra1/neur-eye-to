@@ -10,6 +10,7 @@ export type ConversationConfig = {
   controlTimeoutMs: number;
   turnTimeoutMs: number;
   mediaLeaseTtlMs: number;
+  mediaReadyTimeoutMs: number;
 };
 export const mockConfig: ConversationConfig = {
   mode: 'mock',
@@ -20,6 +21,7 @@ export const mockConfig: ConversationConfig = {
   controlTimeoutMs: 5000,
   turnTimeoutMs: 45000,
   mediaLeaseTtlMs: 30000,
+  mediaReadyTimeoutMs: 30000,
 };
 
 function positive(env: NodeJS.ProcessEnv, name: string, fallback: number) {
@@ -51,6 +53,7 @@ export function loadConversationConfig(env: NodeJS.ProcessEnv = process.env): Co
     controlTimeoutMs: positive(env, 'CONVERSATION_CONTROL_TIMEOUT_MS', 5000),
     turnTimeoutMs: positive(env, 'CONVERSATION_TURN_TIMEOUT_MS', 45000),
     mediaLeaseTtlMs: positive(env, 'CONVERSATION_MEDIA_LEASE_TTL_MS', 30000),
+    mediaReadyTimeoutMs: positive(env, 'CONVERSATION_MEDIA_READY_TIMEOUT_MS', 30000),
   };
   if (mode === 'mock') return { ...mockConfig, ...timeouts };
   const token = env.CONVERSATION_INTERNAL_TOKEN ?? '';

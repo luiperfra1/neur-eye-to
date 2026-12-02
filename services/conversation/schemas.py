@@ -56,3 +56,19 @@ class DrainedMessage(Strict):
     generation: int
     type: Literal["playback.drained"]
     utteranceId: str = Field(pattern=OPAQUE_ID)
+
+
+# Python -> Node events on the private WebSocket. Must match `internalEvent` in server/conversation/wire.ts.
+OUTBOUND_TYPES = frozenset(
+    {
+        "media.ready",
+        "patient.transcript",
+        "assistant.final",
+        "assistant.state",
+        "assistant.delta",
+        "playback.begin",
+        "playback.end",
+        "playback.clear",
+        "service.error",
+    }
+)

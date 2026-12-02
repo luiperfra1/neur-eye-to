@@ -13,7 +13,8 @@
     "test": "tsx --test tests/*.test.ts",
     "check": "tsc --noEmit",
     "purge": "tsx scripts/purge.ts",
-    "test:e2e": "npm run build && playwright test"
+    "test:e2e": "npm run build && playwright test",
+    "test:e2e:voice": "playwright test -c playwright.voice.config.ts"
   },
   "dependencies": {
     "express": "^5.1.0",

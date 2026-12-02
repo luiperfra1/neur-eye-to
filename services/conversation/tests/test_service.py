@@ -10,27 +10,12 @@ from config import ConfigError, Settings, load_settings
 from phonon_tts_service import PhononTTSService, TTSCancelTimeout
 from session_state import MediaState
 from think_filter import ThinkFilter
+from tests.fakes import FakeEngine
 
 TOKEN = "t" * 40
 SECRET_PHRASE = "frase-secreta-del-paciente"
 EID = "11111111-1111-1111-1111-111111111111"
 H = {"Authorization": f"Bearer {TOKEN}"}
-
-
-class FakeEngine:
-    def __init__(self):
-        self.calls, self.cancelled = [], 0
-
-    async def prepare(self): ...
-
-    async def complete(self, messages):
-        self.calls.append(messages)
-        return "respuesta"
-
-    async def run_pipeline(self, websocket, state, history): ...
-
-    async def cancel(self):
-        self.cancelled += 1
 
 
 def bundle():

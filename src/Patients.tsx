@@ -27,6 +27,7 @@ import {
   type Settings,
 } from '../shared/domain';
 import { api, navigate, formatDate } from './api';
+import { useCapabilities } from './hooks/useCapabilities';
 import { Avatar, Button, Empty, EvaluationRows, Modal, PageTitle } from './components';
 
 const difficultyNames = {
@@ -601,6 +602,7 @@ export function StartEvaluation({
   const [storeTranscript, setStoreTranscript] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const voiceMode = useCapabilities()?.voiceAvailable === true;
   async function start() {
     setBusy(true);
     try {
@@ -638,10 +640,13 @@ export function StartEvaluation({
         </select>
       </label>
       <div className="info-box">
-        <strong>Asistente simulado · Sin escala clínica</strong>
+        <strong>
+          {voiceMode ? 'Asistente conversacional' : 'Asistente simulado'} · Sin escala clínica
+        </strong>
         <p>
-          Prueba el intercambio de mensajes y los controles de sesión. No se capturará audio ni se
-          generarán puntuaciones.
+          {voiceMode
+            ? 'Prueba técnica de texto y voz. El micrófono solo se activa cuando lo pides dentro de la sesión; no se generarán puntuaciones.'
+            : 'Prueba el intercambio de mensajes y los controles de sesión. No se capturará audio ni se generarán puntuaciones.'}
         </p>
       </div>
       <label className="check-option">

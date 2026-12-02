@@ -24,7 +24,10 @@ import {
   type Evaluation,
   type Patient,
 } from '../shared/domain';
-import { api, duration, formatDate, navigate } from './api';
+import { api, duration, formatDate, navigate, publicUrl } from './api';
+import { useConversationAudio } from './hooks/useConversationAudio';
+import { useCapabilities } from './hooks/useCapabilities';
+import { VoiceControls } from './components/VoiceControls';
 import { Avatar, Badge, Button, Empty, EvaluationRows, Modal, PageTitle } from './components';
 
 const stateLabels: Record<AssistantState, string> = {
@@ -311,6 +314,14 @@ export function ActiveEvaluation({
     null,
   );
   const lastUpdate = useRef(Date.now());
+  const capabilities = useCapabilities();
+  const voice = useConversationAudio(id, {
+    onFatal: ({ pause }) => {
+      if (pause) void control('pause');
+    },
+  });
+  const voiceMode =
+    capabilities?.voiceAvailable === true && evaluation?.conversationMode === 'pipecat';
   const conversationEnd = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let alive = true;
@@ -327,7 +338,7 @@ export function ActiveEvaluation({
       .catch((e) => {
         if (alive) setError(e.message);
       });
-    const source = new EventSource(`/api/evaluations/${id}/events`);
+    const source = new EventSource(publicUrl(`api/evaluations/${id}/events`));
     source.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data) as Evaluation;
@@ -335,7 +346,7 @@ export function ActiveEvaluation({
         setConnected(true);
         if (terminal(data.status)) {
           source.close();
-          void refresh();
+          void refresh().catch(() => {});
         }
       } catch {
         setError('No se pudo interpretar un evento de la sesión.');
@@ -351,6 +362,16 @@ export function ActiveEvaluation({
       clearInterval(tick);
     };
   }, [id, refresh]);
+  const voiceStopLocal = voice.stopLocal;
+  const stoppedByState =
+    !evaluation ||
+    evaluation.status !== 'active' ||
+    evaluation.assistantState === 'disconnected' ||
+    !connected;
+  useEffect(() => {
+    // Without an active session and its control channel the microphone must not stay open.
+    if (stoppedByState) voiceStopLocal();
+  }, [stoppedByState, voiceStopLocal]);
   useEffect(() => {
     const container = conversationEnd.current?.parentElement;
     if (container) container.scrollTop = container.scrollHeight;
@@ -365,6 +386,7 @@ export function ActiveEvaluation({
     return () => observer.disconnect();
   }, [evaluation?.id]);
   async function control(action: string) {
+    voice.stopLocal();
     setBusy(true);
     setError('');
     try {
@@ -418,6 +440,13 @@ export function ActiveEvaluation({
       : 0);
   const canSend = connected && !busy && evaluation.status === 'active' && state === 'listening';
   const attention = evaluation.status === 'error' || state === 'disconnected';
+  const assistantName = voiceMode ? 'Asistente conversacional' : 'Asistente simulado';
+  const partial =
+    voiceMode &&
+    voice.partial &&
+    !evaluation.messages.some((m) => m.role === 'assistant' && m.turnId === voice.partial?.turnId)
+      ? voice.partial
+      : null;
   return (
     <>
       <button className="back-link" onClick={() => navigate(`/patients/${evaluation.patientId}`)}>
@@ -431,7 +460,7 @@ export function ActiveEvaluation({
       >
         <span className="simulation-tag">
           <BrainCircuit size={17} />
-          Asistente simulado
+          {assistantName}
         </span>
         <Badge status={evaluation.status} />
       </PageTitle>
@@ -480,7 +509,11 @@ export function ActiveEvaluation({
             </div>
             <div>
               <h2>Asistente NEUR-EYE TOS</h2>
-              <p>Modo demostración · Interacción por texto</p>
+              <p>
+                {voiceMode
+                  ? 'Prototipo de investigación · Texto y voz bajo supervisión'
+                  : 'Modo demostración · Interacción por texto'}
+              </p>
             </div>
             <span
               className={`connection-indicator ${connected ? 'online' : ''}`}
@@ -505,7 +538,7 @@ export function ActiveEvaluation({
                 </span>
                 <div>
                   <strong>
-                    {m.role === 'assistant' ? 'Asistente simulado' : (patient?.alias ?? 'Paciente')}
+                    {m.role === 'assistant' ? assistantName : (patient?.alias ?? 'Paciente')}
                   </strong>
                   <div className="bubble">{m.text}</div>
                   <time>
@@ -518,8 +551,22 @@ export function ActiveEvaluation({
                 </div>
               </div>
             ))}
+            {partial ? (
+              <div className="message assistant voice-partial" data-testid="assistant-partial">
+                <span className="message-avatar">
+                  <BrainCircuit size={18} />
+                </span>
+                <div>
+                  <strong>{assistantName}</strong>
+                  <div className="bubble">{partial.text}</div>
+                </div>
+              </div>
+            ) : null}
             {['processing', 'speaking'].includes(state) ? (
-              <div className="typing-indicator" aria-label="Preparando respuesta simulada">
+              <div
+                className="typing-indicator"
+                aria-label={voiceMode ? 'Preparando respuesta' : 'Preparando respuesta simulada'}
+              >
                 <span />
                 <span />
                 <span />
@@ -543,6 +590,20 @@ export function ActiveEvaluation({
               Sesión en pausa. El asistente está detenido.
             </div>
           ) : null}
+          {voiceMode ? (
+            <VoiceControls
+              status={voice.status}
+              issue={voice.issue}
+              playing={voice.playing}
+              audioBlocked={voice.audioBlocked}
+              supported={voice.supported}
+              disabled={busy || attention || !connected || evaluation.status !== 'active'}
+              disabledReason="La voz solo se puede activar con la sesión en curso."
+              onStart={() => void voice.start()}
+              onStop={voice.stop}
+              onResumeAudio={voice.resumeAudio}
+            />
+          ) : null}
           <form className="message-form" onSubmit={send}>
             <label className="sr-only" htmlFor="patient-message">
               Mensaje del paciente
@@ -564,7 +625,9 @@ export function ActiveEvaluation({
             </Button>
           </form>
           <p className="conversation-footnote">
-            Sin micrófono ni grabación. «Escuchando» y «Hablando» representan estados simulados.
+            {voiceMode
+              ? 'Prototipo de investigación sin protocolo clínico ni puntuación. El micrófono solo funciona mientras la voz está activada y puedes escribir en cualquier momento.'
+              : 'Sin micrófono ni grabación. «Escuchando» y «Hablando» representan estados simulados.'}
           </p>
         </section>
         <aside className="session-monitor">
@@ -587,11 +650,15 @@ export function ActiveEvaluation({
             </span>
             <p>
               {state === 'listening'
-                ? 'Listo para recibir texto'
+                ? voiceMode
+                  ? 'Listo para recibir texto o voz'
+                  : 'Listo para recibir texto'
                 : state === 'processing'
                   ? 'Preparando respuesta técnica'
                   : state === 'speaking'
-                    ? 'Mostrando respuesta simulada'
+                    ? voiceMode
+                      ? 'Respondiendo al paciente'
+                      : 'Mostrando respuesta simulada'
                     : 'Interacción detenida'}
             </p>
           </section>

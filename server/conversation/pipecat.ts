@@ -33,6 +33,8 @@ export class PipecatAdapter implements VoiceConversationAdapter {
   private stopAcked = false;
   private paused = false;
   private init: Promise<void> | null = null;
+  private initState: 'idle' | 'pending' | 'ok' | 'failed' = 'idle';
+  private initAbort: AbortController | null = null;
   private turn: AbortController | null = null;
   private socket: WebSocket | null = null;
   private sink: MediaSink | null = null;
@@ -85,6 +87,9 @@ export class PipecatAdapter implements VoiceConversationAdapter {
     this.evaluationId = context.session.id;
     this.generation = 1;
     const generation = this.generation;
+    const abort = new AbortController();
+    this.initAbort = abort;
+    this.initState = 'pending';
     this.init = this.call(
       'POST',
       '',
@@ -96,8 +101,23 @@ export class PipecatAdapter implements VoiceConversationAdapter {
       },
       sessionCreated,
       this.config.initTimeoutMs,
-    ).then(() => undefined);
-    await this.init;
+      abort.signal,
+    ).then(
+      () => {
+        this.initState = 'ok';
+      },
+      (error) => {
+        this.initState = 'failed';
+        throw error;
+      },
+    );
+    try {
+      await this.init;
+    } catch (error) {
+      // An initialization cancelled by stop() is not a failure of the evaluation.
+      if (abort.signal.aborted) return;
+      throw error;
+    }
     if (this.stopped || this.paused) return;
     emit({ type: 'state', state: 'listening' });
   }
@@ -122,6 +142,8 @@ export class PipecatAdapter implements VoiceConversationAdapter {
       if (controller.signal.aborted || generation !== this.generation) return;
       if (result.turnId !== turnId || result.generation !== generation)
         throw new ConversationError('INVALID_RESPONSE');
+      // With media attached the answer arrives later as assistant.final over the private socket.
+      if ('accepted' in result) return;
       this.emit({
         type: 'message',
         text: result.text,
@@ -138,14 +160,22 @@ export class PipecatAdapter implements VoiceConversationAdapter {
     }
   }
 
-  private async settleInit() {
-    if (!this.init) return;
-    await Promise.race([
-      this.init.catch(() => {}),
-      new Promise((resolve) => setTimeout(resolve, this.config.controlTimeoutMs).unref()),
-    ]);
+  // Waits for the creation request to finish (bounded) and reports whether the session really exists.
+  private async settleInit(): Promise<boolean> {
+    if (this.init) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        this.init.catch(() => {}),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, this.config.controlTimeoutMs);
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+    return this.initState === 'ok';
   }
   private async control(action: Action) {
+    if (action === 'stop') this.initAbort?.abort();
     await this.settleInit();
     const requestId = randomUUID();
     const generation = this.generation;
@@ -161,7 +191,11 @@ export class PipecatAdapter implements VoiceConversationAdapter {
         throw new ConversationError('CONTROL_NOT_ACKNOWLEDGED');
     } catch (error) {
       // Nothing to clean up if the service never created (or already dropped) the session.
-      if (action === 'stop' && error instanceof ConversationError && error.code === 'CONTINUITY_LOST')
+      if (
+        action === 'stop' &&
+        error instanceof ConversationError &&
+        error.code === 'CONTINUITY_LOST'
+      )
         return;
       throw error;
     }
@@ -201,11 +235,15 @@ export class PipecatAdapter implements VoiceConversationAdapter {
   }
 
   async attachMedia(sink: MediaSink) {
-    if (this.stopped || this.paused || this.socket) throw new ConversationError('MEDIA_UNAVAILABLE');
-    await this.settleInit();
+    if (this.stopped || this.paused || this.socket)
+      throw new ConversationError('MEDIA_UNAVAILABLE');
+    // Media is only allowed on a session the service confirmed; a timeout is not a permission.
+    if (!(await this.settleInit()) || this.stopped || this.paused || this.socket)
+      throw new ConversationError('MEDIA_UNAVAILABLE');
     const generation = this.generation;
+    const connectionId = randomUUID();
     const socket = new WebSocket(
-      `${this.config.serviceUrl.replace(/^http/, 'ws')}/internal/sessions/${this.evaluationId}/audio?generation=${generation}`,
+      `${this.config.serviceUrl.replace(/^http/, 'ws')}/internal/sessions/${this.evaluationId}/audio?generation=${generation}&connectionId=${connectionId}`,
       {
         headers: { Authorization: `Bearer ${this.config.token}` },
         handshakeTimeout: this.config.connectTimeoutMs,
@@ -215,31 +253,37 @@ export class PipecatAdapter implements VoiceConversationAdapter {
     );
     this.socket = socket;
     this.sink = sink;
-    try {
-      await new Promise<void>((resolve, reject) => {
-        socket.once('open', resolve);
-        socket.once('error', () => reject(new ConversationError('SERVICE_UNAVAILABLE')));
-        socket.once('unexpected-response', () => reject(new ConversationError('MEDIA_REJECTED')));
-        socket.once('close', () => reject(new ConversationError('SERVICE_UNAVAILABLE')));
-      });
-    } catch (error) {
-      if (this.socket === socket) {
-        this.socket = null;
-        this.sink = null;
-      }
-      socket.terminate();
-      throw error;
-    }
-    if (this.socket !== socket || this.generation !== generation) {
-      socket.terminate();
-      throw new ConversationError('MEDIA_UNAVAILABLE');
-    }
+    let ready = false;
+    let settle: { resolve: () => void; reject: (error: ConversationError) => void };
+    const handshake = new Promise<void>((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    // Listeners exist before anything can arrive: no message is lost between open and ready.
     socket.on('message', (data, isBinary) => {
       if (this.socket !== socket) return;
+      if (!ready) {
+        let event: InternalEvent | null = null;
+        try {
+          event = isBinary ? null : internalEvent.parse(JSON.parse(data.toString()));
+        } catch {
+          event = null;
+        }
+        if (event?.type === 'media.ready') {
+          if (event.generation === generation && event.connectionId === connectionId) {
+            ready = true;
+            settle.resolve();
+          } else settle.reject(new ConversationError('INVALID_RESPONSE'));
+        } else if (event?.type === 'service.error')
+          settle.reject(new ConversationError(event.code));
+        else settle.reject(new ConversationError('INVALID_RESPONSE'));
+        return;
+      }
       if (isBinary) return this.sink?.audio(Buffer.from(data as Buffer));
       this.dispatch(data.toString());
     });
+    socket.on('unexpected-response', () => settle.reject(new ConversationError('MEDIA_REJECTED')));
     const lost = () => {
+      if (!ready) return settle.reject(new ConversationError('SERVICE_UNAVAILABLE'));
       if (this.socket !== socket) return;
       this.socket = null;
       this.sink?.closed('SERVICE_DISCONNECTED');
@@ -248,6 +292,28 @@ export class PipecatAdapter implements VoiceConversationAdapter {
     };
     socket.on('close', lost);
     socket.on('error', lost);
+    const timer = setTimeout(
+      () => settle.reject(new ConversationError('SERVICE_TIMEOUT')),
+      this.config.mediaReadyTimeoutMs,
+    );
+    try {
+      await handshake;
+    } catch (error) {
+      if (this.socket === socket) {
+        this.socket = null;
+        this.sink = null;
+      }
+      socket.removeAllListeners('message');
+      socket.on('error', () => {});
+      socket.terminate();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (this.socket !== socket || this.generation !== generation) {
+      socket.terminate();
+      throw new ConversationError('MEDIA_UNAVAILABLE');
+    }
   }
   private dispatch(raw: string) {
     let event: InternalEvent;
@@ -285,6 +351,8 @@ export class PipecatAdapter implements VoiceConversationAdapter {
       case 'service.error':
         this.emit({ type: 'error', code: event.code });
         break;
+      case 'media.ready':
+        break; // private: consumed by the handshake, never forwarded
       default:
         this.sink?.event(event);
     }

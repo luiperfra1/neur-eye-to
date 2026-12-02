@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
+import time
+from collections import OrderedDict
 from typing import Any
 
 from loguru import logger
 
 from config import Settings
-from pipeline import Engine
+from context import ActiveTurn, DialogTurn, Replay, Session, SessionContext, Tombstone, remember
+from pipeline import Engine, EngineStopError, NotSupportedError
 from schemas import Control, CreateSession, Turn
 from session_state import MediaState
+
+TOMBSTONE_TTL_SECS = 300.0
+MAX_TOMBSTONES = 64
 
 
 class ServiceError(Exception):
@@ -20,25 +28,17 @@ class ServiceError(Exception):
         self.code = code
 
 
-def build_history(bundle: Any) -> list[dict[str, str]]:
+def build_system(bundle: Any) -> str:
     """Prompt comes only from the Node bundle: instructions plus authorized context."""
     parts = [module.content for module in bundle.instructions]
     ctx = bundle.authorizedContext
     if ctx.difficulties or ctx.adaptations:
         parts.append("Contexto autorizado:\n" + "\n".join(ctx.difficulties + ctx.adaptations))
-    return [{"role": "system", "content": "\n\n".join(parts)}]
+    return "\n\n".join(parts)
 
 
-class Session:
-    def __init__(self, evaluation_id: str, generation: int, history: list[dict[str, str]]) -> None:
-        self.evaluation_id = evaluation_id
-        self.generation = generation
-        self.history = history
-        self.acks: dict[str, dict[str, Any]] = {}
-        self.stopped = False
-        self.paused = False
-        self.media: MediaState | None = None
-        self.lock = asyncio.Lock()
+def _fingerprint(*parts: Any) -> str:
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
 
 
 class SessionManager:
@@ -46,11 +46,66 @@ class SessionManager:
         self.settings = settings
         self.engine = engine
         self.session: Session | None = None
-        self.ready = False
+        self.tombstones: OrderedDict[str, Tombstone] = OrderedDict()
+        self.unhealthy = False
+        self._prepared = False
+        engine.on_unhealthy = self.mark_unhealthy
+
+    @property
+    def ready(self) -> bool:
+        return self._prepared and not self.unhealthy and not self.engine.unhealthy
+
+    def mark_unhealthy(self) -> None:
+        # Never reset: a stuck synthesizer thread cannot be reclaimed, the process must be restarted.
+        self.unhealthy = True
 
     async def prepare(self) -> None:
         await self.engine.prepare()
-        self.ready = True
+        self._prepared = True
+
+    async def shutdown(self) -> None:
+        s = self.session
+        if s is not None:
+            s.stopped = True
+            s.paused = True
+            try:
+                await self._halt(s)
+            except ServiceError:
+                logger.error("shutdown could not confirm the voice pipeline stopped")
+            self._wipe(s)
+            self.session = None
+        self.tombstones.clear()
+
+    # --- tombstones -------------------------------------------------------------------------
+
+    def _tombstone(self, evaluation_id: str) -> Tombstone | None:
+        now = time.monotonic()
+        for key in [k for k, t in self.tombstones.items() if t.expires <= now]:
+            del self.tombstones[key]
+        return self.tombstones.get(evaluation_id)
+
+    def _bury(self, evaluation_id: str, body: Control, ack: dict[str, Any]) -> None:
+        self.tombstones[evaluation_id] = Tombstone(
+            body.requestId,
+            body.generation,
+            body.action,
+            _fingerprint(body.action, body.generation),
+            ack,
+            time.monotonic() + TOMBSTONE_TTL_SECS,
+        )
+        self.tombstones.move_to_end(evaluation_id)
+        while len(self.tombstones) > MAX_TOMBSTONES:
+            self.tombstones.popitem(last=False)
+
+    @staticmethod
+    def _wipe(s: Session) -> None:
+        s.conversation.clear()
+        s.turn_results.clear()
+        s.control_results.clear()
+        s.active = None
+        s.media = None
+
+    # --- lookup -----------------------------------------------------------------------------
 
     def get(self, evaluation_id: str) -> Session:
         s = self.session
@@ -61,56 +116,219 @@ class SessionManager:
     async def create(self, body: CreateSession) -> dict[str, Any]:
         if not self.ready:
             raise ServiceError(503, "NOT_READY")
+        if self._tombstone(body.evaluationId):
+            raise ServiceError(409, "CONTINUITY_LOST")  # a closed evaluation is never silently recreated
         current = self.session
-        if current and current.evaluation_id != body.evaluationId and not current.stopped:
+        if current and current.evaluation_id != body.evaluationId:
             raise ServiceError(409, "BUSY")
-        if current and current.evaluation_id == body.evaluationId:
+        if current:
             return {"ready": True, "generation": current.generation}
-        self.session = Session(body.evaluationId, body.generation, build_history(body.promptBundle))
+        self.session = Session(
+            body.evaluationId,
+            body.generation,
+            build_system(body.promptBundle),
+            self.settings.max_context_messages,
+        )
         return {"ready": True, "generation": body.generation}
 
+    # --- media ------------------------------------------------------------------------------
+
+    def open_media(self, evaluation_id: str, generation: int, connection_id: str) -> tuple[Session, MediaState]:
+        s = self.session
+        if not self.ready:
+            raise ServiceError(503, "NOT_READY")
+        if s is None or s.evaluation_id != evaluation_id or s.stopped:
+            raise ServiceError(404, "CONTINUITY_LOST")
+        if generation != s.generation or s.paused:
+            raise ServiceError(409, "STALE_GENERATION")
+        if s.media is not None or (s.active is not None and s.active.source == "rest"):
+            raise ServiceError(409, "BUSY")
+        state = MediaState(evaluation_id, generation, connection_id)
+        state.on_heard = SessionContext(s, generation).mark_heard
+        s.media = state
+        return s, state
+
+    def close_media(self, s: Session, state: MediaState) -> None:
+        if s.media is state:
+            s.media = None
+            if s.active is not None and s.active.source == "voice":
+                s.active = None  # a turn whose pipeline is gone can never be completed
+
+    # --- controls ---------------------------------------------------------------------------
+
+    async def _halt(self, s: Session) -> None:
+        """Cancel the text inference and the voice pipeline and PROVE both stopped, or fail."""
+        active, s.active = s.active, None
+        if active and active.task is not None and not active.task.done():
+            active.cancelled = True
+            active.task.cancel()
+            done, _ = await asyncio.wait({active.task}, timeout=self.settings.cancel_timeout_secs)
+            if not done:
+                self.mark_unhealthy()
+                raise ServiceError(503, "CANCEL_FAILED")
+        try:
+            await self.engine.cancel()
+        except EngineStopError:
+            self.mark_unhealthy()
+            raise ServiceError(503, "CANCEL_FAILED") from None
+
+    @staticmethod
+    def _replay(store: dict[str, Replay], key: str, fingerprint: str, generation: int) -> dict[str, Any] | None:
+        cached = store.get(key)
+        if cached is None:
+            return None
+        if cached.fingerprint != fingerprint:
+            raise ServiceError(409, "IDEMPOTENCY_CONFLICT")
+        if cached.result["generation"] != generation:
+            raise ServiceError(409, "STALE_GENERATION")  # an old epoch is never replayed as current
+        return cached.result
+
     async def control(self, evaluation_id: str, body: Control) -> dict[str, Any]:
-        s = self.get(evaluation_id)
-        async with s.lock:
-            if body.requestId in s.acks:
-                return s.acks[body.requestId]
-            if body.generation < s.generation:
+        fp = _fingerprint(body.action, body.generation)
+        s = self.session
+        if s is None or s.evaluation_id != evaluation_id:
+            return self._control_without_session(evaluation_id, body, fp)
+        async with s.control_lock:
+            replay = self._replay(s.control_results, body.requestId, fp, s.generation)
+            if replay is not None:
+                return replay
+            if s.stopped:
+                raise ServiceError(409, "NOT_ACTIVE")
+            if body.generation < s.generation or (
+                body.action == "interrupt-output" and body.generation != s.generation
+            ):
                 raise ServiceError(409, "STALE_GENERATION")
-            if body.action != "interrupt-output":
-                s.generation = body.generation
-            if body.action in {"pause", "stop"}:
-                s.paused = True
-                s.stopped = body.action == "stop"
-                await self.engine.cancel()
-            elif body.action == "resume":
-                s.paused = False
+            if body.action == "interrupt-output":
+                await self._interrupt_output(s)
+            else:
+                async with s.lock:
+                    s.generation = body.generation  # the barrier: older turns can no longer commit
+                    if body.action in {"pause", "stop"}:
+                        s.paused = True
+                        s.stopped = body.action == "stop"
+                    else:
+                        s.paused = False
+                if body.action in {"pause", "stop"}:
+                    await self._halt(s)
             ack = {"requestId": body.requestId, "generation": s.generation, "action": body.action, "ack": True}
-            s.acks[body.requestId] = ack
+            if body.action == "stop":
+                self._bury(evaluation_id, body, ack)
+                self._wipe(s)
+                self.session = None
+            else:
+                remember(s.control_results, body.requestId, Replay(fp, ack))
             return ack
+
+    def _control_without_session(self, evaluation_id: str, body: Control, fp: str) -> dict[str, Any]:
+        tomb = self._tombstone(evaluation_id)
+        if tomb is not None:
+            if tomb.request_id != body.requestId:
+                raise ServiceError(404, "CONTINUITY_LOST")
+            if tomb.fingerprint != fp:
+                raise ServiceError(409, "IDEMPOTENCY_CONFLICT")
+            return tomb.ack
+        if body.action == "stop":
+            # Stop before create (cancelled initialization): remembered so a late create is refused.
+            ack = {"requestId": body.requestId, "generation": body.generation, "action": "stop", "ack": True}
+            self._bury(evaluation_id, body, ack)
+            return ack
+        raise ServiceError(404, "CONTINUITY_LOST")
+
+    async def _interrupt_output(self, s: Session) -> None:
+        if s.paused:
+            raise ServiceError(409, "NOT_ACTIVE")
+        active = s.active
+        text_turn = active is not None and active.task is not None
+        if active and active.task is not None and not active.task.done():
+            active.cancelled = True
+            active.task.cancel()
+            done, _ = await asyncio.wait({active.task}, timeout=self.settings.cancel_timeout_secs)
+            if not done:
+                self.mark_unhealthy()
+                raise ServiceError(503, "CANCEL_FAILED")
+            s.active = None
+        if s.media is None:
+            if not text_turn:
+                raise ServiceError(409, "NOT_ACTIVE")  # nothing is producing output
+            return
+        try:
+            await self.engine.interrupt_output(s.media)
+        except NotSupportedError:
+            raise ServiceError(409, "NOT_SUPPORTED") from None
+        except EngineStopError:
+            raise ServiceError(503, "INTERRUPT_NOT_CONFIRMED") from None
+
+    # --- turns ------------------------------------------------------------------------------
 
     async def turn(self, evaluation_id: str, body: Turn) -> dict[str, Any]:
         s = self.get(evaluation_id)
-        if s.stopped or s.paused:
-            raise ServiceError(409, "NOT_ACTIVE")
-        if body.generation != s.generation:
-            raise ServiceError(409, "STALE_GENERATION")
+        fp = _fingerprint(body.turnId, body.generation, body.text)
         async with s.lock:
-            if body.requestId in s.acks:
-                return s.acks[body.requestId]
-            s.history.append({"role": "user", "content": body.text})
-            try:
-                text = await self.engine.complete(s.history[-self.settings.max_context_messages :])
-            except Exception as error:
-                s.history.pop()
-                logger.error("LLM failed: {}", type(error).__name__)
-                raise ServiceError(502, "LLM_FAILED") from None
-            if not text:
-                s.history.pop()
-                raise ServiceError(502, "EMPTY_RESPONSE")
-            if body.generation != s.generation or s.paused:
-                s.history.pop()  # superseded while generating: never confirmed
+            replay = self._replay(s.turn_results, body.requestId, fp, s.generation)
+            if replay is not None:
+                return replay
+            if s.stopped or s.paused:
+                raise ServiceError(409, "NOT_ACTIVE")
+            if body.generation != s.generation:
                 raise ServiceError(409, "STALE_GENERATION")
-            s.history.append({"role": "assistant", "content": text})
-            result = {"requestId": body.requestId, "turnId": body.turnId, "generation": s.generation, "text": text}
-            s.acks[body.requestId] = result
+            if s.active is not None:
+                raise ServiceError(409, "TURN_IN_PROGRESS")
+            via_media = s.media is not None
+            active = ActiveTurn(body.turnId, body.requestId, s.generation, body.text, "voice" if via_media else "rest")
+            s.active = active
+            if not via_media:
+                messages = s.conversation.view(body.text)
+                active.task = asyncio.create_task(self.engine.complete(messages))
+        # The lock is released before any waiting: a control can always cancel the inference.
+        if via_media:
+            return await self._queue_text(s, active, fp)
+        return await self._await_inference(s, active, fp)
+
+    async def _queue_text(self, s: Session, active: ActiveTurn, fp: str) -> dict[str, Any]:
+        try:
+            await self.engine.submit_text(active.user_text, active.turn_id)
+        except Exception:
+            if s.active is active:
+                s.active = None
+            raise ServiceError(409, "MEDIA_NOT_READY") from None
+        result = {
+            "requestId": active.request_id,
+            "turnId": active.turn_id,
+            "generation": active.generation,
+            "accepted": True,
+        }
+        remember(s.turn_results, active.request_id, Replay(fp, result))
+        return result
+
+    async def _await_inference(self, s: Session, active: ActiveTurn, fp: str) -> dict[str, Any]:
+        task = active.task
+        assert task is not None
+        try:
+            text = await task
+        except asyncio.CancelledError:
+            if s.active is active:
+                s.active = None
+            if active.cancelled:
+                raise ServiceError(409, "STALE_GENERATION") from None
+            raise
+        except Exception as error:
+            if s.active is active:
+                s.active = None
+            logger.error("LLM failed: {}", type(error).__name__)
+            raise ServiceError(502, "LLM_FAILED") from None
+        async with s.lock:
+            # Commit by identity: only if this very turn still owns the slot in the same epoch.
+            if s.active is not active or active.generation != s.generation or s.paused or s.stopped:
+                raise ServiceError(409, "STALE_GENERATION")
+            s.active = None
+            if not text:
+                raise ServiceError(502, "EMPTY_RESPONSE")
+            s.conversation.turns.append(DialogTurn(active.turn_id, active.user_text, text, heard=True))
+            result = {
+                "requestId": active.request_id,
+                "turnId": active.turn_id,
+                "generation": active.generation,
+                "text": text,
+            }
+            remember(s.turn_results, active.request_id, Replay(fp, result))
             return result

@@ -113,6 +113,7 @@ npm.cmd audit
 # Una vez por equipo, para las pruebas de navegador:
 npx.cmd playwright install chromium
 npm.cmd run test:e2e
+npm.cmd run test:e2e:voice   # voz con micrófono falso, servicio Python simulado y prefijo /ocupacional/
 ```
 
 Las pruebas usan bases temporales separadas y exclusivamente datos ficticios. No emplean ni modifican `data/neur-eye-to.sqlite`. [Informe de verificación](docs/verification.md).
@@ -122,6 +123,12 @@ Las pruebas usan bases temporales separadas y exclusivamente datos ficticios. No
 Implementa `ConversationAdapter` en un nuevo módulo de `server/conversation/` e inyéctalo con la factoría de `Sessions`. Mantén `MockAdapter` para desarrollo. El contrato recibe instrucciones de sistema separadas de contexto estructurado y mensajes del paciente. Implementa cancelación efectiva, cierre de audio/red, eventos tipados y reconexión supervisada. No basta con cambiar el prompt.
 
 La integración real y el modo clínico permanecen deliberadamente deshabilitados. Lee la [guía de integración](docs/conversation-integration.md), los [prompts](docs/prompts.md) y la [guía de escalas](docs/scales.md) antes de conectarlos.
+
+## Voz en la interfaz y prefijo `/ocupacional/`
+
+- El micrófono solo se solicita al pulsar «Activar voz» (nunca al cargar la página). Captura en un AudioWorklet con remuestreo continuo a PCM16 mono 16 kHz (tramas de 640 bytes) y reproduce PCM16 24 kHz con cola programada. «Detener voz» no pausa la evaluación; pausar, finalizar, cancelar o cerrar sesión liberan micrófono, contextos y sockets primero en local. El texto escrito sigue disponible si falla el audio.
+- Bajo el prefijo público compila con `PUBLIC_BASE_PATH=/ocupacional/ npm run build` (por defecto `/`) y define `PUBLIC_ORIGIN`, `STATIC_DIR` si el build está fuera de `dist` y `PUBLIC_BASE_PATH` en el servidor. Todas las URL (API, SSE, WebSocket, worklet, imagen) se derivan de `publicUrl` en `src/api.ts`. La cookie es `neur_eye_tos_session` con `Path=/ocupacional`. Ejemplo de Nginx: [docs/nginx-ocupacional.example.conf](docs/nginx-ocupacional.example.conf).
+- En producción o con `PUBLIC_ORIGIN` el alta inicial por HTTP está desactivada (404); crea el primer usuario con `NEUR_EYE_ADMIN_PASSWORD=… npx tsx scripts/bootstrap-admin.ts <usuario> "<nombre>"`.
 
 ## Documentación y límites
 

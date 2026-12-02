@@ -1,3 +1,11 @@
+const basePath = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** Every browser request (API, SSE, WebSocket, worklet) goes through here so the public prefix is applied once. */
+export const publicUrl = (path: string) => basePath + path.replace(/^\/+/, '');
+export const publicWebSocketUrl = (path: string) => {
+  const url = new URL(publicUrl(path), window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.href;
+};
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -9,7 +17,7 @@ export class ApiError extends Error {
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    res = await fetch(publicUrl(`api${path}`), {
       method,
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-Neur-Eye': '1' },

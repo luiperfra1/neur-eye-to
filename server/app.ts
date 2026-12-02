@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { AppError, patientInput, terminal, type User } from '../shared/domain';
 import { Store } from './database';
 import { Sessions } from './sessions';
-import { Auth, credentials } from './auth';
+import { Auth, credentials, cookiePath } from './auth';
 import { loadScales } from './prompts';
 import { loadConversationConfig, type ConversationConfig } from './conversation/config';
 import { MockAdapter } from './conversation/mock';
@@ -19,6 +19,12 @@ export type AppOptions = {
   conversation?: ConversationConfig;
   /** Test seam: replaces the adapter built from the conversation mode. */
   adapterFactory?: AdapterFactory;
+  /** Exact external origin (https://host). Enables WSS/CSP and strict origin checks behind a proxy. */
+  publicOrigin?: string;
+  /** Public prefix kept by the proxy for the browser (the proxy strips it before Node). */
+  basePath?: string;
+  /** Local first-run endpoint. Off by default in production or behind a public origin. */
+  bootstrapEnabled?: boolean;
 };
 export function createApp(store: Store, options: AppOptions = {}) {
   const app = express();
@@ -28,8 +34,14 @@ export function createApp(store: Store, options: AppOptions = {}) {
     (config.mode === 'pipecat' ? () => new PipecatAdapter(config) : () => new MockAdapter());
   const sessions = new Sessions(store, factory, config.mode);
   const leases = new MediaLeases(config.mediaLeaseTtlMs);
-  const auth = new Auth(store, options.secure ?? false);
+  const publicOrigin = options.publicOrigin || undefined;
+  const bootstrapEnabled =
+    options.bootstrapEnabled ?? !(process.env.NODE_ENV === 'production' || publicOrigin);
+  const auth = new Auth(store, options.secure ?? false, cookiePath(options.basePath));
   app.disable('x-powered-by');
+  // Only a loopback proxy (Nginx on the same host) may set forwarded protocol and address.
+  if (publicOrigin) app.set('trust proxy', 'loopback');
+  const socketOrigin = publicOrigin ? publicOrigin.replace(/^http/, 'ws') : null;
   app.use(
     helmet({
       contentSecurityPolicy: options.dev
@@ -40,7 +52,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
               scriptSrc: ["'self'"],
               styleSrc: ["'self'", "'unsafe-inline'"],
               imgSrc: ["'self'", 'data:'],
-              connectSrc: ["'self'"],
+              connectSrc: socketOrigin ? ["'self'", socketOrigin] : ["'self'"],
               objectSrc: ["'none'"],
               frameAncestors: ["'none'"],
               upgradeInsecureRequests: null,
@@ -63,7 +75,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
       if (req.get('X-Neur-Eye') !== '1' || !req.is('application/json'))
         return next(new AppError(403, 'Solicitud no autorizada.'));
       const origin = req.get('origin');
-      if (origin && origin !== `${req.protocol}://${req.get('host')}`)
+      if (origin && origin !== (publicOrigin ?? `${req.protocol}://${req.get('host')}`))
         return next(new AppError(403, 'Origen no autorizado.'));
     }
     next();
@@ -77,6 +89,8 @@ export function createApp(store: Store, options: AppOptions = {}) {
     res.json({ configured: store.userCount() > 0, user: auth.user(req) }),
   );
   app.post('/api/auth/bootstrap', (req, res) => {
+    if (!bootstrapEnabled)
+      throw new AppError(404, 'La configuración inicial se realiza de forma administrativa local.');
     const ip = req.socket.remoteAddress;
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip ?? ''))
       throw new AppError(403, 'La configuración inicial requiere acceso local.');

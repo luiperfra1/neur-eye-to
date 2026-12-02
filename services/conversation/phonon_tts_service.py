@@ -1,11 +1,11 @@
-"""Phonon TTS adapted from the donor (MIT) with real cancellation and producer error propagation."""
+"""Phonon TTS adapted from the donor (MIT): cooperative cancellation, producer error propagation, fail-closed on a stuck producer."""
 
 from __future__ import annotations
 
 import asyncio
 import re
 import threading
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 import numpy as np
@@ -34,10 +34,13 @@ class PhononTTSService(TTSService):
         engine: Any,
         voice_index: int = 0,
         sample_rate: int = 24000,
-        cancel_timeout_secs: float = 5.0,
+        cancel_timeout_secs: float = 2.5,
+        on_unhealthy: Callable[[], None] | None = None,
         **kwargs: Any,
     ) -> None:
-        super().__init__(sample_rate=sample_rate, **kwargs)
+        super().__init__(
+            sample_rate=sample_rate, push_start_frame=True, push_stop_frames=True, **kwargs
+        )
         # The loaded ptts.TTS is injected so reconnections never reload the model.
         self._engine = engine
         voices = engine.voices
@@ -47,6 +50,7 @@ class PhononTTSService(TTSService):
         self._target_sr = sample_rate
         self._cancel_timeout = cancel_timeout_secs
         self.unhealthy = False
+        self._on_unhealthy = on_unhealthy
 
     def can_generate_metrics(self) -> bool:
         return True
@@ -62,6 +66,7 @@ class PhononTTSService(TTSService):
         queue: asyncio.Queue[Any] = asyncio.Queue()
         slots = threading.Semaphore(MAX_QUEUED_CHUNKS)
         stop = threading.Event()
+        finished = asyncio.Event()
         failure: list[BaseException] = []
 
         def post(item: Any) -> None:
@@ -86,8 +91,13 @@ class PhononTTSService(TTSService):
                 failure.append(error)
             finally:
                 post(_END)
+                try:
+                    loop.call_soon_threadsafe(finished.set)
+                except RuntimeError:
+                    pass
 
-        producer = loop.run_in_executor(None, produce)
+        # A daemon thread: a synthesizer stuck in native code must not keep the process from exiting.
+        threading.Thread(target=produce, name="phonon-producer", daemon=True).start()
         await self.start_ttfb_metrics()
         first = True
         try:
@@ -100,7 +110,7 @@ class PhononTTSService(TTSService):
                 if first:
                     await self.stop_ttfb_metrics()
                     first = False
-                # The base class resamples frames that carry the provider's real rate.
+                # The output transport resamples frames that carry the provider's real rate.
                 yield TTSAudioRawFrame(
                     audio=audio, sample_rate=sample_rate, num_channels=1, context_id=context_id
                 )
@@ -110,10 +120,10 @@ class PhononTTSService(TTSService):
         finally:
             stop.set()
             try:
-                await asyncio.wait_for(asyncio.shield(producer), self._cancel_timeout)
+                await asyncio.wait_for(finished.wait(), self._cancel_timeout)
             except asyncio.TimeoutError:
                 self.unhealthy = True
                 logger.error("TTS producer did not stop within {}s", self._cancel_timeout)
+                if self._on_unhealthy:
+                    self._on_unhealthy()
                 raise TTSCancelTimeout from None
-            except Exception:
-                pass

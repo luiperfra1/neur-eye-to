@@ -46,6 +46,8 @@ npm.cmd run test:e2e
 npm.cmd audit
 ```
 
+`npm run test:e2e:voice` compila dos builds (raíz y `/ocupacional/`), levanta un servicio privado falso con el contrato de `wire.ts`, un proxy inverso de prueba que quita el prefijo (con un sitio raíz centinela que falla si recibe una llamada de TOS) y Chromium con micrófono falso (`--use-file-for-fake-audio-capture`, tono sintético no clínico). Cubre activación, recepción, reproducción, final por SSE sin duplicados, barge-in, pausa, cierre de sesión, permiso denegado, parada antes del permiso, doble clic, desmontaje, cookie con prefijo y 390/768/1440 px. No prueba micrófono ni altavoz físicos, el servicio Python real ni Nginx real.
+
 Las pruebas de navegador crean una cuenta ficticia únicamente en una base temporal, sirven el build en `127.0.0.1:4311` y generan capturas/informe. No introducen credenciales por defecto en la aplicación. La CI privada ejecuta los mismos checks en Ubuntu/Node 24; el resultado remoto debe consultarse en GitHub Actions.
 
 ## Límites de la evidencia

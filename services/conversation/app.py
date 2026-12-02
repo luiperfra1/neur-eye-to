@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hmac
+import json
+import re
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -11,10 +13,10 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from config import Settings, load_settings
-from pipeline import Engine, PipecatEngine
-from schemas import Control, CreateSession, Turn
+from context import SessionContext
+from pipeline import Engine, PipecatEngine, PipelineBuildError
+from schemas import OPAQUE_ID, Control, CreateSession, Turn
 from session_manager import ServiceError, SessionManager
-from session_state import MediaState
 
 
 def _authorized(header: str | None, token: str) -> bool:
@@ -34,7 +36,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
                 await manager.prepare()
             except Exception as error:
                 logger.error("startup failed: {}", type(error).__name__)
-        yield
+        try:
+            yield
+        finally:
+            await manager.shutdown()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.manager = manager
@@ -73,29 +78,36 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
         return await manager.turn(evaluation_id, body)
 
     @app.websocket("/internal/sessions/{evaluation_id}/audio")
-    async def audio(websocket: WebSocket, evaluation_id: str, generation: int = -1) -> None:
+    async def audio(websocket: WebSocket, evaluation_id: str, generation: int = -1, connectionId: str = "") -> None:
         # Everything is validated before accept(): a rejected handshake gets no audio path.
         if not _authorized(websocket.headers.get("authorization"), settings.token):
             await websocket.close(code=4401)
             return
-        session = manager.session
-        if session is None or session.evaluation_id != evaluation_id or session.stopped:
-            await websocket.close(code=4404)
+        if not re.fullmatch(OPAQUE_ID, connectionId):
+            await websocket.close(code=4400)
             return
-        if generation != session.generation or session.paused:
-            await websocket.close(code=4409)
-            return
-        if session.media is not None:
-            await websocket.close(code=4409)
+        try:
+            session, state = manager.open_media(evaluation_id, generation, connectionId)
+        except ServiceError as error:
+            await websocket.close(code=4000 + error.status)
             return
         await websocket.accept()
-        state = MediaState(evaluation_id, generation)
-        session.media = state
+        failure: str | None = None
         try:
-            await manager.engine.run_pipeline(websocket, state, list(session.history))
+            await manager.engine.run_pipeline(websocket, state, SessionContext(session, generation))
+        except PipelineBuildError:
+            failure = "PIPELINE_BUILD_FAILED"
         except Exception as error:
             logger.error("pipeline ended: {}", type(error).__name__)
+            failure = "TTS_UNHEALTHY" if str(error) == "TTS_UNHEALTHY" else "PIPELINE_FAILED"
         finally:
-            session.media = None
+            manager.close_media(session, state)
+        if failure:
+            # Node must learn why the channel closes; a bare close would leave the session "listening".
+            try:
+                await websocket.send_text(json.dumps(state.message("service.error", code=failure)))
+                await websocket.close(code=1011)
+            except Exception:
+                logger.warning("could not deliver service.error: client already gone")
 
     return app

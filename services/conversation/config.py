@@ -24,8 +24,12 @@ class Settings:
     phonon_voice_index: int = 0
     vad_stop_secs: float = 0.8
     max_context_messages: int = 40
-    tts_cancel_timeout_secs: float = 5.0
+    tts_cancel_timeout_secs: float = 2.5
+    cancel_timeout_secs: float = 4.0  # total budget of a control; Node waits 5 s
+    ready_timeout_secs: float = 20.0
     turn_timeout_secs: float = 40.0
+    # Declared, not verified against the real endpoint/model yet (see docs/conversation-integration.md).
+    reasoning_effort: str = "none"
 
 
 def _int(env: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:

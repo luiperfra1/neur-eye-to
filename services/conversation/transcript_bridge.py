@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
+    DataFrame,
     ErrorFrame,
     Frame,
     InterruptionFrame,
+    LLMContextFrame,
     LLMFullResponseEndFrame,
     LLMFullResponseStartFrame,
     LLMTextFrame,
@@ -18,10 +21,27 @@ from pipecat.frames.frames import (
     TTSStartedFrame,
     TTSStoppedFrame,
 )
+from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
+from context import SessionContext
 from session_state import MediaState
 from think_filter import ThinkFilter
+
+
+@dataclass
+class TextTurnFrame(DataFrame):
+    """Written patient input accepted over REST while the media channel is open."""
+
+    text: str = ""
+    turn_id: str = ""
+
+
+@dataclass
+class ControlInterruptionFrame(InterruptionFrame):
+    """Interruption requested by `interrupt-output`; the writer confirms it by nonce once `clear` is sent."""
+
+    nonce: str = field(default="")
 
 
 class _Emitter(FrameProcessor):
@@ -31,9 +51,7 @@ class _Emitter(FrameProcessor):
 
     async def _emit(self, kind: str, **fields: Any) -> None:
         # Sent downstream so it reaches the transport in order with the audio.
-        await self.push_frame(
-            OutputTransportMessageFrame(message=self._state.message(kind, **fields))
-        )
+        await self.push_frame(OutputTransportMessageFrame(message=self._state.message(kind, **fields)))
 
 
 class ErrorBridge(_Emitter):
@@ -62,51 +80,133 @@ class PatientTranscriptBridge(_Emitter):
         await self.push_frame(frame, direction)
 
 
-class AssistantBridge(_Emitter):
-    """Streams deltas and one final message per turn; reasoning never reaches TTS or the client."""
+def _last_user_text(context: LLMContext) -> str:
+    for message in reversed(context.messages):
+        if isinstance(message, dict) and message.get("role") == "user":
+            content = message.get("content")
+            if isinstance(content, str):
+                return content.strip()
+            if isinstance(content, list):
+                return " ".join(p.get("text", "") for p in content if isinstance(p, dict)).strip()
+    return ""
 
-    def __init__(self, state: MediaState) -> None:
+
+class ContextSync(_Emitter):
+    """Makes the Pipecat context a view of the confirmed conversation owned by the SessionManager.
+
+    Voice turns (from the user aggregator) and written turns (TextTurnFrame) both go through the
+    same reservation, so there is a single generator and the history is never copied away."""
+
+    def __init__(self, state: MediaState, context: SessionContext) -> None:
         super().__init__(state)
+        self._context = context
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if isinstance(frame, TextTurnFrame):
+            await self._run(frame.turn_id, frame.text, None)
+        elif isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
+            await self._run(self._state.current_turn_id or "", _last_user_text(frame.context), frame)
+        else:
+            await self.push_frame(frame, direction)
+
+    async def _run(self, turn_id: str, text: str, frame: LLMContextFrame | None) -> None:
+        messages = self._context.begin_turn(turn_id, text) if turn_id and text else None
+        if messages is None:
+            await self._emit("service.error", code="TURN_CONFLICT")
+            return
+        if frame is None:
+            frame = LLMContextFrame(LLMContext(messages))
+        else:
+            frame.context.set_messages(messages)
+        await self.push_frame(frame)
+
+
+class AssistantBridge(_Emitter):
+    """Streams deltas and one final message per turn; reasoning never reaches TTS or the client.
+
+    The turn id is captured when the response starts, so a later STT result cannot re-label it."""
+
+    def __init__(self, state: MediaState, context: SessionContext) -> None:
+        super().__init__(state)
+        self._context = context
         self._filter = ThinkFilter()
         self._text: list[str] = []
+        self._turn: str | None = None
 
     def _reset(self) -> None:
         self._filter.reset()
         self._text.clear()
+        self._turn = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
-        turn_id = self._state.current_turn_id
         if isinstance(frame, InterruptionFrame):
-            self._reset()  # An interrupted answer produces no final message.
-        elif isinstance(frame, LLMFullResponseStartFrame):
+            # A generated-but-interrupted answer is not confirmed: neither history nor a final message.
+            pending = self._context.active_turn_id
+            self._context.abandon(pending)
+            self._state.response_turns.clear()
             self._reset()
-        elif isinstance(frame, LLMTextFrame) and turn_id:
+            await self.push_frame(frame, direction)
+            if pending:
+                await self._emit("assistant.state", state="listening")
+            return
+        if isinstance(frame, LLMFullResponseStartFrame):
+            self._reset()
+            self._turn = self._context.active_turn_id
+            if self._turn:
+                self._state.response_turns.append(self._turn)
+        elif isinstance(frame, LLMTextFrame) and direction == FrameDirection.DOWNSTREAM:
+            if not self._turn:
+                return
             clean = self._filter.feed(frame.text)
             if not clean:
                 return
             self._text.append(clean)
-            await self._emit("assistant.delta", turnId=turn_id, text=clean)
+            await self._emit("assistant.delta", turnId=self._turn, text=clean)
             frame = LLMTextFrame(clean)
-        elif isinstance(frame, LLMFullResponseEndFrame) and turn_id:
+        elif isinstance(frame, LLMFullResponseEndFrame) and self._turn:
             self._text.append(self._filter.flush())
             final = "".join(self._text).strip()
+            turn = self._turn
             self._reset()
-            if final:
-                await self._emit("assistant.final", eventId=f"{turn_id}:assistant", turnId=turn_id, text=final)
+            if final and self._context.commit(turn, final):
+                await self._emit("assistant.final", eventId=f"{turn}:assistant", turnId=turn, text=final)
+            else:
+                self._context.abandon(turn)
         await self.push_frame(frame, direction)
 
 
 class PlaybackBridge(_Emitter):
-    """After TTS: begin/end of each audio segment and the assistant speaking state."""
+    """After TTS: begin/end of each audio segment and the assistant speaking state.
+
+    Pipecat's TTS opens one audio context (one TTSStartedFrame/TTSStoppedFrame pair) per LLM response
+    and may synthesize several sentences inside it, so there is exactly one begin/end per response."""
+
+    def __init__(self, state: MediaState) -> None:
+        super().__init__(state)
+        self._utterance: str | None = None
+        self._turn: str | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
-        turn_id = self._state.current_turn_id
-        if isinstance(frame, TTSStartedFrame) and turn_id:
-            await self._emit("playback.begin", turnId=turn_id, utteranceId=self._state.new_utterance())
-        elif isinstance(frame, TTSStoppedFrame) and turn_id and self._state.current_utterance:
-            await self._emit("playback.end", turnId=turn_id, utteranceId=self._state.current_utterance)
+        if isinstance(frame, InterruptionFrame):
+            self._utterance = self._turn = None
+        elif isinstance(frame, TTSStartedFrame) and self._state.response_turns:
+            self._turn = self._state.response_turns[0]
+            self._utterance = self._state.new_utterance(self._turn)
+            await self._emit("playback.begin", turnId=self._turn, utteranceId=self._utterance)
+        elif isinstance(frame, TTSStoppedFrame):
+            # The frame goes first: the transport flushes its partially filled chunk when it sees it,
+            # so `end` queued afterwards can never overtake the last audio chunk.
+            await self.push_frame(frame, direction)
+            if self._utterance and self._turn:
+                self._state.finish_utterance(self._utterance)
+                await self._emit("playback.end", turnId=self._turn, utteranceId=self._utterance)
+                if self._state.response_turns:
+                    self._state.response_turns.popleft()
+            self._utterance = self._turn = None
+            return
         elif isinstance(frame, BotStartedSpeakingFrame) and direction == FrameDirection.UPSTREAM:
             await self._emit("assistant.state", state="speaking")
         elif isinstance(frame, BotStoppedSpeakingFrame) and direction == FrameDirection.UPSTREAM:

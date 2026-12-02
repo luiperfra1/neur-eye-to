@@ -18,57 +18,75 @@ const text = z.string().max(8000);
 // Messages Python -> Node on the private WebSocket. Audio travels as binary frames, never JSON.
 const base = { version: z.literal(1), generation };
 export const internalEvent = z.discriminatedUnion('type', [
-  z.object({
-    ...base,
-    type: z.literal('patient.transcript'),
-    eventId: opaqueId,
-    turnId: opaqueId,
-    text: text.min(1),
-    confidence: z.number().min(0).max(1).optional(),
-  }).strict(),
-  z.object({
-    ...base,
-    type: z.literal('assistant.final'),
-    eventId: opaqueId,
-    turnId: opaqueId,
-    text: text.min(1),
-  }).strict(),
-  z.object({
-    ...base,
-    type: z.literal('assistant.state'),
-    state: z.enum(['listening', 'processing', 'speaking']),
-  }).strict(),
-  z.object({
-    ...base,
-    type: z.literal('assistant.delta'),
-    turnId: opaqueId,
-    text: z.string().max(2000),
-  }).strict(),
-  z.object({
-    ...base,
-    type: z.literal('playback.begin'),
-    turnId: opaqueId,
-    utteranceId: opaqueId,
-  }).strict(),
-  z.object({
-    ...base,
-    type: z.literal('playback.end'),
-    turnId: opaqueId,
-    utteranceId: opaqueId,
-  }).strict(),
-  z.object({ ...base, type: z.literal('playback.clear'), utteranceId: opaqueId.optional() }).strict(),
+  // Private handshake: the pipeline is built and the transport is up. Never forwarded to the browser.
+  z.object({ ...base, type: z.literal('media.ready'), connectionId: opaqueId }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('patient.transcript'),
+      eventId: opaqueId,
+      turnId: opaqueId,
+      text: text.min(1),
+      confidence: z.number().min(0).max(1).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('assistant.final'),
+      eventId: opaqueId,
+      turnId: opaqueId,
+      text: text.min(1),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('assistant.state'),
+      state: z.enum(['listening', 'processing', 'speaking']),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('assistant.delta'),
+      turnId: opaqueId,
+      text: z.string().max(2000),
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('playback.begin'),
+      turnId: opaqueId,
+      utteranceId: opaqueId,
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('playback.end'),
+      turnId: opaqueId,
+      utteranceId: opaqueId,
+    })
+    .strict(),
+  z
+    .object({ ...base, type: z.literal('playback.clear'), utteranceId: opaqueId.optional() })
+    .strict(),
   z.object({ ...base, type: z.literal('service.error'), code: errorCode }).strict(),
 ]);
 export type InternalEvent = z.infer<typeof internalEvent>;
 
 // Browser -> Node. Evaluation controls always use authenticated HTTP, never this socket.
 export const clientMessage = z.discriminatedUnion('type', [
-  z.object({
-    version: z.literal(1),
-    type: z.literal('playback.drained'),
-    generation,
-    utteranceId: opaqueId,
-  }).strict(),
+  z
+    .object({
+      version: z.literal(1),
+      type: z.literal('playback.drained'),
+      generation,
+      utteranceId: opaqueId,
+    })
+    .strict(),
   z.object({ version: z.literal(1), type: z.literal('heartbeat') }).strict(),
 ]);
 export type ClientMessage = z.infer<typeof clientMessage>;
@@ -83,9 +101,7 @@ export type PublicMessage =
   | { type: 'playback.clear'; generation: number; utteranceId?: string };
 
 // REST responses from the private Python service.
-export const sessionCreated = z
-  .object({ ready: z.literal(true), generation })
-  .strict();
+export const sessionCreated = z.object({ ready: z.literal(true), generation }).strict();
 export const controlAck = z
   .object({
     requestId: opaqueId,
@@ -94,7 +110,11 @@ export const controlAck = z
     ack: z.literal(true),
   })
   .strict();
-export const turnResult = z
-  .object({ requestId: opaqueId, turnId: opaqueId, generation, text: text.min(1) })
-  .strict();
+export const turnResult = z.union([
+  z.object({ requestId: opaqueId, turnId: opaqueId, generation, text: text.min(1) }).strict(),
+  // With media attached the answer is produced by the voice pipeline and arrives as assistant.final.
+  z
+    .object({ requestId: opaqueId, turnId: opaqueId, generation, accepted: z.literal(true) })
+    .strict(),
+]);
 export const serviceErrorBody = z.object({ code: errorCode }).passthrough();

@@ -30,7 +30,7 @@ test('config validation', () => {
 });
 
 // Minimal stand-in for the private Python service.
-async function fakePython(opts: { dropAcks?: boolean } = {}) {
+async function fakePython(opts: { dropAcks?: boolean; readyMode?: 'ok' | 'never' | 'wrong-id' } = {}) {
   const calls: { path: string; body: any; auth?: string }[] = [];
   const sockets: WebSocket[] = [];
   let known = true;
@@ -54,7 +54,20 @@ async function fakePython(opts: { dropAcks?: boolean } = {}) {
     });
   });
   const wss = new WebSocketServer({ server: http });
-  wss.on('connection', (ws) => sockets.push(ws));
+  wss.on('connection', (ws, req) => {
+    sockets.push(ws);
+    const query = new URL(req.url!, 'http://x').searchParams;
+    const mode = opts.readyMode ?? 'ok';
+    if (mode === 'never') return;
+    ws.send(
+      JSON.stringify({
+        version: 1,
+        generation: Number(query.get('generation')),
+        type: 'media.ready',
+        connectionId: mode === 'wrong-id' ? 'other' : query.get('connectionId'),
+      }),
+    );
+  });
   await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
   return {
@@ -69,14 +82,27 @@ async function fakePython(opts: { dropAcks?: boolean } = {}) {
   };
 }
 
-async function boot(py: { url: string }, storeTranscript = false) {
+async function boot(
+  py: { url: string },
+  storeTranscript = false,
+  opts: { env?: Record<string, string>; checkIntervalMs?: number } = {},
+) {
   const store = new Store(':memory:');
-  const config = loadConversationConfig({ ...goodEnv, CONVERSATION_SERVICE_URL: py.url });
+  const config = loadConversationConfig({
+    ...goodEnv,
+    CONVERSATION_SERVICE_URL: py.url,
+    ...opts.env,
+  });
   const { app, sessions, errors, auth, leases } = createApp(store, { conversation: config });
   app.use(errors);
   const server: Server = app.listen(0, '127.0.0.1');
   await new Promise<void>((r) => server.once('listening', r));
-  const gateway = attachMediaGateway(server, { sessions, auth, leases });
+  const gateway = attachMediaGateway(server, {
+    sessions,
+    auth,
+    leases,
+    ...(opts.checkIntervalMs ? { checkIntervalMs: opts.checkIntervalMs } : {}),
+  });
   const port = (server.address() as AddressInfo).port;
   const base = `http://127.0.0.1:${port}/api`;
   let cookie = '';
@@ -116,7 +142,7 @@ async function boot(py: { url: string }, storeTranscript = false) {
     server.close();
     server.closeAllConnections();
   };
-  return { store, request, evaluation, ws, close };
+  return { store, request, evaluation, ws, close, port, cookie: () => cookie };
 }
 const outcome = (ws: WebSocket) =>
   new Promise<string>((resolve) => {
@@ -242,6 +268,144 @@ test('lost service continuity is reported on reconnect and the evaluation is not
     const r = await t.request(`/evaluations/${t.evaluation.id}/control`, 'POST', { action: 'resume' });
     const e = await (await t.request(`/evaluations/${t.evaluation.id}`)).json();
     assert.ok(r.status >= 400 || e.status !== 'active' || e.assistantState === 'error');
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+const once = (ws: WebSocket, match: (m: any) => boolean) =>
+  new Promise<any>((resolve, reject) => {
+    const onMessage = (d: Buffer, bin: boolean) => {
+      if (bin) return;
+      const m = JSON.parse(d.toString());
+      if (!match(m)) return;
+      ws.off('message', onMessage);
+      resolve(m);
+    };
+    ws.on('message', onMessage);
+    ws.once('close', () => reject(new Error('closed')));
+  });
+const closed = (ws: WebSocket) =>
+  new Promise<void>((resolve) =>
+    ws.readyState === WebSocket.CLOSED ? resolve() : ws.once('close', () => resolve()),
+  );
+const enable = async (t: Awaited<ReturnType<typeof boot>>) =>
+  (await (await t.request(`/evaluations/${t.evaluation.id}/media`, 'POST', { action: 'enable' })).json())
+    .generation as number;
+
+test('the private ready (with connection id) precedes the public one', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    await enable(t);
+    const ws = t.ws();
+    const messages: any[] = [];
+    ws.on('message', (d, bin) => !bin && messages.push(JSON.parse(d.toString())));
+    const ready = await once(ws, (m) => m.type === 'media.ready');
+    assert.equal(ready.outputRate, 24000);
+    assert.equal(messages[0].type, 'media.ready');
+    assert.equal(py.sockets.length, 1);
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+for (const readyMode of ['never', 'wrong-id'] as const) {
+  test(`no valid private ready (${readyMode}) means no public ready and a media error`, async () => {
+    const py = await fakePython({ readyMode });
+    const t = await boot(py, false, { env: { CONVERSATION_MEDIA_READY_TIMEOUT_MS: '300' } });
+    try {
+      await enable(t);
+      const ws = t.ws();
+      const messages: any[] = [];
+      ws.on('message', (d, bin) => !bin && messages.push(JSON.parse(d.toString())));
+      await closed(ws);
+      assert.ok(!messages.some((m) => m.type === 'media.ready'));
+      assert.ok(messages.some((m) => m.type === 'media.error'));
+    } finally {
+      await t.close();
+      py.close();
+    }
+  });
+}
+
+test('playback.drained is forwarded once, and only for an utterance the service finished', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    const generation = await enable(t);
+    const ws = t.ws();
+    await outcome(ws);
+    await once(ws, (m) => m.type === 'media.ready');
+    const internal = py.sockets[0]!;
+    const received: any[] = [];
+    internal.on('message', (d, bin) => !bin && received.push(JSON.parse(d.toString())));
+    const event = (e: object) => internal.send(JSON.stringify({ version: 1, generation, ...e }));
+    event({ type: 'playback.begin', turnId: 't1', utteranceId: 'u1' });
+    event({ type: 'playback.end', turnId: 't1', utteranceId: 'u1' });
+    event({ type: 'playback.begin', turnId: 't2', utteranceId: 'u2' });
+    await once(ws, (m) => m.type === 'playback.begin' && m.utteranceId === 'u2');
+    const drained = (utteranceId: string) =>
+      ws.send(JSON.stringify({ version: 1, type: 'playback.drained', generation, utteranceId }));
+    drained('u2'); // still playing
+    drained('nope'); // never existed
+    drained('u1');
+    drained('u1'); // duplicate
+    event({ type: 'playback.end', turnId: 't2', utteranceId: 'u2' });
+    await once(ws, (m) => m.type === 'playback.end' && m.utteranceId === 'u2');
+    drained('u2'); // finished now: the last one the service must see
+    while (!received.some((m) => m.utteranceId === 'u2')) await wait(10);
+    assert.deepEqual(
+      received.filter((m) => m.type === 'playback.drained').map((m) => m.utteranceId),
+      ['u1', 'u2'],
+    );
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('an expired cookie stops audio and pauses the evaluation', async () => {
+  const py = await fakePython();
+  const t = await boot(py, false, { checkIntervalMs: 50 });
+  try {
+    await enable(t);
+    const ws = t.ws();
+    await outcome(ws);
+    await once(ws, (m) => m.type === 'media.ready');
+    const gone = closed(ws);
+    t.store.db.prepare('DELETE FROM auth_sessions').run();
+    await gone;
+    while (!py.calls.some((c) => c.path.endsWith('/controls') && c.body.action === 'pause'))
+      await wait(10);
+    assert.notEqual(py.sockets[0]!.readyState, WebSocket.OPEN);
+  } finally {
+    await t.close();
+    py.close();
+  }
+});
+
+test('losing the event stream stops audio and pauses the evaluation', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    await enable(t);
+    const ws = t.ws();
+    await outcome(ws);
+    await once(ws, (m) => m.type === 'media.ready');
+    const abort = new AbortController();
+    const stream = await fetch(`http://127.0.0.1:${t.port}/api/evaluations/${t.evaluation.id}/events`, {
+      headers: { Cookie: t.cookie() },
+      signal: abort.signal,
+    });
+    assert.equal(stream.status, 200);
+    const gone = closed(ws);
+    abort.abort();
+    await gone;
+    while (!py.calls.some((c) => c.path.endsWith('/controls') && c.body.action === 'pause'))
+      await wait(10);
   } finally {
     await t.close();
     py.close();

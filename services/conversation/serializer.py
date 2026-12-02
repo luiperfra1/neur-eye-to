@@ -29,15 +29,25 @@ class RawPCMSerializer(FrameSerializer):
         self._state = state
 
     async def serialize(self, frame: Frame) -> str | bytes | None:
+        # Runs inside the single ordered writer: segment_open is only changed here, in wire order.
+        state = self._state
         if isinstance(frame, OutputAudioRawFrame):
-            return frame.audio
+            # A chunk taken before an interruption must never reach the wire after its `clear`.
+            return frame.audio if state.segment_open else None
         if isinstance(frame, (OutputTransportMessageFrame, OutputTransportMessageUrgentFrame)):
+            kind = frame.message.get("type") if isinstance(frame.message, dict) else None
+            if kind == "playback.begin":
+                state.segment_open = True
+            elif kind in {"playback.end", "playback.clear"}:
+                state.segment_open = False
             return json.dumps(frame.message, ensure_ascii=False)
         if isinstance(frame, InterruptionFrame):
-            utterance = self._state.current_utterance
-            self._state.current_utterance = None
+            utterance = state.current_utterance
+            state.current_utterance = None
+            state.segment_open = False
+            state.drop_utterance(utterance)
             fields = {"utteranceId": utterance} if utterance else {}
-            return json.dumps(self._state.message("playback.clear", **fields))
+            return json.dumps(state.message("playback.clear", **fields))
         return None
 
     async def deserialize(self, data: str | bytes) -> Frame | None:
@@ -53,5 +63,7 @@ class RawPCMSerializer(FrameSerializer):
             return None
         if message.generation != self._state.generation:
             return None  # A stale acknowledgement must not restart any timer.
-        self._state.last_drained = message.utteranceId
+        if not self._state.accept_drained(message.utteranceId):
+            logger.warning("rejected playback.drained for an unknown or repeated utterance")
+            return None
         return InputTransportMessageFrame(message=message.model_dump())

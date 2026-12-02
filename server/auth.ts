@@ -29,11 +29,21 @@ function verifyPassword(password: string, hash: string) {
   const bytes = Buffer.from(expected, 'hex');
   return computed.length === bytes.length && timingSafeEqual(computed, bytes);
 }
+export const SESSION_COOKIE = 'neur_eye_tos_session';
+/** Normalizes PUBLIC_BASE_PATH ("/ocupacional", "/ocupacional/") to the cookie Path ("/ocupacional"). */
+export function cookiePath(basePath = '/') {
+  const trimmed = basePath.trim().replace(/\/+$/, '');
+  if (!trimmed) return '/';
+  if (!/^\/([A-Za-z0-9._-]+\/?)+$/.test(trimmed))
+    throw new Error('PUBLIC_BASE_PATH debe ser una ruta como /ocupacional/');
+  return trimmed;
+}
 export class Auth {
   private failures = new Map<string, { count: number; reset: number }>();
   constructor(
     private store: Store,
     private secure: boolean,
+    private path = '/',
   ) {}
   bootstrap(input: z.infer<typeof credentials>) {
     return this.store.transaction(() => {
@@ -68,12 +78,12 @@ export class Auth {
     this.store.db
       .prepare('INSERT INTO auth_sessions VALUES (?,?,?)')
       .run(hashToken(token), String(row.id), now + 12 * 3600000);
-    res.cookie('neur_eye_session', token, {
+    res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'strict',
       secure: this.secure,
       maxAge: 12 * 3600000,
-      path: '/',
+      path: this.path,
     });
     this.store.audit(String(row.id), 'auth.login', String(row.id));
     return this.store.publicUser(row);
@@ -83,7 +93,7 @@ export class Auth {
       req.headers.cookie
         ?.split(';')
         .map((c) => c.trim())
-        .find((c) => c.startsWith('neur_eye_session='))
+        .find((c) => c.startsWith(`${SESSION_COOKIE}=`))
         ?.split('=')[1] ?? ''
     );
   }
@@ -119,8 +129,8 @@ export class Auth {
     this.store.db
       .prepare('DELETE FROM auth_sessions WHERE token_hash=?')
       .run(hashToken(this.token(req)));
-    res.clearCookie('neur_eye_session', {
-      path: '/',
+    res.clearCookie(SESSION_COOKIE, {
+      path: this.path,
       httpOnly: true,
       sameSite: 'strict',
       secure: this.secure,

@@ -55,7 +55,14 @@ function expectedOrigin(req: IncomingMessage, publicOrigin?: string) {
   const secure = Boolean((req.socket as { encrypted?: boolean }).encrypted);
   return `${secure ? 'https' : 'http'}://${req.headers.host}`;
 }
-const technicalReasons = new Set(['paused', 'stopped', 'resumed', 'detached', 'disabled', 'server']);
+const technicalReasons = new Set([
+  'paused',
+  'stopped',
+  'resumed',
+  'detached',
+  'disabled',
+  'server',
+]);
 
 export function attachMediaGateway(server: Server, options: GatewayOptions): MediaGateway {
   const { sessions, auth, leases } = options;
@@ -75,6 +82,8 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
     let alive = true;
     let openUtterance: string | null = null;
     let lastUtterance: string | null = null;
+    // An utterance can be reported as drained once, and only after the service finished it.
+    const finished = new Set<string>();
     let tokens = PCM.maxInputBytesPerSecond * 2;
     let refilled = Date.now();
     let unbind = () => {};
@@ -118,9 +127,13 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
           openUtterance = lastUtterance = event.utteranceId;
           sessions.setMediaState(id, { playbackState: 'playing' });
         } else if (event.type === 'playback.end') {
-          if (openUtterance === event.utteranceId) openUtterance = null;
+          if (openUtterance === event.utteranceId) {
+            openUtterance = null;
+            finished.add(event.utteranceId);
+          }
         } else if (event.type === 'playback.clear') {
           openUtterance = null;
+          finished.clear();
           sessions.setMediaState(id, { playbackState: 'idle' });
         }
         send(event);
@@ -154,6 +167,7 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
       if (!parsed.success) return shutdown('INVALID_MESSAGE', true);
       if (parsed.data.type === 'playback.drained') {
         if (parsed.data.generation !== generation) return;
+        if (!finished.delete(parsed.data.utteranceId)) return;
         adapter.playbackDrained(parsed.data.utteranceId, parsed.data.generation);
         if (parsed.data.utteranceId === lastUtterance && !openUtterance)
           sessions.setMediaState(id, { playbackState: 'idle' });

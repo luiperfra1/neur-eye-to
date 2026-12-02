@@ -12,15 +12,19 @@ const store = new Store(resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to
 const { app, sessions, errors, auth, leases } = createApp(store, {
   dev,
   secure: process.env.COOKIE_SECURE === 'true',
+  publicOrigin: process.env.PUBLIC_ORIGIN || undefined,
+  basePath: process.env.PUBLIC_BASE_PATH || undefined,
 });
 if (dev) {
   const { createServer } = await import('vite');
   const vite = await createServer({ server: { middlewareMode: true }, appType: 'spa' });
   app.use(vite.middlewares);
 } else {
-  if (!existsSync('dist/index.html')) throw new Error('Ejecuta npm run build antes de npm start.');
-  app.use(express.static(resolve('dist')));
-  app.get('/{*path}', (_req, res) => res.sendFile(resolve('dist/index.html')));
+  const dist = resolve(process.env.STATIC_DIR || 'dist');
+  if (!existsSync(resolve(dist, 'index.html')))
+    throw new Error('Ejecuta npm run build antes de npm start.');
+  app.use(express.static(dist));
+  app.get('/{*path}', (_req, res) => res.sendFile(resolve(dist, 'index.html')));
 }
 app.use(errors);
 store.purge(true);

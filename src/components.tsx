@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode, type ButtonHTMLAttributes } from 'react';
 import { ArrowUpRight, X, BrainCircuit, ChevronRight, LoaderCircle } from 'lucide-react';
 import { labels, type Evaluation, type Patient } from '../shared/domain';
-import { navigate, formatDate, duration } from './api';
+import { navigate, formatDate, duration, publicUrl } from './api';
 
 export function Button({
   children,
@@ -27,7 +27,7 @@ export function Button({
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className={`brand ${compact ? 'compact' : ''}`}>
-      <img src="/brand.png" alt="" />
+      <img src={publicUrl('brand.png')} alt="" />
       <div>
         <strong>
           NEUR-EYE <span>TOS</span>
