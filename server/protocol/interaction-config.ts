@@ -12,6 +12,7 @@ export const ADAPTED_PROFILE: InteractionProfile = {
   autoReprompt: true,
   bridgeEnabled: true,
   bridgeTimeoutMs: 1500,
+  responseWindowMs: 15_000,
   encouragementEnabled: true,
   encouragementDelayMs: 35_000,
   encouragementCooldownMs: 60_000,
@@ -23,6 +24,7 @@ export const SOURCE_PROFILE: InteractionProfile = {
   version: 'urjc-word-source-1',
   autoReprompt: true,
   bridgeEnabled: false,
+  responseWindowMs: undefined,
   encouragementEnabled: false,
 };
 
@@ -52,6 +54,7 @@ export function readInteractionProfile(env: NodeJS.ProcessEnv = process.env): In
     autoReprompt: bool(env, 'PROTOCOL_AUTO_REPROMPT_ENABLED', d.autoReprompt),
     bridgeEnabled: bool(env, 'PROTOCOL_BRIDGE_ENABLED', d.bridgeEnabled),
     bridgeTimeoutMs: int(env, 'PROTOCOL_BRIDGE_TIMEOUT_MS', d.bridgeTimeoutMs, 100, 10_000),
+    responseWindowMs: int(env, 'PROTOCOL_RESPONSE_WINDOW_MS', d.responseWindowMs!, 1000, 120_000),
     encouragementEnabled: bool(env, 'PROTOCOL_ENCOURAGEMENT_ENABLED', d.encouragementEnabled!),
     encouragementDelayMs: int(env, 'PROTOCOL_ENCOURAGEMENT_DELAY_MS', d.encouragementDelayMs!, 1000, 600_000),
     encouragementCooldownMs: int(env, 'PROTOCOL_ENCOURAGEMENT_COOLDOWN_MS', d.encouragementCooldownMs!, 1000, 600_000),

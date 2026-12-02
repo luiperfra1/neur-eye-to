@@ -177,6 +177,8 @@ export type InteractionProfile = {
   autoReprompt: boolean;
   bridgeEnabled: boolean;
   bridgeTimeoutMs: number;
+  /** Silence after which the person is asked whether they are well and understood. Absent: the Word's 10 s without that check. */
+  responseWindowMs?: number;
   /** Brief supportive phrases during a long wait. Absent in checkpoints written before they existed. */
   encouragementEnabled?: boolean;
   encouragementDelayMs?: number;

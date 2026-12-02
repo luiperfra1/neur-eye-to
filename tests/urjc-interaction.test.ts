@@ -129,3 +129,17 @@ test('interaction: with communication support a jump into an all-oral tail does 
   assert.notEqual(sim.s.status, 'finished');
   assert.equal(sim.s.mainTaskId, '1.3');
 });
+
+test('interaction: after an unclear turn the wait is re-armed, and the first silence at 15 s checks on the person', () => {
+  const sim = new Sim().start();
+  sim.goto('F0.3.dia');
+  const focus = sim.s.mainTaskId;
+  sim.send({ type: 'patient.speaking', promptId: focus });
+  sim.send({ type: 'patient.unclear' });
+  const arm = sim.fx.find((e): e is Extract<Effect, { type: 'arm' }> => e.type === 'arm');
+  assert.ok(arm, 'the window must not stay held after an unclear turn');
+  assert.equal(arm.ms, 15_000);
+  assert.equal(arm.kind, 'silence');
+  sim.send({ type: 'timer.elapsed', promptId: arm.promptId, utteranceId: arm.utteranceId, kind: 'silence' });
+  assert.match(sim.speaks()[0]!.text, /^¿Se encuentra bien\? ¿Ha entendido la pregunta\?/);
+});

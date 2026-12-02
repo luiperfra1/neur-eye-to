@@ -188,7 +188,7 @@ class Machine {
   armWindow(utteranceId: string, promptId: string) {
     const p = this.s.interaction.profile;
     if (p.autoReprompt)
-      return void this.fx.push({ type: 'arm', utteranceId, promptId, ms: this.L.definition.window.responseMs, kind: 'silence' });
+      return void this.fx.push({ type: 'arm', utteranceId, promptId, ms: p.responseWindowMs ?? this.L.definition.window.responseMs, kind: 'silence' });
     // Waiting is only shown to the clinician: nothing is spoken, skipped or marked for a long silence.
     this.fx.push(
       { type: 'arm', utteranceId, promptId, ms: p.reminderMs, kind: 'reminder' },
@@ -457,7 +457,17 @@ class Machine {
     r.automatic++;
     this.log(b.trigger, b.id, source);
     if (b.trigger === 'silence2') this.applyMarks(node, b, source);
-    this.speak(this.replyText(node, b) ?? this.text(node), node.id, 'repetition', true);
+    const said = this.replyText(node, b) ?? this.text(node);
+    // The first silence also checks on the person; only the adapted profile (which has its own window) does it.
+    const check = r.automatic === 1 && this.s.interaction.profile.responseWindowMs !== undefined ? `${CHECK_IN} ` : '';
+    this.speak(check + said, node.id, 'repetition', true);
+  }
+  /** A turn that settled nothing releases the hold it put on the window, so waiting never stalls. */
+  reopen() {
+    const w = this.s.window;
+    if (!w?.held) return;
+    w.held = false;
+    if (w.delivered && this.node(w.promptId).type !== 'motor') this.armWindow(w.utteranceId, w.promptId);
   }
 
   delivered(utteranceId: string) {
@@ -488,6 +498,8 @@ class Machine {
     this.settle();
   }
 }
+
+const CHECK_IN = '¿Se encuentra bien? ¿Ha entendido la pregunta?';
 
 export function reduce(
   loaded: LoadedDefinition,
@@ -688,18 +700,21 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       live();
       if (main().type !== 'motor' || s.motorStatus !== 'waiting') return reject('no_motor_step');
       s.patientClaimedComplete = true; // Only a vision event or the therapist's button completes a physical step.
+      m.reopen();
       return;
     }
     case 'patient.control_attempt': {
       live();
       s.attention = 'navigation_request';
       m.fx.push({ type: 'notify', code: 'navigation_request' });
+      m.reopen();
       return;
     }
     case 'patient.unclear': {
       live();
       s.attention = 'unclear_answer';
       m.fx.push({ type: 'notify', code: event.technical ? 'classifier_unavailable' : 'unclear_answer' });
+      m.reopen();
       return;
     }
     case 'patient.withdrawal': {
