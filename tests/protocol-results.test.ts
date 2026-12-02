@@ -43,3 +43,11 @@ test('result: a node that was jumped over and later completed is not also listed
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.status, 'completed');
 });
+
+test('result: going back and re-entering a node keeps a single row with the most conclusive visit', () => {
+  const s = run([{ type: 'start' }, { type: 'therapist.next' }, { type: 'therapist.next' }, { type: 'therapist.previous' }, { type: 'therapist.previous' }]);
+  const r = buildProtocolResult(L, s, 'partial', 't');
+  const ids = r.tasks.map((t) => t.nodeId);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(r.tasks.some((t) => (t.visits ?? 1) > 1));
+});

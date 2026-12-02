@@ -30,7 +30,7 @@ export function buildProtocolResult(
   for (const s of ex.skipped) if (!reached.has(s.nodeId)) touch(s.nodeId, s.visitId);
   for (const x of ex.exposures) touch(x.nodeId, x.visitId);
 
-  const tasks: TaskResult[] = [...rows.values()].map(({ nodeId, visitId }) => {
+  const perVisit: TaskResult[] = [...rows.values()].map(({ nodeId, visitId }) => {
     const node = loaded.node(nodeId);
     const logs = ex.log.filter((l) => l.nodeId === nodeId && l.visitId === visitId);
     const omitted = ex.omissions.some((o) => o.questionId === nodeId && o.visitId === visitId);
@@ -64,6 +64,26 @@ export function buildProtocolResult(
       scoreNote: omitted ? 'not_evaluable_communication_support' : node.type === 'motor' && !done ? 'no_observation' : 'not_configured',
     };
   });
+  // Going back creates a new visit of the same node. The report keeps one row per node: the most conclusive
+  // visit (latest wins on ties), so a stale "presented" or "skipped" visit never hides what was really done.
+  const rank: Record<TaskResultStatus, number> = {
+    completed: 4,
+    answered: 4,
+    withdrawn: 3,
+    omitted_communication: 2,
+    skipped_branch: 2,
+    skipped_manual: 2,
+    presented: 1,
+    not_reached: 0,
+  };
+  const best = new Map<string, TaskResult>();
+  const visits = new Map<string, number>();
+  for (const t of perVisit) {
+    visits.set(t.nodeId, (visits.get(t.nodeId) ?? 0) + 1);
+    const old = best.get(t.nodeId);
+    if (!old || rank[t.status] >= rank[old.status]) best.set(t.nodeId, t);
+  }
+  const tasks = [...best.values()].map((t) => ({ ...t, visits: visits.get(t.nodeId) ?? 1 }));
   const seen = new Set(ex.visitedMainTasks.map((v) => v.taskId));
   const notReached = loaded.definition.nodes
     .filter((n) => n.lane === 'main' && !seen.has(n.id))

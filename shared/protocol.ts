@@ -373,6 +373,8 @@ export type TaskResult = {
   resolution: 'patient_reported' | 'manual_simulation' | 'vision_observed' | null;
   repetitions: { requested: number; automatic: number };
   current: boolean;
+  /** Number of times this node was entered; the row shows the most conclusive visit. */
+  visits?: number;
   /** Null when the item cannot be evaluated; never zero. */
   score: null;
   scoreNote: 'not_configured' | 'not_evaluable_communication_support' | 'no_observation';
