@@ -93,6 +93,8 @@ test('pausing and finishing during processing cancel timers and late simulated r
 test('explicit transcript authorization, errors, reconnect, cancellation and interruption', async () => {
   const { store, sessions, start } = fixture();
   try {
+    assert.equal(store.settings().storeTranscripts, true);
+    store.setSettings({ storeTranscripts: false, retentionDays: 30 }, 'test');
     await assert.rejects(start(true), /configuración/);
     store.setSettings({ storeTranscripts: true, retentionDays: 30 }, 'test');
     const e = await start(true);
