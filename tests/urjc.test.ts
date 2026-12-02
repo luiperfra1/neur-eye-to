@@ -1,4 +1,4 @@
-import { classifyAnswer } from '../server/protocol/classifier';
+import { classifyAnswer, otherWordAnswer } from '../server/protocol/classifier';
 import { MockAdapter } from '../server/conversation/mock';
 import type { AdapterEvent } from '../server/conversation/adapter';
 import { randomUUID } from 'node:crypto';
@@ -882,4 +882,13 @@ test('urjc-fast: a patient turn the protocol cannot route is answered, never ign
   } finally {
     v.store.close();
   }
+});
+
+test('urjc-fast: a different word to a free-word question is recorded as «otra palabra», never as unclear', () => {
+  const L = loadDefinition('urjc-actividad01');
+  const node = L.node('4.2.q1');
+  assert.equal((classifyAnswer(node, 'cuchillo') as { intent: string }).intent, 'unclear');
+  assert.equal((otherWordAnswer(node, 'el cuchillo') as { answerCode: string }).answerCode, '4.2.q1.b02');
+  assert.equal(otherWordAnswer(node, '¿Cómo se llama?'), null);
+  assert.equal(otherWordAnswer(L.node('F0.3.dia'), 'cuchillo'), null);
 });

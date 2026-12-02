@@ -97,6 +97,19 @@ export function confirmsTask(node: ProtocolNode, text: string): boolean {
   return !!m && policy.cues.some((c) => hasWord(m[1]!, norm(c)) || m[1]!.includes(norm(c)));
 }
 
+/**
+ * Free-word questions have a branch for «another word or unintelligible»: any short reply that is not a question
+ * is that answer. It is a record of what was said, never right or wrong.
+ */
+export function otherWordAnswer(focus: ProtocolNode, text: string): Proposal | null {
+  if (focus.type !== 'question' || /[?¿]/.test(text)) return null;
+  const other = focus.branches.find((b) => b.trigger === 'answer' && b.match === 'unknown' && b.evidence !== 'vision');
+  const t = norm(text);
+  const words = t.split(' ').filter(Boolean);
+  if (!other || !focus.branches.some((b) => b.match?.startsWith('word:')) || !words.length || words.length > 6) return null;
+  return { intent: 'answer', answerCode: other.id };
+}
+
 export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: ProtocolNode): Proposal {
   const t = norm(text);
   if (!t) return { intent: 'unclear' };

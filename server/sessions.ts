@@ -27,7 +27,7 @@ import { loadDefinition } from './protocol/definition';
 import { interactionSettingsSchema, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
 import { historicalState } from './protocol/public';
-import { classifyAnswer, type Proposal } from './protocol/classifier';
+import { classifyAnswer, otherWordAnswer, type Proposal } from './protocol/classifier';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -602,6 +602,14 @@ export class Sessions {
       controller.state.interaction.interactionEpoch === ref.interactionEpoch &&
       controller.state.interaction.communicationRevision === ref.communicationRevision &&
       controller.focusNodeId() === focusId;
+    // The model may use what is expected to judge a sound-alike, since the transcription can be wrong.
+    const words = focus.branches.flatMap((b) => (b.match?.startsWith('word:') ? [b.match.slice(5)] : []));
+    const expected =
+      focus.type === 'pain'
+        ? 'un número entero entre 0 y 5'
+        : words.length
+          ? `la palabra «${words.join('» o «')}», u otra palabra distinta`
+          : undefined;
     // Interpreting is not silence: the answer window stays closed while the model works.
     controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
     void adapter
@@ -613,7 +621,10 @@ export class Sessions {
         taskId: focusId,
         question: focus.utterance,
         allowedAnswers: allowed,
-        facts: { fechaReferencia: controller.state.referenceDate },
+        facts: {
+          fechaReferencia: controller.state.referenceDate,
+          ...(expected ? { respuestaEsperada: expected } : {}),
+        },
         text,
       })
       .then((out) => {
@@ -621,7 +632,8 @@ export class Sessions {
         if (out.taskId !== focusId || out.visitId !== ref.visitId || out.taskEpoch !== ref.taskEpoch)
           return void apply({ intent: 'unclear', technical: true });
         // The model never completes a physical step: an ambiguous «ya está» is left to the clinician.
-        if (out.needsReview || out.intent === 'unclear' || out.intent === 'completion_claimed') return void apply({ intent: 'unclear' });
+        if (out.needsReview || out.intent === 'unclear' || out.intent === 'completion_claimed')
+          return void apply(otherWordAnswer(focus, text) ?? { intent: 'unclear' });
         if (out.intent === 'answer')
           return void apply(
             out.answerCode && out.answerCode in allowed
@@ -631,7 +643,7 @@ export class Sessions {
         apply({ intent: out.intent } as Proposal);
       })
       .catch(() => {
-        if (fresh()) apply({ intent: 'unclear', technical: true });
+        if (fresh()) apply(otherWordAnswer(focus, text) ?? { intent: 'unclear', technical: true });
       });
   }
   /** Therapist control of the walkthrough; Node stays the only authority on navigation. */
