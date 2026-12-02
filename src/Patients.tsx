@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Plus,
   Search,
@@ -603,12 +603,20 @@ export function StartEvaluation({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const voiceMode = useCapabilities()?.voiceAvailable === true;
+  const [scales, setScales] = useState<{ id: string; title: string; version: string; mode: string }[]>([]);
+  const [scaleId, setScaleId] = useState('technical-demo');
+  useEffect(() => {
+    api<typeof scales>('/scales')
+      .then((list) => setScales(list.filter((x) => x.mode !== 'clinical')))
+      .catch(() => {});
+  }, []);
+  const isProtocol = scales.find((x) => x.id === scaleId)?.mode === 'protocol';
   async function start() {
     setBusy(true);
     try {
       const e = await api<Evaluation>('/evaluations', 'POST', {
         patientId: patient.id,
-        scaleId: 'technical-demo',
+        scaleId,
         storeTranscript,
       });
       await started(e);
@@ -635,13 +643,28 @@ export function StartEvaluation({
       </div>
       <label>
         Prueba disponible
-        <select disabled aria-label="Prueba disponible">
-          <option>Demostración conversacional · v1.0.0</option>
+        <select
+          aria-label="Prueba disponible"
+          value={scaleId}
+          onChange={(e) => setScaleId(e.target.value)}
+          disabled={scales.length < 2}
+        >
+          {scales.length ? (
+            scales.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.title} · v{x.version}
+              </option>
+            ))
+          ) : (
+            <option value="technical-demo">Demostración conversacional · v1.0.0</option>
+          )}
         </select>
       </label>
       <div className="info-box">
         <strong>
-          {voiceMode ? 'Asistente conversacional' : 'Asistente simulado'} · Sin escala clínica
+          {isProtocol
+            ? 'Recorrido guiado'
+            : `${voiceMode ? 'Asistente conversacional' : 'Asistente simulado'} · Sin escala clínica`}
         </strong>
         <p>
           {voiceMode
