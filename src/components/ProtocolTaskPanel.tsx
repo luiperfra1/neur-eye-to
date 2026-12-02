@@ -70,6 +70,24 @@ export function ProtocolTaskPanel({
       setBusy(false);
     }
   }
+  async function setSupport(enabled: boolean) {
+    setBusy(true);
+    onError('');
+    try {
+      setState(
+        await api<ProtocolPublicState>(`/evaluations/${evaluationId}/interaction-settings`, 'PATCH', {
+          requestId: crypto.randomUUID(),
+          expectedRevision: revision,
+          communicationSupportEnabled: enabled,
+        }),
+      );
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const support = execution.interaction?.communicationSupport === true;
   const off = busy || !active || state.readOnly === true;
   const motor = current.type === 'motor';
   return (
@@ -87,6 +105,24 @@ export function ProtocolTaskPanel({
           {current.dual.questionTitle ? ` (${current.dual.questionTitle})` : ''}
         </p>
       ) : null}
+      {execution.attention === 'waiting_response' || execution.attention === 'prolonged_wait' ? (
+        <p className="protocol-status" role="status">
+          {execution.attention === 'prolonged_wait' ? 'Espera prolongada' : 'Esperando respuesta'}
+        </p>
+      ) : null}
+      <label className="protocol-support">
+        <input
+          type="checkbox"
+          checked={support}
+          disabled={busy || !active || state.readOnly === true}
+          onChange={(e) => void setSupport(e.target.checked)}
+        />{' '}
+        Problemas de comunicación
+      </label>
+      <p className="protocol-help">
+        Si se activa, la guía omite preguntas verbales no esenciales y da las instrucciones físicas sin pedir
+        confirmación oral. Se aplica a las siguientes intervenciones de la guía y no abre el micrófono.
+      </p>
       <p className="protocol-vision">Visión: simulación manual</p>
       <div className="protocol-buttons">
         <Button variant="secondary" disabled={off || !state.canPrevious} onClick={() => void act('previous')}>

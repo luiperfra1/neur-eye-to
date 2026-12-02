@@ -19,6 +19,27 @@ Demostración técnica de un recorrido guiado. No es validación clínica ni pro
 - Diferencias Word/PDF por revisar: 2.2 q3/q4 (marca con «no»), redacción F2.5, 5.2 desplegar/plegar.
 - El camino `TTSSpeakFrame` del pipeline real no está probado.
 
+## Ritmo, confirmaciones y problemas de comunicación
+
+La **entrega y los tiempos son una adaptación técnica** y no figuran en el Word; el texto de las preguntas y sus
+ramas no cambia. No hay validación clínica de estos tiempos.
+
+- **Confirmación verbal.** En las 13 tareas físicas, una frase estricta («listo», «ya está», «he terminado»,
+  «ya he puesto las sillas») resuelve la acción actual con origen `patient_reported` (no añade marcas ni
+  equivale a visión). Dudas, preguntas o negaciones («no», «todavía», «casi», «¿ya está?») no la confirman; una
+  petición de avanzar no concede autoridad. Una declaración del LLM se trata como poco clara. Se deduplica por
+  `inputTurnId`.
+- **Ritmo.** Sin repetición automática por defecto: tras la entrega se espera con un aviso a los 30 s
+  («Esperando respuesta») y atención a los 60 s («Espera prolongada») para el terapeuta; hay una pausa de
+  1,2 s entre preguntas, cancelable si la persona empieza a hablar. `PROTOCOL_AUTO_REPROMPT_ENABLED=true`
+  restaura el comportamiento del Word (repetir tras 10 s). Variables en `.env.example`.
+- **Problemas de comunicación.** Casilla del terapeuta (`PATCH /api/evaluations/:id/interaction-settings`),
+  desactivada por defecto. Al activarla se omiten las preguntas verbales no esenciales (quedan registradas como
+  omitidas, nunca como respondidas), las instrucciones físicas no piden «dígame listo» y el audio pendiente se
+  invalida. Desactivarla no restaura lo omitido. Con la sesión en pausa se aplica al reanudar.
+- **Pendiente.** Turno lógico agregado en Python y enlace narrador acotado: no implementados aún; ver
+  el informe de la sesión.
+
 ## Ejecución en Mac (pipecat + visión manual)
 ```
 export PATH=/opt/homebrew/opt/node@24/bin:$PATH
