@@ -157,13 +157,13 @@ export type ProtocolExecution = {
   // Auxiliary state
   trail: Array<{ taskId: string; visitId: string }>;
   /** Utterance whose confirmed delivery opens the answer window. */
-  window: { utteranceId: string; promptId: string; delivered: boolean } | null;
+  window: { utteranceId: string; promptId: string; delivered: boolean; held?: boolean } | null;
   pendingUtterances: string[];
   exit: { to: string; jump: boolean; source: EventSource } | null;
   dialogueTrigger: { source: EventSource; milestoneUnobserved: boolean } | null;
   motorEndedBeforeDialogue: boolean;
   patientClaimedComplete: boolean;
-  attention: 'patient_withdrawal' | 'navigation_request' | 'presentation_failed' | 'unclear_answer' | null;
+  attention: 'patient_withdrawal' | 'navigation_request' | 'presentation_failed' | 'presentation_interrupted' | 'unclear_answer' | null;
   stopped: boolean;
   resumeStatus: ExecutionStatus | null;
   physicalStateUnknown: boolean;
@@ -178,17 +178,21 @@ export type ProtocolExecution = {
 
 // ---------- Events and effects ----------
 
+/** Facts extracted by Node's own parser (never by the model) that conditional marks depend on. */
+export type AnswerFacts = { day?: string; mood?: 'positive' | 'negative' };
 export type Target = { visitId?: string; taskEpoch?: number };
 export type ProtocolEvent =
   | { type: 'start' }
   | { type: 'presentation.delivered'; utteranceId: string }
   | { type: 'presentation.failed'; utteranceId: string }
-  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number }
+  | { type: 'presentation.interrupted'; utteranceId: string }
+  | { type: 'patient.input_received'; promptId: string }
+  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts }
   | { type: 'patient.repeat_requested'; promptId?: string }
   | { type: 'patient.completion_claimed' }
   | { type: 'patient.control_attempt' }
   | { type: 'patient.withdrawal' }
-  | { type: 'patient.unclear' }
+  | { type: 'patient.unclear'; technical?: boolean }
   | {
       type: 'observation';
       eventId: string;
@@ -248,4 +252,6 @@ export type ProtocolPublicState = {
   canNext: boolean;
   canPrevious: boolean;
   canRepeat: boolean;
+  /** True when no live runtime exists: a historical checkpoint that cannot be driven. */
+  readOnly?: boolean;
 };

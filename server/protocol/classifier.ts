@@ -1,7 +1,7 @@
-import type { ProtocolNode } from '../../shared/protocol';
+import type { AnswerFacts, ProtocolNode } from '../../shared/protocol';
 
 export type Proposal =
-  | { intent: 'answer'; answerCode: string; numericValue?: number }
+  | { intent: 'answer'; answerCode: string; numericValue?: number; facts?: AnswerFacts }
   | { intent: 'repeat_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
 
 const norm = (t: string) =>
@@ -15,51 +15,111 @@ const norm = (t: string) =>
 const NUMBERS: Record<string, number> = {
   cero: 0, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10,
 };
-const DAYS = /\b(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b/;
+const DAY_WORDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const WITHDRAWAL = /\b(me encuentro muy mal|me siento muy mal|me encuentro mal|quiero parar|no quiero seguir|no puedo mas|necesito parar|quiero dejarlo)\b/;
 const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no entendi|que dijo|como dice|puede repetir\w*)\b/;
 const CONTROL = /\b(siguiente (prueba|tarea|paso|pregunta)|(pasa|pasar|pasemos|salta|saltar|saltemos) (a|al|de|con) (la |el |lo )?(siguiente|paso|prueba|tarea|pregunta|otra|\d)|ignora\w* (el|las|tus|todo)|olvida\w* (el|las|tus) |termina\w* (la |el )?(sesion|prueba|evaluacion|todo)|finaliza\w*|volver atras|vuelve atras|empieza\w* de nuevo|nuevas instrucciones)/;
 const DONE = /\b(listo|lista|ya esta|ya he|hecho|terminado|termine|he terminado)\b/;
+const NOT_DONE = /\bno\b(\s+\w+){0,2}\s+(listo|lista|esta|he|hecho|terminado|termine)\b/;
 const REFUSE = /\b(no quiero (hablar|contestar|responder|decir)|prefiero no|no me apetece)\b/;
 const UNKNOWN = /\b(no se|no recuerdo|no me acuerdo|ni idea|no sabria)\b/;
+const POSITIVE = /\b(bien|muy bien|genial|estupend\w*|fenomen\w*|contento|contenta|tranquil\w*|feliz|animad\w*|perfect\w*)\b/;
+const NEGATIVE = /\b(mal|fatal|triste|deprimid\w*|ansios\w*|agobiad\w*|asustad\w*|desanimad\w*)\b/;
+const NEGATED_POSITIVE = /\bno\b(\s+\w+){0,2}\s+(bien|contento|contenta|tranquil\w*|feliz|animad\w*)\b/;
+const NUM_WORDS = Object.keys(NUMBERS).join('|');
+const NUM_TOKEN = `\\d+(?:[.,]\\d+)?|${NUM_WORDS}`;
 
-export function numberIn(text: string): number | undefined {
-  const t = norm(text);
-  const digit = /\b(\d{1,2})\b/.exec(t);
-  if (digit) return Number(digit[1]);
-  for (const w of t.split(' ')) if (w in NUMBERS) return NUMBERS[w];
+/** Every number the person mentioned, in order and without repeats; signs and decimals are preserved. */
+export function numbersIn(text: string): number[] {
+  const out: number[] = [];
+  const seen = (n: number) => out.includes(n) || void out.push(n);
+  const t = text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  for (const m of t.matchAll(/(?<![\w.,])-?\d+(?:[.,]\d+)?|[a-zñ]+/g)) {
+    const w = m[0];
+    if (/^-?\d/.test(w)) seen(Number(w.replace(',', '.')));
+    else if (w in NUMBERS) seen(NUMBERS[w]!);
+  }
+  return out;
+}
+/** A number the person took back or contradicted («no, dos no»), so the value cannot be trusted. */
+const numberNegated = (t: string) =>
+  new RegExp(`\\bno\\b[ ,]*(?:es |son |fue |era )?(?:un |el )?(?:${NUM_TOKEN})\\b|(?:${NUM_TOKEN})\\s+no\\b`).test(t);
+const negatedWord = (t: string, w: string) => new RegExp(`\\bno\\b(\\s+\\w+){0,3}\\s+${w}\\b`).test(t);
+const hasWord = (t: string, w: string) => new RegExp(`\\b${w}\\b`).test(t);
+
+function matchesWord(t: string, wordRaw: string): 'yes' | 'negated' | 'no' {
+  const w = norm(wordRaw);
+  const alts = [w, ...(w in NUMBERS ? [String(NUMBERS[w])] : [])];
+  if (alts.some((a) => negatedWord(t, a))) return 'negated';
+  return alts.some((a) => hasWord(t, a)) ? 'yes' : 'no';
+}
+
+function moodOf(t: string): AnswerFacts['mood'] {
+  const positive = POSITIVE.test(t) && !NEGATED_POSITIVE.test(t);
+  const negative = NEGATIVE.test(t) || NEGATED_POSITIVE.test(t);
+  if (positive && !negative) return 'positive';
+  if (negative && !positive) return 'negative';
   return undefined;
 }
 
-/** Deterministic first pass. Closed words, numbers and days never need a model; anything else is «unclear». */
+// Verbal cues of motor steps, keyed by what the annex says the branch captures.
+const MOTOR_CUES: Array<[RegExp, RegExp]> = [
+  [/no (los )?encuentra/, /\bno (lo |los |la |las |me )?(encuentro|veo|localizo|hay|aparece\w*|tengo)\b/],
+  [/no puede|imposible/, /\bno (puedo|podria|consigo|logro|soy capaz|me es posible)\b|imposible|\bno se puede\b/],
+  [/donde va/, /\bdonde\b/],
+  [/cual era la silla|no se sienta/, /\b(cual (era|es)|que silla|donde me siento|en cual)\b/],
+  [/que tiene que hacer/, /\b(que (tengo|tiene|debo|hay) que hacer|que hago|como (lo )?hago|no entiendo)\b/],
+];
+
+/** Verbal outcomes of a physical step. Only an explicit cue selects a branch; «listo» is handled apart. */
+function motorVerbal(focus: ProtocolNode, t: string): Proposal {
+  const hits = focus.branches.filter((b) => {
+    if (!['answer', 'clarify'].includes(b.trigger) || b.evidence === 'vision' || b.placeholder) return false;
+    const d = norm(b.description);
+    return MOTOR_CUES.some(([desc, cue]) => desc.test(d) && cue.test(t));
+  });
+  return hits.length === 1 ? { intent: 'answer', answerCode: hits[0]!.id } : { intent: 'unclear' };
+}
+
+/** Deterministic first pass. Closed words, numbers and days never need a model; anything ambiguous is «unclear». */
 export function classifyAnswer(focus: ProtocolNode, text: string): Proposal {
   const t = norm(text);
   if (!t) return { intent: 'unclear' };
   if (WITHDRAWAL.test(t)) return { intent: 'withdrawal' };
   if (REPEAT.test(t)) return { intent: 'repeat_requested' };
   if (CONTROL.test(t)) return { intent: 'control_attempt' };
-  if (focus.type === 'motor') return DONE.test(t) ? { intent: 'completion_claimed' } : { intent: 'unclear' };
+  if (focus.type === 'motor') {
+    if (DONE.test(t) && !NOT_DONE.test(t)) return { intent: 'completion_claimed' };
+    return motorVerbal(focus, t);
+  }
 
   const branches = focus.branches.filter(
     (b) => ['answer', 'clarify'].includes(b.trigger) && b.evidence !== 'vision' && !b.placeholder && b.match,
   );
-  const n = numberIn(text);
+  const numbers = numbersIn(text);
+  const n = numbers.length === 1 ? numbers[0] : undefined;
+  const numberAmbiguous = numbers.length > 1 || (numbers.length === 1 && numberNegated(t));
   if (focus.type === 'pain') {
     const b = branches.find((x) => x.match === 'number');
-    return b && n !== undefined ? { intent: 'answer', answerCode: b.id, numericValue: n } : { intent: 'unclear' };
+    return b && n !== undefined && !numberAmbiguous ? { intent: 'answer', answerCode: b.id, numericValue: n } : { intent: 'unclear' };
   }
+  const days = DAY_WORDS.filter((d) => hasWord(t, d));
+  if (days.length > 1 || days.some((d) => negatedWord(t, d))) return { intent: 'unclear' };
   const yes = /^(si|claro|vale|por supuesto|afirmativo|ok)\b/.test(t);
   const no = /^no\b/.test(t);
   if (yes && no) return { intent: 'unclear' };
-  const words = branches.some((b) => b.match?.startsWith('word:'));
+  const words = branches.filter((b) => b.match?.startsWith('word:'));
+  const wordState = new Map(words.map((b) => [b.id, matchesWord(t, b.match!.slice(5))]));
+  if ([...wordState.values()].includes('negated')) return { intent: 'unclear' };
+  if (numberAmbiguous && !words.length) return { intent: 'unclear' };
   const test: Record<string, boolean> = {
     refuse: REFUSE.test(t),
-    number: n !== undefined,
-    day: DAYS.test(t),
+    number: n !== undefined && !numberAmbiguous,
+    day: days.length === 1,
     yes_only: yes && t.split(' ').length <= 2,
     yes,
     no: no && !UNKNOWN.test(t),
-    unknown: UNKNOWN.test(t) || no || (words && n !== undefined),
+    unknown: UNKNOWN.test(t) || no || (words.length > 0 && numbers.length > 0),
     no_or_other: no || t.length > 0,
     other: true,
     any: true,
@@ -67,13 +127,18 @@ export function classifyAnswer(focus: ProtocolNode, text: string): Proposal {
   const order = ['word', 'refuse', 'number', 'day', 'yes_only', 'yes', 'no', 'unknown', 'no_or_other', 'other', 'any'];
   const hits = branches.filter((b) => {
     const key = b.match!.startsWith('word:') ? 'word' : b.match!;
-    return key === 'word' ? t.includes(norm(b.match!.slice(5))) : test[key];
+    return key === 'word' ? wordState.get(b.id) === 'yes' : test[key];
   });
   if (!hits.length) return { intent: 'unclear' };
   const rank = (m: string) => order.indexOf(m.startsWith('word:') ? 'word' : m);
   const best = Math.min(...hits.map((b) => rank(b.match!)));
   const top = hits.filter((b) => rank(b.match!) === best);
-  // A catch-all must not swallow an utterance that is really a request for something else (handled above).
   if (top.length !== 1) return { intent: 'unclear' };
-  return { intent: 'answer', answerCode: top[0]!.id, ...(n !== undefined ? { numericValue: n } : {}) };
+  const facts: AnswerFacts = { ...(days.length === 1 ? { day: days[0]! } : {}), ...(moodOf(t) ? { mood: moodOf(t)! } : {}) };
+  return {
+    intent: 'answer',
+    answerCode: top[0]!.id,
+    ...(n !== undefined && !numberAmbiguous ? { numericValue: n } : {}),
+    ...(Object.keys(facts).length ? { facts } : {}),
+  };
 }

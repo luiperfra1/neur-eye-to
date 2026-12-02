@@ -103,3 +103,23 @@ async def test_speak_requires_media_and_scripted_session():
     await plain.post("/internal/sessions", headers=H, json=create_body())
     assert (await plain.post(path, headers=H, json=speak_body())).json()["code"] == "NOT_SUPPORTED"
     await m2.shutdown()
+
+
+async def test_speech_start_is_announced_for_each_segment():
+    from pipecat.frames.frames import UserStartedSpeakingFrame
+    from pipecat.processors.frame_processor import FrameDirection
+    from session_state import MediaState
+    from transcript_bridge import PatientTranscriptBridge
+
+    bridge = PatientTranscriptBridge(MediaState("e", 1))
+    sent: list[str] = []
+
+    async def push(frame, direction=FrameDirection.DOWNSTREAM):
+        message = getattr(frame, "message", None)
+        if message:
+            sent.append(message["type"])
+
+    bridge.push_frame = push  # type: ignore[method-assign]
+    bridge._check_started = lambda *_: True  # type: ignore[method-assign]
+    await bridge.process_frame(UserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+    assert sent == ["patient.speech_started"]

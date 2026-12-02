@@ -38,7 +38,16 @@ export function ProtocolTaskPanel({
       live = false;
     };
   }, [evaluationId, revision]);
-  if (!state?.current) return null;
+  if (!state) return null;
+  if (!state.current)
+    return (
+      <section className="protocol-panel" aria-label="Protocolo guiado">
+        <p className="protocol-status">
+          Recorrido guardado ({STATUS[state.execution.status] ?? state.execution.status}). La definición de
+          la versión {state.execution.definitionVersion} ya no está disponible para mostrarlo.
+        </p>
+      </section>
+    );
   const { execution, current } = state;
   async function act(action: string, code?: string) {
     setBusy(true);
@@ -60,7 +69,7 @@ export function ProtocolTaskPanel({
       setBusy(false);
     }
   }
-  const off = busy || !active;
+  const off = busy || !active || state.readOnly === true;
   const motor = current.type === 'motor';
   return (
     <section className="protocol-panel" aria-label="Protocolo guiado">

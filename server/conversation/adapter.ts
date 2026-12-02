@@ -18,6 +18,7 @@ export type AdapterEvent =
       generation: number;
       text: string;
     }
+  | { type: 'speech-started'; generation: number }
   | { type: 'interrupted'; turnId: string; generation: number; textComplete: boolean }
   | { type: 'error'; code: string };
 export interface ConversationAdapter {

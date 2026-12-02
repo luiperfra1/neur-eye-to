@@ -22,6 +22,7 @@ from pipecat.frames.frames import (
     TranscriptionFrame,
     TTSStartedFrame,
     TTSStoppedFrame,
+    UserStartedSpeakingFrame,
 )
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -77,6 +78,9 @@ class PatientTranscriptBridge(_Emitter):
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
+        if isinstance(frame, UserStartedSpeakingFrame):
+            # Lets Node bind the transcript to the step active when the person began to speak.
+            await self._emit_now("patient.speech_started")
         if isinstance(frame, TranscriptionFrame):
             text = frame.text.strip()
             if not text:

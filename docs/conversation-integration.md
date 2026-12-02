@@ -29,9 +29,9 @@ Eventos permitidos: `{type:'state', state}`, `{type:'message', text}` y `{type:'
 7. La ruta de inicio actualmente **rechaza cualquier escala que no sea `simulation`**. No retires esa barrera hasta incorporar un protocolo aprobado, adaptar el modelo de resultados y completar las revisiones de metodología, seguridad y privacidad. El adaptador simulado no administra escalas.
 8. Ejecuta las pruebas del contrato y crea pruebas propias con un servidor de integración falso: errores de inicialización/envío, timeout, cierre remoto, fallo de stop, callbacks fuera de orden, conexión perdida, pausa durante captura, reanudación y cierre mientras habla. Después realiza pruebas supervisadas con el sistema del equipo y únicamente datos ficticios.
 
-## Voz futura
+## Requisitos de la voz
 
-No hay STT ni TTS en esta versión. Una integración de voz debe pedir permisos explícitos, mostrar captura activa y cerrar `MediaStreamTrack.stop()`, colas TTS y conexiones al pausar/finalizar. Las grabaciones no se conservarán por defecto. La transcripción debe conservar incertidumbre y posibilidad de corrección: un error STT no es un resultado incorrecto. Si no puede comprenderse con fiabilidad, solicita a la terapeuta intervención. Los errores de habla nunca deben convertirse en inferencias cognitivas.
+La voz real con Pipecat se describe más abajo. Cualquier integración de voz debe pedir permisos explícitos, mostrar captura activa y cerrar `MediaStreamTrack.stop()`, colas TTS y conexiones al pausar/finalizar. Las grabaciones no se conservarán por defecto. La transcripción debe conservar incertidumbre y posibilidad de corrección: un error STT no es un resultado incorrecto. Si no puede comprenderse con fiabilidad, solicita a la terapeuta intervención. Los errores de habla nunca deben convertirse en inferencias cognitivas.
 
 ## Desconexión y cierre
 

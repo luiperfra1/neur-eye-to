@@ -344,6 +344,9 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
           ...(event.confidence === undefined ? {} : { confidence: event.confidence }),
         });
         break;
+      case 'patient.speech_started':
+        this.emit({ type: 'speech-started', generation: event.generation });
+        break;
       case 'assistant.final':
         this.emit({
           type: 'message',

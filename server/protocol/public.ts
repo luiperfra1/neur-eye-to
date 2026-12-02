@@ -1,6 +1,20 @@
 import type { ProtocolExecution, ProtocolPublicState } from '../../shared/protocol';
 import type { LoadedDefinition } from './definition';
 
+/** Read-only view of a persisted checkpoint. With no matching definition only the execution is shown. */
+export function historicalState(loaded: LoadedDefinition | null, execution: ProtocolExecution): ProtocolPublicState {
+  if (!loaded) return { execution, current: null, canNext: false, canPrevious: false, canRepeat: false, readOnly: true };
+  const view = publicState(loaded, execution);
+  return {
+    ...view,
+    current: view.current && { ...view.current, outcomes: [], milestone: null },
+    canNext: false,
+    canPrevious: false,
+    canRepeat: false,
+    readOnly: true,
+  };
+}
+
 export function publicState(loaded: LoadedDefinition, execution: ProtocolExecution): ProtocolPublicState {
   const node = loaded.node(execution.mainTaskId);
   const dual = loaded.dual(node.id);

@@ -2,9 +2,11 @@ import {
   COMPLETED,
   STOP,
   WAIT_PARENT,
+  type AnswerFacts,
   type Branch,
   type Effect,
   type EventSource,
+  type EvidenceStatus,
   type ProtocolEvent,
   type ProtocolExecution,
   type ProtocolNode,
@@ -13,6 +15,7 @@ import {
   type Target,
 } from '../../shared/protocol';
 import type { LoadedDefinition } from './definition';
+import { evaluateGuard } from './guards';
 
 export type Ctx = { at: string; id: () => string };
 const LOG_LIMIT = 400;
@@ -133,11 +136,21 @@ class Machine {
     else s.status = 'waiting_answer';
   }
 
-  private applyMarks(node: ProtocolNode, b: Branch, source: EventSource) {
+  private applyMarks(node: ProtocolNode, b: Branch, source: EventSource, facts?: AnswerFacts) {
     // A button never proves a motor outcome, so completing by hand marks no variable.
     if (b.trigger === 'complete' && source !== 'mqtt') return;
-    const status = source === 'manual_simulation' ? 'simulated' : 'observed';
-    for (const m of b.marks)
+    const clarifyCount = this.s.log.filter((l) => l.code === b.id && l.visitId === this.s.visitId).length;
+    for (const m of b.marks) {
+      const guard = evaluateGuard(m.condition, { facts, referenceDate: this.s.referenceDate, clarifyCount });
+      // A completion event proves the task ended, not every metric attached to that row.
+      const status: EvidenceStatus =
+        guard === 'not_applicable'
+          ? 'not_observed'
+          : guard === 'unknown' || b.trigger === 'complete'
+            ? 'unknown'
+            : source === 'manual_simulation'
+              ? 'simulated'
+              : 'observed';
       this.s.evidence.push({
         id: this.ctx.id(),
         variable: m.variable,
@@ -151,6 +164,7 @@ class Machine {
         text: m.condition ? `${m.condition}: ${m.text}` : m.text,
         at: this.ctx.at,
       });
+    }
   }
   private recordPain(node: ProtocolNode, value: number | undefined, source: EventSource) {
     const index = this.L.definition.nodes.filter((n) => n.type === 'pain').findIndex((n) => n.id === node.id) + 1;
@@ -249,10 +263,10 @@ class Machine {
   }
 
   /** Applies one branch of the focused node. Replies are spoken before the next prompt, in order. */
-  takeBranch(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number) {
+  takeBranch(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number, facts?: AnswerFacts) {
     const s = this.s;
     this.log(b.trigger, b.id, source);
-    this.applyMarks(node, b, source);
+    this.applyMarks(node, b, source, facts);
     if (node.type === 'pain' && b.match === 'number') this.recordPain(node, numericValue, source);
     const reply = b.reply && !b.silent ? b.reply : null;
     if (b.to === null) {
@@ -321,7 +335,7 @@ class Machine {
       w.delivered = true;
       const n = this.node(w.promptId);
       // Motor steps are never timed: lack of vision is not inactivity.
-      if (n.type !== 'motor') this.fx.push({ type: 'arm', utteranceId, promptId: w.promptId, ms: this.L.definition.window.responseMs });
+      if (n.type !== 'motor' && !w.held) this.fx.push({ type: 'arm', utteranceId, promptId: w.promptId, ms: this.L.definition.window.responseMs });
     }
     this.settle();
   }
@@ -387,6 +401,26 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       m.fx.push({ type: 'cancelTimers' }, { type: 'notify', code: 'presentation_failed' });
       return;
     }
+    case 'presentation.interrupted': {
+      // The cut utterance will never drain: close it so no orphan keeps the step in «presenting».
+      if (!s.pendingUtterances.includes(event.utteranceId)) return reject('unknown_utterance');
+      if (s.status === 'paused') return reject('paused');
+      s.pendingUtterances = s.pendingUtterances.filter((u) => u !== event.utteranceId);
+      if (s.window?.utteranceId === event.utteranceId) s.window = null;
+      s.attention = 'presentation_interrupted';
+      m.fx.push({ type: 'cancelTimers' }, { type: 'notify', code: 'presentation_interrupted' });
+      m.settle();
+      return;
+    }
+    case 'patient.input_received': {
+      live();
+      const w = s.window;
+      if (event.promptId !== m.focusId() || !w || w.promptId !== event.promptId) return reject('stale_prompt');
+      // The answer is being interpreted: that latency is not silence from the patient.
+      w.held = true;
+      m.fx.push({ type: 'cancelTimers' });
+      return;
+    }
     case 'session.suspended': {
       if (['ready', 'paused', 'finished'].includes(s.status)) return reject('not_applicable');
       s.resumeStatus = s.status;
@@ -400,6 +434,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       s.status = s.resumeStatus ?? 'waiting_answer';
       s.resumeStatus = null;
       const w = s.window;
+      if (w) w.held = false;
       if (w?.delivered && L.node(w.promptId).type !== 'motor')
         m.fx.push({ type: 'arm', utteranceId: w.utteranceId, promptId: w.promptId, ms: L.definition.window.responseMs });
       else s.window = null; // never delivered: the therapist recovers the step with «Repetir instrucción»
@@ -409,7 +444,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
     case 'timer.elapsed': {
       live();
       const w = s.window;
-      if (!w || !w.delivered || w.utteranceId !== event.utteranceId || w.promptId !== event.promptId || w.promptId !== m.focusId())
+      if (!w || !w.delivered || w.held || w.utteranceId !== event.utteranceId || w.promptId !== event.promptId || w.promptId !== m.focusId())
         return reject('stale_timer');
       if (L.node(w.promptId).type === 'motor') return reject('motor_not_timed');
       return m.silenceStep(L.node(w.promptId), 'timer');
@@ -447,7 +482,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
     case 'patient.unclear': {
       live();
       s.attention = 'unclear_answer';
-      m.fx.push({ type: 'notify', code: 'unclear_answer' });
+      m.fx.push({ type: 'notify', code: event.technical ? 'classifier_unavailable' : 'unclear_answer' });
       return;
     }
     case 'patient.withdrawal': {
@@ -463,7 +498,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       if (event.promptId !== node.id) return reject('stale_prompt');
       const b = node.branches.find((x) => x.id === event.answerCode);
       if (!b || !['answer', 'clarify'].includes(b.trigger) || b.evidence === 'vision') return reject('invalid_answer');
-      return m.takeBranch(node, b, 'patient', event.numericValue);
+      return m.takeBranch(node, b, 'patient', event.numericValue, event.facts);
     }
     case 'observation':
       return observation(L, m, event, live, reject);
