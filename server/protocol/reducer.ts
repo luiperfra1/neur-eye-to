@@ -710,6 +710,21 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       m.reopen();
       return;
     }
+    case 'patient.time_requested': {
+      live();
+      // Waiting resumes from now; nothing is marked and no repetition is consumed.
+      const w = s.window;
+      if (w) w.held = true;
+      m.reopen();
+      return;
+    }
+    case 'assistant.recovery': {
+      live();
+      const node = focus();
+      if (event.promptId && event.promptId !== node.id) return reject('stale_prompt');
+      m.speak(`${L.definition.repeatLead} ${m.text(node)}`, node.id, 'repetition', true);
+      return;
+    }
     case 'patient.unclear': {
       live();
       s.attention = 'unclear_answer';

@@ -909,3 +909,32 @@ test('urjc-fast: an unintelligible «Bale» on the soup gesture is answered, not
     v.store.close();
   }
 });
+
+test('urjc-fast: asking for time is neither a failed answer nor a requested repetition, and a provider failure marks nothing', async () => {
+  const L = loadDefinition('urjc-actividad01');
+  for (const phrase of ['Un momento por favor', 'Déjeme pensar', 'espere un poco', 'a ver, un segundo']) {
+    for (const id of ['F2.2', '6.3', '4.2.q1']) {
+      assert.equal((classifyAnswer(L.node(id), phrase) as { intent: string }).intent, 'time_requested', `${id}: ${phrase}`);
+    }
+  }
+  assert.equal((classifyAnswer(L.node('4.2.q1'), 'cuchillo') as { intent: string }).intent, 'unclear');
+  const v = await voiceSession();
+  try {
+    await v.goTo('F2.2');
+    await v.flush();
+    v.voice.classifyImpl = async () => {
+      throw new Error('provider down');
+    };
+    const log = v.state().execution.log.length;
+    v.say('mmm');
+    await tick();
+    await v.flush();
+    const e = v.state().execution;
+    assert.equal(e.mainTaskId, 'F2.2');
+    assert.equal(e.log.length, log, 'a provider failure records nothing about the patient');
+    const rep = Object.values(e.repetitionByPrompt).reduce((n, r) => n + r.requested, 0);
+    assert.equal(rep, 0, 'a technical recovery is not a requested repetition');
+  } finally {
+    v.store.close();
+  }
+});

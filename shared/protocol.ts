@@ -288,6 +288,10 @@ export type ProtocolEvent =
   | { type: 'patient.control_attempt' }
   | { type: 'patient.withdrawal' }
   | { type: 'patient.unclear'; technical?: boolean }
+  /** The person asked for time: same task, no marks, no repetition counted. */
+  | { type: 'patient.time_requested' }
+  /** The assistant, not the person, re-asks after a technical failure: it counts as no requested repetition. */
+  | { type: 'assistant.recovery'; promptId?: string }
   | {
       type: 'observation';
       eventId: string;

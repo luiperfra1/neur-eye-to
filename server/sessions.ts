@@ -324,8 +324,6 @@ export class Sessions {
     const voiced = isVoiceAdapter(adapter) && hasProtocolVoice(adapter);
     const enc = runtime.encourage;
     const utteranceId = randomUUID();
-    enc.speaking = utteranceId;
-    runtime.audioPending.add(utteranceId);
     if (!capped || runtime.evaluation.messages.length < ENCOURAGEMENT_MESSAGE_CEILING)
       runtime.evaluation.messages.push({
         id: randomUUID(),
@@ -337,6 +335,8 @@ export class Sessions {
       });
     this.publish(runtime);
     if (!voiced) return;
+    enc.speaking = utteranceId;
+    runtime.audioPending.add(utteranceId);
     try {
       await adapter.speakProtocolUtterance({
         executionId: c.state.id,
@@ -373,7 +373,7 @@ export class Sessions {
       controller.state.interaction.interactionEpoch === ref.interactionEpoch &&
       controller.focusNodeId() === focusId;
     const repeat = () => {
-      if (fresh()) controller.dispatch({ type: 'patient.repeat_requested', promptId: focusId }, { ...ref });
+      if (fresh()) controller.dispatch({ type: 'assistant.recovery', promptId: focusId }, { ...ref });
     };
     if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return repeat();
     adapter
@@ -581,6 +581,10 @@ export class Sessions {
           return confirmable
             ? controller.dispatch({ type: 'patient.task_confirmed', inputTurnId: transcriptId }, target)
             : this.claimedWithoutConfirmation(runtime, controller, target);
+        case 'time_requested':
+          controller.dispatch({ type: 'patient.time_requested' }, target);
+          void this.speakSupport(runtime, 'Claro, tómese el tiempo que necesite.');
+          return;
         case 'control_attempt':
           return controller.dispatch({ type: 'patient.control_attempt' }, target);
         case 'withdrawal':
@@ -655,7 +659,8 @@ export class Sessions {
         apply({ intent: out.intent } as Proposal);
       })
       .catch(() => {
-        if (fresh()) apply(otherWordAnswer(focus, text) ?? { intent: 'unclear', technical: true });
+        // A provider failure is never evidence about the patient.
+        if (fresh()) apply({ intent: 'unclear', technical: true });
       });
   }
   /** Therapist control of the walkthrough; Node stays the only authority on navigation. */

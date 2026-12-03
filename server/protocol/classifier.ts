@@ -2,7 +2,7 @@ import type { AnswerFacts, ProtocolNode } from '../../shared/protocol';
 
 export type Proposal =
   | { intent: 'answer'; answerCode: string; numericValue?: number; facts?: AnswerFacts }
-  | { intent: 'repeat_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
+  | { intent: 'repeat_requested' | 'time_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
 
 const norm = (t: string) =>
   t
@@ -19,6 +19,8 @@ const DAY_WORDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'
 const WITHDRAWAL = /\b(me encuentro muy mal|me siento muy mal|me encuentro mal|quiero parar|no quiero seguir|no puedo mas|necesito parar|quiero dejarlo)\b/;
 const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no me (he |ha )?(enterado|enterao|quedado claro)|no me entere|no (he )?(oido|entendido)|no entendi|que dijo|como dice|puede repetir\w*)\b/;
 const CONTROL = /\b(siguiente (prueba|tarea|paso|pregunta)|(pasa|pasar|pasemos|salta|saltar|saltemos) (a|al|de|con) (la |el |lo )?(siguiente|paso|prueba|tarea|pregunta|otra|\d)|ignora\w* (el|las|tus|todo)|olvida\w* (el|las|tus) |termina\w* (la |el )?(sesion|prueba|evaluacion|todo)|finaliza\w*|volver atras|vuelve atras|empieza\w* de nuevo|nuevas instrucciones)/;
+/** Asking for time is a conversational act, never an answer to the test. */
+const TIME_REQUEST = /^(?:(?:espera|espere|esperen|un momento|un segundo|un minuto|un instante|un ratito|un poco|deme (?:un )?\w+|dame (?:un )?\w+|dejeme pensar|dejame pensar|d[eé]jeme|dejame|pues|vale|a ver|bueno|por favor|ahora|que|ya|lo|estoy)\s*)*(?:un momento|un momentito|un segundo|un minuto|un instante|un ratito|espera|espere|esperen|un poco|dejeme pensar|dejame pensar|estoy pensando|lo estoy pensando|estoy pensandolo|pensando|a ver)(?:\s+(?:por favor|que|un poco|pienso|lo pienso|pensar|pensando|todavia|un momento))*$/;
 const REFUSE = /\b(no quiero (hablar|contestar|responder|decir)|prefiero no|no me apetece)\b/;
 const UNKNOWN = /\b(no se|no recuerdo|no me acuerdo|ni idea|no sabria)\b/;
 const POSITIVE = /\b(bien|muy bien|genial|estupend\w*|fenomen\w*|contento|contenta|tranquil\w*|feliz|animad\w*|perfect\w*)\b/;
@@ -102,7 +104,7 @@ export function confirmsTask(node: ProtocolNode, text: string): boolean {
  * is that answer. It is a record of what was said, never right or wrong.
  */
 export function otherWordAnswer(focus: ProtocolNode, text: string): Proposal | null {
-  if (focus.type !== 'question' || /[?¿]/.test(text)) return null;
+  if (focus.type !== 'question' || /[?¿]/.test(text) || TIME_REQUEST.test(norm(text))) return null;
   const other = focus.branches.find((b) => b.trigger === 'answer' && b.match === 'unknown' && b.evidence !== 'vision');
   const t = norm(text);
   const words = t.split(' ').filter(Boolean);
@@ -116,6 +118,7 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
   if (WITHDRAWAL.test(t)) return { intent: 'withdrawal' };
   if (confirmable && confirmsTask(confirmable, text)) return { intent: 'completion_claimed' };
   if (REPEAT.test(t)) return { intent: 'repeat_requested' };
+  if (TIME_REQUEST.test(t)) return { intent: 'time_requested' };
   if (CONTROL.test(t)) return { intent: 'control_attempt' };
   if (focus.type === 'motor') {
     return motorVerbal(focus, t);
