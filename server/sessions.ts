@@ -49,6 +49,8 @@ type Runtime = {
   protocol: ProtocolController | null;
   /** Bumped whenever pending interpretations of patient input must be discarded. */
   inputNonce: number;
+  /** Bumped whenever the person takes the floor: an auxiliary reply prepared before is never spoken over them. */
+  assistNonce: number;
   /** Step that was active when the patient started speaking; trusted, set by the media channel. */
   /** One stamp per speech start, oldest first: a delayed transcript is judged against its own step. */
   speechStamps: Stamp[];
@@ -199,6 +201,7 @@ export class Sessions {
       streamTimer: null,
       protocol: null,
       inputNonce: 0,
+      assistNonce: 0,
       speechStamps: [],
       paceAnchor: 0,
       gap: null,
@@ -363,9 +366,11 @@ export class Sessions {
     if (runtime.evaluation.status !== 'active') return;
     const focusId = controller.focusNodeId();
     const nonce = runtime.inputNonce;
+    const assistNonce = runtime.assistNonce;
     const fresh = () =>
       runtime.protocol === controller &&
       runtime.inputNonce === nonce &&
+      runtime.assistNonce === assistNonce &&
       !terminal(runtime.evaluation.status) &&
       controller.state.status !== 'paused' &&
       controller.state.visitId === ref.visitId &&
@@ -375,6 +380,9 @@ export class Sessions {
     const repeat = () => {
       if (fresh()) controller.dispatch({ type: 'assistant.recovery', promptId: focusId }, { ...ref });
     };
+    // With communication support nothing may ask the person to speak or confirm: only a neutral, informative phrase.
+    if (controller.state.interaction.communicationSupport)
+      return void this.speakSupport(runtime, 'Seguimos con esta tarea, con calma. La terapeuta está atenta por si necesita ayuda.');
     if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return repeat();
     adapter
       .assistProtocolTurn({
@@ -586,6 +594,7 @@ export class Sessions {
           void this.speakSupport(runtime, 'Claro, tómese el tiempo que necesite.');
           return;
         case 'control_attempt':
+          void this.speakSupport(runtime, 'Seguimos con esta tarea; la terapeuta puede ayudarnos si hace falta.');
           return controller.dispatch({ type: 'patient.control_attempt' }, target);
         case 'withdrawal':
           return controller.dispatch({ type: 'patient.withdrawal' }, target);
@@ -914,6 +923,7 @@ export class Sessions {
           runtime.unpresented = waiting.promptId;
           runtime.protocol.dispatch({ type: 'presentation.interrupted', utteranceId: waiting.utteranceId });
         }
+        runtime.assistNonce++;
         // Speaking suspends the waiting notices; it is not an answer yet.
         runtime.protocol.dispatch({ type: 'patient.speaking', promptId: runtime.protocol.focusNodeId() });
       }

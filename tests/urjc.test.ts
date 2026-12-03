@@ -938,3 +938,23 @@ test('urjc-fast: asking for time is neither a failed answer nor a requested repe
     v.store.close();
   }
 });
+
+test('urjc-fast: an auxiliary reply prepared before the patient spoke again is never spoken over them', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('F0.3.dia');
+    await v.flush();
+    let release!: (s: string) => void;
+    v.voice.assistImpl = () => new Promise((r) => (release = r));
+    const before = v.voice.spoken.length;
+    v.say('mmm');
+    await tick();
+    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    release('Le escucho');
+    await tick();
+    await v.flush();
+    assert.equal(v.voice.spoken.length, before, 'the stale reply is discarded');
+  } finally {
+    v.store.close();
+  }
+});
