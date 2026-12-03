@@ -1,5 +1,5 @@
 import type { AnswerFacts, ProtocolNode } from '../../shared/protocol';
-import { hasConfirmationRequest, isHintRequest, isTentative, socialAct, stripConfirmation } from './dialogue';
+import { asksWellbeing, hasConfirmationRequest, hasEllipsis, isHintRequest, isTentative, socialAct, stripConfirmation, stripEllipsis } from './dialogue';
 
 export type Proposal =
   | {
@@ -8,7 +8,7 @@ export type Proposal =
       numericValue?: number;
       facts?: AnswerFacts;
       /** What else the turn contained: a courtesy question to the assistant, or a day given tentatively. */
-      lateral?: 'social' | 'tentative_day' | 'confirmation';
+      lateral?: 'social' | 'tentative_day' | 'confirmation' | 'elliptical';
     }
   | { intent: 'repeat_requested' | 'social' | 'hint_request' | 'time_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
 
@@ -130,7 +130,7 @@ export function otherWordAnswer(focus: ProtocolNode, text: string): Proposal | n
  * text itself, so it needs no model; anything else that merely fails to be a number stays an interpretation question.
  */
 const INTERROGATIVE =
-  /\b(quien(?:es)?|cual(?:es)?|cuando|donde|cuanto[sa]?|por que|para que|que (?:es|son|significa|van|hacen|hace|pasa|pasara)|como (?:se|es|son|funciona|puedo|puede)|(?:puede|puedes|podria|podrias) (?:decir|explicar|contar)\w*|quiero saber|me gustaria saber|digame|dime)\b/;
+  /\b(quien(?:es)?|cual(?:es)?|cuando|donde|cuanto[sa]?|por que|para que|que (?:es|son|significa|van|hacen|hace|pasa|pasara)|como (?:se|es|son|funciona|puedo|puede)|(?:puede|puedes|podria|podrias) (?:decir|explicar|contar)\w*|quiero saber|me gustaria saber|digame|dime|y (?:tu|usted))\b/;
 /**
  * Whether the turn seems to hold another act besides a candidate answer: a question, a request, an aside. It is judged by
  * words as well as punctuation (a transcription may carry none); a question about the scale itself and tag questions
@@ -149,7 +149,7 @@ export const hasOtherAct = (focus: ProtocolNode, text: string) => asksSomething(
  */
 export function residualAct(focus: ProtocolNode, text: string, assistantName?: string): string | null {
   let rest = text;
-  const social = socialAct(text, assistantName);
+  const social = socialAct(text, assistantName, asksWellbeing(focus.utterance));
   if (social) rest = social.rest;
   if (hasConfirmationRequest(rest)) rest = stripConfirmation(rest);
   return rest.trim() && asksSomething(rest, focus.type === 'pain') ? rest : null;
@@ -185,11 +185,19 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
       return inner.intent === 'answer' ? { ...inner, lateral: 'confirmation' } : { intent: 'hint_request' };
     }
     // A social act is separated before any generic branch (other/any) can take it for the answer.
-    const social = socialAct(text, assistantName);
+    const social = socialAct(text, assistantName, asksWellbeing(focus.utterance));
     if (social) {
       if (!social.rest) return { intent: 'social' };
       const inner = classifyAnswer(focus, social.rest, confirmable, assistantName);
       return inner.intent === 'answer' ? { ...inner, lateral: 'social' } : inner;
+    }
+  }
+  // «No, ¿y tú?»: the main answer is kept and the elliptical question is left to be interpreted against the current question.
+  if (focus.type !== 'motor' && hasEllipsis(text)) {
+    const main = stripEllipsis(text);
+    if (main && !asksSomething(main, focus.type === 'pain')) {
+      const inner = classifyAnswer(focus, main, confirmable, assistantName);
+      if (inner.intent === 'answer') return { ...inner, lateral: 'elliptical' };
     }
   }
   if (focus.type === 'motor') {

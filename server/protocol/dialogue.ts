@@ -13,7 +13,13 @@ export const norm = (t: string) =>
     .trim();
 
 const GREETING = /\b(hola|buenas|buenos dias|buenas tardes|buenas noches|hey)\b/g;
-const WELLBEING = /\b(como (?:estas|esta usted|te encuentras|te va|le va|andas)|que tal(?: estas| esta usted| tu| usted)?|y tu|y usted)\b/g;
+const WELLBEING = /\b(como (?:estas|esta usted|te encuentras|te va|le va|andas)|que tal(?: estas| esta usted| tu| usted)?)\b/g;
+/** «¿Y tú?» is elliptical: it is a courtesy only when the pending question asked how the person is; otherwise it refers to that question. */
+const ELLIPSIS = /\by (?:tu|usted)\b/g;
+export const hasEllipsis = (text: string) => new RegExp(ELLIPSIS.source).test(norm(text));
+export const stripEllipsis = (text: string) => norm(text).replace(ELLIPSIS, ' ').replace(/\s+/g, ' ').trim();
+/** Whether a question asks how the person is (the only case where a bare «¿y tú?» returns a courtesy). */
+export const asksWellbeing = (question: string) => /\bcomo (?:se encuentra|se siente|esta usted|te encuentras|te sientes|estas)\b/.test(norm(question));
 const IDENTITY = /\b(como te llamas|como se llama usted|quien eres|quien es usted)\b/g;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Thanks that close a courtesy exchange: never part of an answer. */
@@ -30,13 +36,13 @@ export type SocialAct = {
  * A greeting or a courtesy question addressed to the assistant. It is detected by its meaning, not by punctuation
  * (a transcription may carry no question marks): `rest` is whatever is left once the social part is removed.
  */
-export function socialAct(text: string, assistantName = 'Marta'): SocialAct | null {
+export function socialAct(text: string, assistantName = 'Marta', wellbeingAsked = false): SocialAct | null {
   const t = norm(text);
   const name = norm(assistantName);
   const nameRe = name ? new RegExp(`\\b(?:${escape(name)}|senorita)\\b`, 'g') : /\bsenorita\b/g;
   const claim = name ? new RegExp(`\\b(?:eres|es usted)\\s+(${escape(name)})\\b`).exec(t) : null;
   const greeted = new RegExp(GREETING.source).test(t);
-  const wellbeing = new RegExp(WELLBEING.source).test(t);
+  const wellbeing = new RegExp(WELLBEING.source).test(t) || (wellbeingAsked && new RegExp(ELLIPSIS.source).test(t));
   const who = new RegExp(IDENTITY.source).test(t);
   const thanks = new RegExp(THANKS.source).test(t);
   if (!greeted && !wellbeing && !who && !claim) {
@@ -48,6 +54,7 @@ export function socialAct(text: string, assistantName = 'Marta'): SocialAct | nu
   const rest = t
     .replace(GREETING, ' ')
     .replace(WELLBEING, ' ')
+    .replace(wellbeingAsked ? ELLIPSIS : /$^/, ' ')
     .replace(IDENTITY, ' ')
     .replace(claim ? new RegExp(claim[0]) : /$^/, ' ')
     .replace(nameRe, ' ')

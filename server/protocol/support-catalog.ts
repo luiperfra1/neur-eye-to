@@ -8,6 +8,7 @@ export type SupportReason =
   | 'answer_wait'
   | 'time_grant'
   | 'technical_recovery'
+  | 'technical_neutral'
   | 'completion_ack'
   | 'completion_needs_observation';
 
@@ -52,6 +53,8 @@ const MEMORY_NODES = new Set(['F0.2', 'F0.3.dia', 'F0.3.manana', 'F2.2', 'F3.1',
 const FIXED: Record<Exclude<SupportReason, 'motor_wait' | 'answer_wait'>, Phrase[]> = {
   time_grant: [{ id: 'fixed.time', text: 'Claro, tómese el tiempo que necesite.' }],
   technical_recovery: [{ id: 'fixed.technical', text: 'Perdone, no le he oído bien.' }],
+  // An output or interpretation failure says nothing about having heard the person.
+  technical_neutral: [{ id: 'fixed.technical_neutral', text: 'Disculpe, un momento, por favor.' }],
   completion_ack: [{ id: 'fixed.ack', text: 'De acuerdo, gracias.' }],
   completion_needs_observation: [
     { id: 'fixed.observation', text: 'De acuerdo, gracias. La terapeuta lo confirmará.' },

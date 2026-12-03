@@ -32,7 +32,7 @@ import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
 import { ambiguousNumber, candidateFormat, classifyAnswer, hasOtherAct, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
-import { dayAck, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
+import { asksWellbeing, dayAck, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -835,7 +835,7 @@ export class Sessions {
       const done = recoveryOnly(() => this.resumeWaiting(runtime, controller, ref));
       // With communication support nothing may ask the person to speak or confirm: only a neutral phrase.
       if (controller.state.interaction.communicationSupport)
-        return void this.speakCatalog(runtime, 'technical_recovery', false, { guard: fresh, settled: done });
+        return void this.speakCatalog(runtime, 'technical_neutral', false, { guard: fresh, settled: done });
       if (!reply || !controller.state.window) {
         // Local fallback: the assistant re-asks without counting a repetition the person never requested.
         runtime.unpresented = null;
@@ -1133,14 +1133,14 @@ export class Sessions {
               : p.lateral === 'confirmation'
                 ? noted(p.facts?.day ?? p.numericValue)
                 : null;
-          const lead = ack ?? (p.lateral === 'social' ? socialLead(socialAct(text, name) ?? { kind: 'ask', greeted: false, rest: '' }, name) : null);
+          const lead = ack ?? (p.lateral === 'social' ? socialLead(socialAct(text, name, asksWellbeing(focus.utterance)) ?? { kind: 'ask', greeted: false, rest: '' }, name) : null);
           if (!lead) return give(false);
           const candidate = { answerCode: p.answerCode, ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}), ...(p.facts ? { facts: p.facts } : {}) };
           return void this.continueAfter(runtime, controller, target, transcriptId, candidate, lead, (cid) => give(!!ack, cid));
         }
         case 'social':
         case 'hint_request': {
-          const lead = p.intent === 'hint_request' ? HINT_LEAD : socialLead(socialAct(text, controller.state.assistantName) ?? { kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName);
+          const lead = p.intent === 'hint_request' ? HINT_LEAD : socialLead(socialAct(text, controller.state.assistantName, asksWellbeing(focus.utterance)) ?? { kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName);
           this.store.audit('system', `protocol.lateral.${p.intent}`, runtime.evaluation.id);
           return controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead }, target);
         }
