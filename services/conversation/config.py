@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ class Settings:
     whisper_compute_type: str = "float16"
     phonon_model_uri: str = "hf://gradium/phonon-40m-es"
     phonon_voice_index: int = 0
-    phonon_voice: str = "Alicia"  # Castilian Spanish female voice of the Phonon catalog; empty uses the index
+    phonon_voice: str = "Nerea"  # Castilian Spanish female voice of the Phonon catalog; empty uses the index
     vad_stop_secs: float = 0.8
     user_turn_grace_secs: float = 2.5
     max_context_messages: int = 40
@@ -41,6 +42,21 @@ def _int(env: Mapping[str, str], name: str, default: int, low: int, high: int) -
         raise ConfigError(f"{name} must be an integer") from error
     if not low <= value <= high:
         raise ConfigError(f"{name} must be between {low} and {high}")
+    return value
+
+
+def _float(env: Mapping[str, str], name: str, default: float, low: float, high: float) -> float:
+    raw = env.get(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw.strip())
+    except ValueError as error:
+        raise ConfigError(f"{name} must be a number") from error
+    if not math.isfinite(value):
+        raise ConfigError(f"{name} must be a finite number")
+    if not low <= value <= high:
+        raise ConfigError(f"{name} must be between {low:g} and {high:g}")
     return value
 
 
@@ -64,7 +80,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         phonon_model_uri=env.get("PHONON_MODEL_URI", Settings.phonon_model_uri),
         phonon_voice=env.get("PHONON_VOICE", Settings.phonon_voice).strip(),
         phonon_voice_index=_int(env, "PHONON_VOICE_INDEX", 0, 0, 1000),
-        vad_stop_secs=float(env.get("VAD_STOP_SECS", Settings.vad_stop_secs)),
-        user_turn_grace_secs=float(env.get("PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000)) / 1000,
+        vad_stop_secs=_float(env, "VAD_STOP_SECS", Settings.vad_stop_secs, 0.1, 5.0),
+        # Same unit and range (0–30000 ms) as the Node profile.
+        user_turn_grace_secs=_float(env, "PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000, 0, 30_000) / 1000,
         max_context_messages=_int(env, "MAX_CONTEXT_MESSAGES", 40, 4, 200),
     )

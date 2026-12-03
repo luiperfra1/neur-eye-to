@@ -127,6 +127,11 @@ export function ProtocolTaskPanel({
           {current.dual.questionTitle ? ` (${current.dual.questionTitle})` : ''}
         </p>
       ) : null}
+      {execution.attention === 'recovery_exhausted' ? (
+        <p role="alert" className="protocol-attention">
+          El asistente no ha conseguido retomar la espera tras varios intentos. Atienda a la persona y use «Repetir» o «Siguiente».
+        </p>
+      ) : null}
       {execution.attention === 'waiting_response' || execution.attention === 'prolonged_wait' ? (
         <p className="protocol-status" role="status">
           {execution.attention === 'prolonged_wait' ? 'Espera prolongada' : 'Esperando respuesta'}

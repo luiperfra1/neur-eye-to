@@ -81,6 +81,10 @@ const ENCOURAGEMENT = [
 ];
 // Auxiliary phrases never consume the room a complete walkthrough needs inside the message limit.
 const ENCOURAGEMENT_MESSAGE_CEILING = 150;
+/** The instruction the person actually heard: the adapted variant while communication support is on. */
+function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
+  return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
+}
 type Ref = { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number };
 type Stamp = { visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
 // Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
@@ -285,6 +289,8 @@ export class Sessions {
     if (!['waiting_answer', 'waiting_observation', 'waiting_motor_and_dialogue'].includes(s.status)) return false;
     if (s.attention && !['waiting_response', 'prolonged_wait'].includes(s.attention)) return false;
     if (s.pendingUtterances.length || s.window?.held || runtime.turns.size) return false;
+    // A question with its own silence timer is followed up by the repetition, never by a competing phrase.
+    if (s.window && s.interaction.profile.autoReprompt && c.loaded.node(c.focusNodeId()).type !== 'motor') return false;
     return !runtime.gap && !runtime.audioPending.size && !runtime.encourage.speaking;
   }
   /** Keeps at most one pending supportive phrase, scheduled from the last pertinent activity. */
@@ -338,6 +344,7 @@ export class Sessions {
   private speakSupport(runtime: Runtime, text: string, capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
     const c = runtime.protocol;
     if (!c) return Promise.resolve();
+    const revision = c.state.interaction.communicationRevision;
     const run = async (ok: boolean) => {
       const adapter = runtime.adapter;
       const live = runtime.protocol;
@@ -348,6 +355,8 @@ export class Sessions {
         runtime.holder ||
         live.state.pendingUtterances.length ||
         runtime.gap ||
+        // The adaptation is revalidated: a phrase prepared under another setting is never played.
+        live.state.interaction.communicationRevision !== revision ||
         (opts.guard && !opts.guard())
       )
         return ok;
@@ -401,6 +410,8 @@ export class Sessions {
       runtime.assistNonce === assistNonce &&
       runtime.evaluation.status === 'active' &&
       !terminal(runtime.evaluation.status) &&
+      runtime.evaluation.assistantState !== 'error' &&
+      runtime.evaluation.assistantState !== 'disconnected' &&
       controller.state.status !== 'paused' &&
       controller.state.visitId === ref.visitId &&
       controller.state.taskEpoch === ref.taskEpoch &&
@@ -509,6 +520,7 @@ export class Sessions {
         if (!runtime.mediaCloser) return void queueMicrotask(() => failed(fx.utteranceId));
         runtime.audioPending.add(fx.utteranceId);
         const state = runtime.protocol!.state;
+        const revision = state.interaction.communicationRevision;
         // The narrator works while the pause elapses; its answer only counts inside the profile's budget.
         const bridge = fx.bridge && !runtime.lastWasReply ? this.narrate(runtime, adapter, fx) : null;
         runtime.output = runtime.output.then(async (ok) => {
@@ -520,6 +532,13 @@ export class Sessions {
           }
           if (!ok) {
             failed(fx.utteranceId);
+            return true;
+          }
+          // Text prepared under another adaptation is never played; the engine re-plans the step.
+          if (live.interaction.communicationRevision !== revision) {
+            runtime.audioPending.delete(fx.utteranceId);
+            runtime.protocol?.dispatch({ type: 'presentation.interrupted', utteranceId: fx.utteranceId });
+            if (runtime.protocol) this.recoverIfOrphaned(runtime);
             return true;
           }
           // A real, cancellable pause between the patient's turn / the previous drain and the next question.
@@ -553,6 +572,12 @@ export class Sessions {
               runtime.audioPending.delete(fx.utteranceId);
               return true;
             }
+          }
+          if (runtime.protocol!.state.interaction.communicationRevision !== revision) {
+            runtime.audioPending.delete(fx.utteranceId);
+            runtime.protocol?.dispatch({ type: 'presentation.interrupted', utteranceId: fx.utteranceId });
+            if (runtime.protocol) this.recoverIfOrphaned(runtime);
+            return true;
           }
           runtime.lastWasReply = fx.role === 'reply';
           // The chat shows what is actually spoken, link included.
@@ -642,7 +667,7 @@ export class Sessions {
       const early = classifyAnswer(focus, text, confirmable);
       if (early.intent === 'withdrawal') return void controller.dispatch({ type: 'patient.withdrawal' }, { ...ref });
       // Nothing is scored; the assistant answers briefly and asks the question it never got to ask.
-      return void this.answerPatient(runtime, controller, focus.utterance, text, ref);
+      return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
     }
     const apply = (p: Proposal | { intent: 'unclear'; technical: true }) => {
       const target = { ...ref };
@@ -688,7 +713,7 @@ export class Sessions {
             { type: 'patient.unclear', ...('technical' in p ? { technical: true } : {}) },
             target,
           );
-          this.answerPatient(runtime, controller, focus.utterance, text, target);
+          this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, target);
           return out;
         }
       }
@@ -731,7 +756,7 @@ export class Sessions {
         taskEpoch: ref.taskEpoch,
         transcriptId,
         taskId: focusId,
-        question: focus.utterance,
+        question: effectiveUtterance(controller, focus),
         allowedAnswers: allowed,
         facts: {
           fechaReferencia: controller.state.referenceDate,

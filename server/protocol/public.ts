@@ -1,5 +1,5 @@
 import type { ProtocolExecution, ProtocolPublicState } from '../../shared/protocol';
-import { omittedTail, type LoadedDefinition } from './definition';
+import { type LoadedDefinition } from './definition';
 
 /** Read-only view of a persisted checkpoint. With no matching definition only the execution is shown. */
 export function historicalState(loaded: LoadedDefinition | null, execution: ProtocolExecution): ProtocolPublicState {
@@ -23,7 +23,7 @@ export function publicState(loaded: LoadedDefinition, execution: ProtocolExecuti
   const outcomes =
     node.type === 'motor' && execution.motorStatus === 'waiting'
       ? node.branches
-          .filter((b) => ['answer', 'observation', 'clarify'].includes(b.trigger) && b.evidence !== 'verbal' && !b.placeholder && !(execution.interaction?.communicationSupport && b.jump && b.to && omittedTail(loaded, b.to)))
+          .filter((b) => ['answer', 'observation', 'clarify'].includes(b.trigger) && b.evidence !== 'verbal' && !b.placeholder)
           .map((b) => ({ code: b.id, label: b.description }))
       : [];
   return {

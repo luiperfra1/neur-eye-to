@@ -15,13 +15,14 @@ import {
   type SpeakRole,
   type Target,
 } from '../../shared/protocol';
-import { omittedTail, type LoadedDefinition } from './definition';
+import { type LoadedDefinition } from './definition';
 import { evaluateGuard } from './guards';
 import { ADAPTED_PROFILE } from './interaction-config';
 
 export type Ctx = { at: string; id: () => string };
 const LOG_LIMIT = 400;
 const SEEN_LIMIT = 200;
+const MAX_RECOVERIES = 3;
 /** A reply that asks the patient to speak back; adapted variants must never contain one. */
 const ORAL_REQUEST = /d[ií]game|d[ií]ga |av[ií]se|listo|ya est[aá]|resp[oó]nd|cu[eé]nte|[¿?]/i;
 
@@ -101,6 +102,11 @@ class Machine {
     return this.s.dialogueStatus === 'active' && this.s.dialogueTaskId
       ? this.s.dialogueTaskId
       : this.s.mainTaskId;
+  }
+  recoveryCount(nodeId: string) {
+    const r = this.rep(nodeId);
+    r.recoveries = (r.recoveries ?? 0) + 1;
+    return r;
   }
   private rep(nodeId: string) {
     return (this.s.repetitionByPrompt[`${this.s.visitId}:${nodeId}`] ??= { automatic: 0, requested: 0 });
@@ -384,8 +390,6 @@ class Machine {
     const resolved = s.motorStatus === 'completed' || s.motorStatus === 'not_completed';
     if (!resolved || !s.exit || s.dialogueStatus === 'active' || s.dialogueStatus === 'not_started') return this.settle();
     const { to, jump } = s.exit;
-    // With communication support a jump into an entirely oral tail would end the run and drop every motor task in between.
-    if (jump && this.adapted && omittedTail(this.L, to)) return this.goMain(origin.next);
     if (jump) this.skipChain(origin, to, 'branch_jump');
     this.goMain(to);
   }
@@ -446,7 +450,6 @@ class Machine {
       }
       return this.tryLeave(node);
     }
-    if (b.jump && this.adapted && omittedTail(this.L, b.to)) return this.goMain(node.next);
     if (b.jump) this.skipChain(node, b.to, 'branch_jump');
     this.goMain(b.to);
   }
@@ -731,6 +734,15 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       live();
       const node = focus();
       if (event.promptId && event.promptId !== node.id) return reject('stale_prompt');
+      const rec = m.recoveryCount(node.id);
+      // The automatic recovery is bounded: after that the clinician is told, never an endless re-ask.
+      if (rec.recoveries! > MAX_RECOVERIES) {
+        s.attention = 'recovery_exhausted';
+        s.status = 'needs_therapist';
+        s.window = null;
+        m.fx.push({ type: 'cancelTimers' }, { type: 'notify', code: 'recovery_exhausted' });
+        return;
+      }
       if (s.attention === 'unclear_answer' || s.attention === 'presentation_interrupted') s.attention = null;
       m.speak(`${event.lead ?? L.definition.repeatLead} ${m.text(node)}`, node.id, 'repetition', true);
       return;

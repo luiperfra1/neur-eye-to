@@ -57,6 +57,18 @@ def test_config_requires_token():
     assert load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN}).token == TOKEN
 
 
+@pytest.mark.parametrize("name", ["VAD_STOP_SECS", "PROTOCOL_USER_TURN_GRACE_MS"])
+@pytest.mark.parametrize("value", ["abc", "", "nan", "inf", "-1", "999999"])
+def test_config_rejects_invalid_turn_timing(name, value):
+    with pytest.raises(ConfigError, match=name):
+        load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN, name: value})
+
+
+def test_config_turn_timing_units():
+    s = load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN, "VAD_STOP_SECS": "0.5", "PROTOCOL_USER_TURN_GRACE_MS": "1500"})
+    assert (s.vad_stop_secs, s.user_turn_grace_secs) == (0.5, 1.5)
+
+
 async def test_auth_required(client):
     r = await client.post("/internal/sessions", json={})
     assert r.status_code == 401
@@ -178,5 +190,5 @@ async def test_tts_cancellation_stops_producer():
 
 
 def test_phonon_voice_is_selected_by_name():
-    tts = PhononTTSService(FakeTTS("ok"), 0, voice_name="Alicia")
-    assert tts._voice == "Alicia"
+    tts = PhononTTSService(FakeTTS("ok"), 0, voice_name="Nerea")
+    assert tts._voice == "Nerea"

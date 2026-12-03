@@ -121,13 +121,18 @@ test('interaction: an informative greeting issued with support still advances if
   assert.notEqual(sim.s.mainTaskId, 'F0.1.saludo');
 });
 
-test('interaction: with communication support a jump into an all-oral tail does not end the run', () => {
-  const sim = new Sim(ADAPTED_PROFILE, true).start();
-  sim.goto('1.2');
-  sim.send({ type: 'observation', eventId: 'o1', kind: 'observation', code: '1.2.b03', source: 'manual_simulation' });
-  sim.deliver();
-  assert.notEqual(sim.s.status, 'finished');
-  assert.equal(sim.s.mainTaskId, '1.3');
+test('interaction: with communication support the explicit jumps of the source are kept and the adapted run closes coherently', () => {
+  for (const [node, code, dest] of [['1.1', '1.1.b03', '1.3'], ['1.2', '1.2.b03', 'F2.1'], ['5.1', '5.1.b03', '6.1']] as const) {
+    const sim = new Sim(ADAPTED_PROFILE, true).start();
+    sim.goto(node);
+    sim.send({ type: 'therapist.repeat' } as never);
+    sim.deliver();
+    if (node === '1.2') sim.send({ type: 'observation', eventId: 'o1', kind: 'observation', code, source: 'manual_simulation' });
+    else sim.send({ type: 'patient.answer', promptId: node, answerCode: code });
+    sim.deliver();
+    assert.ok(sim.s.mainTaskId === dest || sim.s.status === 'finished', `${node} reached ${sim.s.mainTaskId}`);
+    assert.ok(sim.s.skipped.some((k) => k.cause === 'branch_jump'), 'the skipped physical tasks stay visible');
+  }
 });
 
 test('interaction: after an unclear turn the wait is re-armed, and the first silence at 15 s checks on the person', () => {
@@ -142,4 +147,20 @@ test('interaction: after an unclear turn the wait is re-armed, and the first sil
   assert.equal(arm.kind, 'silence');
   sim.send({ type: 'timer.elapsed', promptId: arm.promptId, utteranceId: arm.utteranceId, kind: 'silence' });
   assert.match(sim.speaks()[0]!.text, /^¿Se encuentra bien\? ¿Ha entendido la pregunta\?/);
+});
+
+test('interaction: automatic recovery is bounded and then alerts the clinician instead of re-asking forever', () => {
+  const sim = new Sim().start();
+  sim.goto('F0.3.dia');
+  const focus = sim.s.mainTaskId;
+  for (let i = 0; i < 3; i++) {
+    sim.send({ type: 'assistant.recovery', promptId: focus });
+    assert.equal(sim.speaks().length, 1);
+    sim.deliver();
+  }
+  sim.send({ type: 'assistant.recovery', promptId: focus });
+  assert.equal(sim.speaks().length, 0);
+  assert.equal(sim.s.status, 'needs_therapist');
+  assert.equal(sim.s.attention, 'recovery_exhausted');
+  assert.ok(sim.fx.some((e) => e.type === 'notify' && e.code === 'recovery_exhausted'));
 });

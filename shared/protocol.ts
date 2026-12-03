@@ -235,7 +235,7 @@ export type ProtocolExecution = {
   dialogueStatus: 'not_applicable' | 'not_started' | 'active' | 'completed' | 'skipped';
   status: ExecutionStatus;
   activeUtteranceId: string | null;
-  repetitionByPrompt: Record<string, { automatic: number; requested: number }>;
+  repetitionByPrompt: Record<string, { automatic: number; requested: number; recoveries?: number }>;
   visitedMainTasks: Array<{ taskId: string; visitId: string }>;
   visionMode: 'manual' | 'mqtt';
   // Auxiliary state
@@ -252,6 +252,7 @@ export type ProtocolExecution = {
     | 'navigation_request'
     | 'presentation_failed'
     | 'presentation_interrupted'
+    | 'recovery_exhausted'
     | 'unclear_answer'
     | 'waiting_response'
     | 'prolonged_wait'

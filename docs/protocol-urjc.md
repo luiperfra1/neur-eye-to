@@ -42,6 +42,18 @@ ramas no cambia. No hay validación clínica de estos tiempos.
 - **Turno lógico.** En modo protocolo, Python agrega los segmentos de VAD de un turno (espera de gracia
   `PROTOCOL_USER_TURN_GRACE_MS`, 2,5 s) y envía **una** transcripción a Node; el LLM libre no responde. Un
   turno que termina sin texto emite `patient.turn_empty` y se reanuda la espera sin inventar respuesta.
+- **Identidad del turno y salida única.** Python genera un `inputTurnId` por turno lógico (los reinicios de VAD
+  lo conservan) y lo envía en inicio de voz, transcripción y turno vacío; Node correlaciona por identidad, no por
+  orden. Instrucciones, aclaraciones, acuses, narrador y acompañamiento salen por una sola cadena; una ayuda o
+  clasificación antigua se descarta si cambia el turno, la tarea, la adaptación, la conexión o el estado.
+  Clasificación y ayuda tienen presupuesto (`PROTOCOL_CLASSIFY_BUDGET_MS` 3000, `PROTOCOL_ASSIST_BUDGET_MS` 2000)
+  con fallback local, y ese tiempo no cuenta como silencio. «Un momento» concede `PROTOCOL_TIME_GRANT_MS` (30 s)
+  desde la entrega del acuse, sin repetición ni marca. La recuperación automática tras una interrupción se limita
+  a 3 intentos por pregunta; después queda «recovery_exhausted» y se avisa a la terapeuta.
+- **Validación de configuración (Python).** `VAD_STOP_SECS` (0,1–5 s) y `PROTOCOL_USER_TURN_GRACE_MS` (0–30000 ms,
+  mismo rango que Node) deben ser numéricos y finitos; el servicio no arranca con un mensaje que nombra la variable.
+- **Saltos del Word con apoyo.** La adaptación omite o reformula preguntas pero no altera los saltos explícitos
+  (p. ej. 1.2 → F2.1); las tareas saltadas quedan registradas como `branch_jump`.
 - **Narrador.** Antes de una pregunta tras una respuesta del paciente, un modelo puede aportar una frase
   de enlace (≤18 palabras, sin preguntas, sin URL ni JSON; endpoint privado `/bridge`). Solo recibe el texto
   literal de la siguiente pregunta, nunca contenido del paciente. Presupuesto `PROTOCOL_BRIDGE_TIMEOUT_MS`

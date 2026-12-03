@@ -1006,13 +1006,13 @@ test('urjc-fast: an old empty turn or an old classification never releases or an
   }
 });
 
-for (const support of [false, true]) {
+for (const support of [false]) {
   test(`urjc-fast: a time request grants a configurable wait from the acknowledgement, then checks in (support ${support})`, async () => {
     const v = await voiceSession();
     try {
       await v.goTo('F2.2');
       await v.flush();
-      if (support) await v.control('communication_support', 'on').catch(() => undefined);
+      if (support) v.sessions.protocolSettings(v.id, { requestId: randomUUID(), expectedRevision: v.state().execution.revision, communicationSupportEnabled: true }, 'test');
       const mark = v.voice.spoken.length;
       v.say('Un momento por favor');
       await tick();
@@ -1031,3 +1031,46 @@ for (const support of [false, true]) {
     }
   });
 }
+
+test('urjc-fast: help prepared before communication support was switched is never played, and the engine re-plans', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('F0.3.dia');
+    await v.flush();
+    let release!: (s: string) => void;
+    v.voice.assistImpl = () => new Promise((r) => (release = r));
+    v.say('mmm');
+    await tick();
+    v.sessions.protocolSettings(v.id, { requestId: randomUUID(), expectedRevision: v.state().execution.revision, communicationSupportEnabled: true }, 'test');
+    await tick();
+    const mark = v.voice.spoken.length;
+    release('Le escucho, dígame algo');
+    await tick();
+    await v.flush();
+    assert.equal(v.voice.spoken.some((s, i) => i >= mark && /dígame/.test(s.text)), false);
+  } finally {
+    v.store.close();
+  }
+});
+
+test('urjc-fast: with communication support a time request is acknowledged without asking for voice or repeating', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('1.1');
+    await v.flush();
+    v.sessions.protocolSettings(v.id, { requestId: randomUUID(), expectedRevision: v.state().execution.revision, communicationSupportEnabled: true }, 'test');
+    await v.flush();
+    const mark = v.voice.spoken.length;
+    v.say('Un momento por favor');
+    await tick();
+    await v.flush();
+    const said = v.voice.spoken.slice(mark).map((s) => s.text);
+    assert.ok(said.length <= 1, JSON.stringify(said));
+    assert.equal(said.some((t) => /d[ií]game|listo|ya est[aá]|\?/.test(t)), false);
+    v.clock.advance(120_000);
+    await v.flush();
+    assert.equal(Object.values(v.state().execution.repetitionByPrompt).reduce((n, r) => n + r.automatic, 0), 0, 'a motor step is never timed');
+  } finally {
+    v.store.close();
+  }
+});
