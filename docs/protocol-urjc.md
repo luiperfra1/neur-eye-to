@@ -126,3 +126,14 @@ El diseño exige **un único proceso Python** (el estado de sesión está en mem
 **Entrega de locuciones.** Cada locución tiene un único desenlace en un registro: `queued → accepted (Python) → playing → sent → delivered`, o `interrupted` / `failed` (causas `tts`, `connection`, `timeout`, `rejected`, `not_confirmed`). Sin inicio de reproducción o sin confirmación dentro de `PROTOCOL_DELIVERY_TIMEOUT_MS` (más la duración estimada) falla y se corta la salida. Una pregunta no entregada no abre ventana de respuesta; se reintenta hasta 2 veces y después queda «ayuda requerida» con Repetir/Siguiente utilizables. El texto del chat se conserva marcado como «Audio no entregado». Las confirmaciones tardías de locuciones resueltas o sustituidas se descartan.
 
 **Límites conocidos:** la detección de inicio de reproducción depende de `playback.begin/end` de Python (sin validar con voz real).
+
+## Dos intentos en preguntas numéricas (sin validar)
+
+Política `urjc-dialogue-policy-1`, perfil `urjc-interaction-adapted-6`; `PROTOCOL_MAX_INVALID_ANSWERS` (1–5, por defecto 2). No forma parte del Word.
+
+- Dolor (F0.1, 2.2.q7, F2.4): sólo enteros 0–5. El reductor lo exige aunque lo proponga el modelo o un llamador; nunca se trunca 6 a 5 ni se convierte lo desconocido en 0.
+- Primer intento inválido: se queda en el mismo nodo y visita, sin ramas ni marcas, con una aclaración amable; la ventana se abre tras entregarla. Segundo: se resuelve sin valor (`valid=false`, `exhausted`) por la salida de silencio final, sin marcas, respetando `WAIT_PARENT` en 2.2.q7.
+- Los intentos se guardan en `invalidAttempts` (por visita y nodo, con el turno original; un mismo turno no consume dos). Una medida válida posterior (6→4) deja el 6 como inválido aclarado. Repeticiones y peticiones de tiempo no consumen intento. La vista de resultados muestra «Sin respuesta válida · intentos agotados».
+- Clasificador: «puede/puedes/podría repetir», infinitivo «repetir» y «¿era del cero al cinco?» son aclaraciones; los números dentro de una pregunta no cuentan como respuesta («¿Era del 0 al 5? Entonces, cuatro» → 4; «tres o cuatro» → ambiguo).
+- Prompt del asistente: réplica breve, sin confirmar pistas ni corrección, sin preguntas sociales nuevas.
+- **No implementado**: continuación preparada (responder una pregunta lateral y reanudar tras la entrega confirmada), acuse local «he anotado lunes», interpretación acto/candidato del modelo y contrato Python/Node ampliado. Validación pendiente.
