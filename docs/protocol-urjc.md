@@ -101,3 +101,20 @@ Crear la evaluación con la escala «urjc-actividad01» y adaptador de voz `pipe
 - **Mensajes**: tabla `messages` (migración transaccional con `PRAGMA user_version`=2); la ventana en memoria es de ~300 y el resto se pagina con `GET /api/evaluations/:id/messages?before=<id>`.
 - **Siguiente con resultado**: `next` acepta `code`; el servidor registra el resultado y avanza en una sola operación idempotente, validada antes de aplicar.
 - Todo lo anterior está pendiente de validación; no se han ejecutado pruebas.
+
+## Identidad de instancia, STT, planificador y entrega (sin validar)
+
+**Instancia de Python.** Cada proceso Python genera un `instanceId` al arrancar (`services/conversation/instance.py`), lo devuelve al crear la sesión y en `media.ready`, y lo envía en la cabecera `x-service-instance` de cada respuesta. Node fija la instancia que creó la sesión y la comprueba en cada llamada y conexión de medios. Si cambia:
+- se invalida la continuidad (`continuityLost`); no se recrea la evaluación ni se aceptan respuestas como si fueran de la sesión original;
+- es un estado distinto de un fallo recuperable de red y de un cierre confirmado; reanudar y reconectar devuelven 409;
+- una instancia nueva **no confirma** retrospectivamente un cierre del proceso anterior: un cierre pendiente termina como *interrumpida sin confirmar* (`closure.cause = 'service_restarted'`), sin resultado confirmado y sin «Reintentar cierre».
+
+El diseño exige **un único proceso Python** (el estado de sesión está en memoria) y actualizar **Node y Python de forma coordinada**: `instanceId` es obligatorio en la creación de sesión y en `media.ready`.
+
+**Timeout técnico de la transcripción.** Python emite `patient.speech_stopped` (fin de actividad de voz) con la identidad del turno. Node espera `PROTOCOL_USER_TURN_GRACE_MS + PROTOCOL_STT_RESULT_TIMEOUT_MS` desde ese instante; no cronometra desde el inicio del habla y se recalcula si la persona retoma la palabra. Se cancela con resultado, turno vacío, cancelación, cambio de conexión, pausa o cierre. Al agotarse sólo se libera ese turno y se dice una recuperación neutra («Perdone, no le he oído bien.»), sin marcas ni repetición solicitada. Una transcripción tardía conserva la identidad del turno original.
+
+**Planificador único de seguimiento** (`server/protocol/follow-up.ts`). Función pura que decide el siguiente seguimiento del nodo/visita con identidad, vencimiento y prioridad (recuperación > acompañamiento). No hay seguimiento sobre habla, con pausa de continuación, durante interpretación, con audio pendiente o reproduciéndose, ni dentro de la espera concedida por «un momento». Se replanifica en cada publicación y se revalida al vencer. Las repeticiones regladas y la espera concedida siguen siendo temporizadores del motor (reducer): el planificador los trata como bloqueo o supresión, no como un reloj propio. Los timeouts técnicos de red y STT son independientes. `PROFILE_VERSION` es `urjc-interaction-adapted-5`.
+
+**Entrega de locuciones.** Cada locución tiene un único desenlace en un registro: `queued → accepted (Python) → playing → sent → delivered`, o `interrupted` / `failed` (causas `tts`, `connection`, `timeout`, `rejected`, `not_confirmed`). Sin inicio de reproducción o sin confirmación dentro de `PROTOCOL_DELIVERY_TIMEOUT_MS` (más la duración estimada) falla y se corta la salida. Una pregunta no entregada no abre ventana de respuesta; se reintenta hasta 2 veces y después queda «ayuda requerida» con Repetir/Siguiente utilizables. El texto del chat se conserva marcado como «Audio no entregado». Las confirmaciones tardías de locuciones resueltas o sustituidas se descartan.
+
+**Límites conocidos:** el planificador no posee los temporizadores de repetición del motor; la detección de inicio de reproducción depende de `playback.begin/end` de Python (sin validar con voz real).

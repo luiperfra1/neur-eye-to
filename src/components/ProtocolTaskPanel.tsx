@@ -119,6 +119,16 @@ export function ProtocolTaskPanel({
           El asistente no ha conseguido retomar la espera tras varios intentos. Atienda a la persona y use «Repetir» o «Siguiente».
         </p>
       ) : null}
+      {execution.attention === 'presentation_failed' ? (
+        <p role="alert" className="protocol-alert" data-kind="clinical">
+          La persona no ha podido oír la instrucción (fallo de audio) tras reintentarla. El texto está en el chat. Use «Repetir» o «Siguiente».
+        </p>
+      ) : null}
+      {execution.attention === 'presentation_interrupted' ? (
+        <p className="protocol-status" role="status">
+          La última locución se interrumpió; el asistente retomará la espera cuando la persona ceda la palabra.
+        </p>
+      ) : null}
       {execution.attention === 'waiting_response' || execution.attention === 'prolonged_wait' ? (
         <p className="protocol-status" role="status">
           {execution.attention === 'prolonged_wait' ? 'Espera prolongada' : 'Esperando respuesta'}

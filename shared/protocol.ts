@@ -191,6 +191,10 @@ export type InteractionProfile = {
   assistBudgetMs?: number;
   /** Extra wait granted, counted from the acknowledgement's delivery, when the person asks for time. */
   timeGrantMs?: number;
+  /** Technical wait for a transcript after the person stopped speaking (and the continuation grace). Not patient silence. */
+  sttResultTimeoutMs?: number;
+  /** Technical wait for an accepted utterance to start and finish playing before it counts as not delivered. */
+  deliveryTimeoutMs?: number;
 };
 export type InteractionState = {
   profile: InteractionProfile;
@@ -250,7 +254,7 @@ export type ProtocolExecution = {
   dialogueStatus: 'not_applicable' | 'not_started' | 'active' | 'completed' | 'skipped';
   status: ExecutionStatus;
   activeUtteranceId: string | null;
-  repetitionByPrompt: Record<string, { automatic: number; requested: number; recoveries?: number }>;
+  repetitionByPrompt: Record<string, { automatic: number; requested: number; recoveries?: number; deliveryRetries?: number }>;
   visitedMainTasks: Array<{ taskId: string; visitId: string }>;
   visionMode: 'manual' | 'mqtt';
   // Auxiliary state
@@ -298,7 +302,7 @@ export type Target = { visitId?: string; taskEpoch?: number; interactionEpoch?: 
 export type ProtocolEvent =
   | { type: 'start' }
   | { type: 'presentation.delivered'; utteranceId: string }
-  | { type: 'presentation.failed'; utteranceId: string }
+  | { type: 'presentation.failed'; utteranceId: string; cause?: DeliveryFailure }
   | { type: 'presentation.interrupted'; utteranceId: string }
   | { type: 'patient.input_received'; promptId: string }
   | { type: 'patient.speaking'; promptId: string }
@@ -350,6 +354,8 @@ export type Effect =
   | { type: 'cancelTimers' }
   | { type: 'stop_activity' }
   | { type: 'notify'; code: string };
+/** Why an utterance never reached the person. It is a technical cause, never an observation about them. */
+export type DeliveryFailure = 'tts' | 'connection' | 'timeout' | 'rejected' | 'not_confirmed';
 export type ReduceResult = {
   state: ProtocolExecution;
   effects: Effect[];

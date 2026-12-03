@@ -22,7 +22,9 @@ import { ADAPTED_PROFILE } from './interaction-config';
 export type Ctx = { at: string; id: () => string };
 const LOG_LIMIT = 400;
 const SEEN_LIMIT = 200;
-const MAX_RECOVERIES = 3;
+export const MAX_RECOVERIES = 3;
+/** Automatic re-presentations of an instruction that never reached the person, before the clinician is called. */
+const MAX_DELIVERY_RETRIES = 2;
 /** A reply that asks the patient to speak back; adapted variants must never contain one. */
 const ORAL_REQUEST = /d[ií]game|d[ií]ga |av[ií]se|listo|ya est[aá]|resp[oó]nd|cu[eé]nte|[¿?]/i;
 
@@ -111,6 +113,13 @@ class Machine {
   }
   resetRecoveries(nodeId: string) {
     this.rep(nodeId).recoveries = 0;
+  }
+  /** Counts (or with `reset` clears) the automatic re-presentations after a delivery failure. */
+  deliveryRetry(nodeId: string, reset = false) {
+    const r = this.rep(nodeId);
+    if (reset) return void (r.deliveryRetries = 0);
+    r.deliveryRetries = (r.deliveryRetries ?? 0) + 1;
+    return r.deliveryRetries;
   }
   private rep(nodeId: string) {
     return (this.s.repetitionByPrompt[`${this.s.visitId}:${nodeId}`] ??= { automatic: 0, requested: 0 });
@@ -497,6 +506,7 @@ class Machine {
     const w = s.window;
     if (w && w.utteranceId === utteranceId) {
       w.delivered = true;
+      this.deliveryRetry(w.promptId, true);
       const n = this.node(w.promptId);
       s.exposures.push({ nodeId: n.id, visitId: s.visitId, variant: w.variant ?? 'standard' });
       // Motor steps are never timed: lack of vision is not inactivity.
@@ -578,10 +588,25 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
     case 'presentation.failed': {
       if (!s.pendingUtterances.includes(event.utteranceId)) return reject('unknown_utterance');
       s.pendingUtterances = s.pendingUtterances.filter((u) => u !== event.utteranceId);
-      if (s.window?.utteranceId === event.utteranceId) s.window = null;
+      const w = s.window?.utteranceId === event.utteranceId ? s.window : null;
+      if (w) s.window = null;
+      m.fx.push({ type: 'cancelTimers' });
+      if (!w) {
+        // A reply that never played does not block the walkthrough: what follows is still presented.
+        m.fx.push({ type: 'notify', code: 'reply_not_delivered' });
+        return m.settle();
+      }
+      // The person never heard this question: it is presented again (no answer window until it is delivered),
+      // within a bound; after that the clinician is called. No repetition or mark is attributed to the person.
+      const focusNode = focus();
+      if (w.promptId === focusNode.id && !s.stopped && s.status !== 'paused' && s.status !== 'finished' && m.deliveryRetry(focusNode.id)! <= MAX_DELIVERY_RETRIES) {
+        m.fx.push({ type: 'notify', code: 'presentation_retry' });
+        m.speak(m.text(focusNode), focusNode.id, 'instruction', true);
+        return;
+      }
       s.attention = 'presentation_failed';
       s.status = 'needs_therapist';
-      m.fx.push({ type: 'cancelTimers' }, { type: 'notify', code: 'presentation_failed' });
+      m.fx.push({ type: 'notify', code: 'presentation_failed' });
       return;
     }
     case 'presentation.interrupted': {

@@ -21,7 +21,10 @@ export type AdapterEvent =
       text: string;
     }
   | { type: 'speech-started'; generation: number; inputTurnId: string }
+  | { type: 'speech-stopped'; generation: number; inputTurnId: string }
   | { type: 'turn-empty'; generation: number; inputTurnId: string }
+  /** Python's playback of an utterance began / finished sending audio (not yet «heard»: that is the browser drain). */
+  | { type: 'playback'; phase: 'begin' | 'end'; generation: number; utteranceId: string }
   | { type: 'interrupted'; turnId: string; generation: number; textComplete: boolean }
   | { type: 'error'; code: string };
 export interface ConversationAdapter {

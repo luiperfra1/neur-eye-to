@@ -1,7 +1,7 @@
 import type { InteractionProfile } from '../../shared/protocol';
 import { SUPPORT_CATALOG_VERSION } from './support-catalog';
 
-export const PROFILE_VERSION = 'urjc-interaction-adapted-4';
+export const PROFILE_VERSION = 'urjc-interaction-adapted-5';
 
 /** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
 export const ADAPTED_PROFILE: InteractionProfile = {
@@ -21,6 +21,8 @@ export const ADAPTED_PROFILE: InteractionProfile = {
   classifyBudgetMs: 3000,
   assistBudgetMs: 2000,
   timeGrantMs: 30_000,
+  sttResultTimeoutMs: 8000,
+  deliveryTimeoutMs: 20_000,
   supportCatalogVersion: SUPPORT_CATALOG_VERSION,
 };
 /** The windows of the Word source: three automatic prompts after 10 s of silence. Reference only. */
@@ -64,6 +66,8 @@ export function readInteractionProfile(env: NodeJS.ProcessEnv = process.env): In
     classifyBudgetMs: int(env, 'PROTOCOL_CLASSIFY_BUDGET_MS', d.classifyBudgetMs!, 200, 30_000),
     assistBudgetMs: int(env, 'PROTOCOL_ASSIST_BUDGET_MS', d.assistBudgetMs!, 200, 30_000),
     timeGrantMs: int(env, 'PROTOCOL_TIME_GRANT_MS', d.timeGrantMs!, 1000, 300_000),
+    sttResultTimeoutMs: int(env, 'PROTOCOL_STT_RESULT_TIMEOUT_MS', d.sttResultTimeoutMs!, 1000, 60_000),
+    deliveryTimeoutMs: int(env, 'PROTOCOL_DELIVERY_TIMEOUT_MS', d.deliveryTimeoutMs!, 2000, 120_000),
     encouragementEnabled: bool(env, 'PROTOCOL_ENCOURAGEMENT_ENABLED', d.encouragementEnabled!),
     encouragementDelayMs: int(env, 'PROTOCOL_ENCOURAGEMENT_DELAY_MS', d.encouragementDelayMs!, 1000, 600_000),
     encouragementCooldownMs: int(env, 'PROTOCOL_ENCOURAGEMENT_COOLDOWN_MS', d.encouragementCooldownMs!, 1000, 600_000),

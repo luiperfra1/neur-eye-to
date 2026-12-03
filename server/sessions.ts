@@ -25,9 +25,11 @@ import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
 import { loadDefinition } from './protocol/definition';
 import { buildProtocolResult } from './protocol/result';
-import { interactionSettingsSchema, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
+import { interactionSettingsSchema, type DeliveryFailure, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
 import { historicalState } from './protocol/public';
+import { planFollowUp, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
+import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
 import { classifyAnswer, otherWordAnswer, type Proposal } from './protocol/classifier';
 
@@ -79,8 +81,21 @@ type Runtime = {
   lastWasReply: boolean;
   settingsRequests: Map<string, { hash: string; enabled: boolean }>;
   /** Supportive phrases during long waits: own identity, never an answer window or a repetition. */
-  encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; sig: string; speaking: string | null; delivered: string[] };
+  encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; planned: string; fired: string; speaking: string | null; delivered: string[] };
+  /** Extra wait granted on request for one node/visit: the single planner stays silent until it ends. */
+  grant: { until: number; key: string } | null;
+  /** Technical wait for a transcript, per logical turn, counted from the end of speech plus the continuation grace. */
+  sttWait: Map<string, { cancel(): void }>;
+  /** Identity of turns freed by the technical timeout: a late transcript keeps its own, never the current turn's. */
+  timedOut: Map<string, Stamp>;
+  /** Answers being interpreted or helped (a technical budget, never patient silence). */
+  classifying: number;
+  /** One outcome per utterance: accepted by Python, playing, sent, then delivered / interrupted / failed. */
+  deliveries: Map<string, Delivery>;
 };
+type DeliveryState = 'queued' | 'accepted' | 'playing' | 'sent' | 'delivered' | 'interrupted' | 'failed';
+type Delivery = { kind: 'protocol' | 'support'; state: DeliveryState; chars: number; timer: { cancel(): void } | null };
+const SETTLED: DeliveryState[] = ['delivered', 'interrupted', 'failed'];
 /** The instruction the person actually heard: the adapted variant while communication support is on. */
 function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
   return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
@@ -186,6 +201,7 @@ export class Sessions {
       }
     }
     for (const fn of runtime.subscribers) fn(this.get(runtime.evaluation.id));
+    this.replanFollowUp(runtime);
   }
   /** The published and in-memory window is bounded; persisted history stays in the messages table. */
   private trimWindow(runtime: Runtime) {
@@ -272,7 +288,12 @@ export class Sessions {
       closing: null,
       control: null,
       settingsRevision: 0,
-      encourage: { timer: null, key: '', count: 0, total: 0, sig: '', speaking: null, delivered: [] },
+      encourage: { timer: null, key: '', count: 0, total: 0, planned: '', fired: '', speaking: null, delivered: [] },
+      grant: null,
+      sttWait: new Map(),
+      timedOut: new Map(),
+      classifying: 0,
+      deliveries: new Map(),
       subscribers: new Set(),
       disconnectTimer: null,
       activeTurnId: null,
@@ -343,48 +364,115 @@ export class Sessions {
     for (const runtime of this.running.values()) {
       runtime.protocol?.dispose();
       runtime.encourage.timer?.cancel();
+      this.cancelAllSttWaits(runtime);
+      this.clearDeliveries(runtime);
       runtime.gap?.abort();
       if (runtime.disconnectTimer) clearTimeout(runtime.disconnectTimer);
       if (runtime.streamTimer) clearTimeout(runtime.streamTimer);
     }
     this.running.clear();
   }
-  private mayEncourage(runtime: Runtime): boolean {
+  private followUpFacts(runtime: Runtime): FollowUpFacts | null {
     const c = runtime.protocol;
+    if (!c) return null;
     const e = runtime.evaluation;
-    if (!c || e.status !== 'active' || runtime.blocked || !runtime.mediaCloser) return false;
-    if (e.assistantState === 'error' || e.assistantState === 'disconnected' || e.playbackState === 'playing') return false;
     const s = c.state;
-    if (!['waiting_answer', 'waiting_observation', 'waiting_motor_and_dialogue'].includes(s.status)) return false;
-    if (s.attention && !['waiting_response', 'prolonged_wait', 'unclear_answer', 'navigation_request'].includes(s.attention)) return false;
-    if (s.pendingUtterances.length || s.window?.held || this.openTurns(runtime)) return false;
-    // A question with its own silence timer is followed up by the repetition, never by a competing phrase.
-    if (s.window && s.interaction.profile.autoReprompt && c.loaded.node(c.focusNodeId()).type !== 'motor') return false;
-    return !runtime.gap && !runtime.audioPending.size && !runtime.encourage.speaking;
+    const p = s.interaction.profile;
+    const node = c.loaded.node(c.focusNodeId());
+    const rep = s.repetitionByPrompt[node.id];
+    const key = `${s.visitId}:${node.id}`;
+    const now = this.clock.now().getTime();
+    const enc = runtime.encourage;
+    return {
+      active: e.status === 'active',
+      blocked: runtime.blocked,
+      media: !!runtime.mediaCloser,
+      assistantState: e.assistantState,
+      playing: e.playbackState === 'playing',
+      status: s.status,
+      attention: s.attention,
+      nodeId: node.id,
+      visitId: s.visitId,
+      motor: node.type === 'motor',
+      window: !!s.window,
+      windowHeld: !!s.window?.held,
+      autoReprompt: !!p.autoReprompt,
+      pending: s.pendingUtterances.length,
+      openTurn: this.openTurns(runtime) > 0,
+      interpreting: runtime.sttWait.size > 0 || runtime.classifying > 0,
+      gap: !!runtime.gap,
+      audioPending: runtime.audioPending.size > 0,
+      speaking: !!enc.speaking,
+      grantRemainingMs: runtime.grant && runtime.grant.key === key ? Math.max(0, runtime.grant.until - now) : 0,
+      recoveries: rep?.recoveries ?? 0,
+      maxRecoveries: MAX_RECOVERIES,
+      encourage: {
+        enabled: !!p.encouragementEnabled,
+        count: enc.count,
+        max: p.encouragementMaxPerPrompt ?? 0,
+        delayMs: p.encouragementDelayMs ?? 35_000,
+        cooldownMs: p.encouragementCooldownMs ?? 60_000,
+      },
+      revision: `${s.taskEpoch}.${s.interaction.interactionEpoch}.${s.interaction.communicationRevision}.${s.window?.utteranceId ?? '-'}.${rep?.automatic ?? 0}.${rep?.requested ?? 0}`,
+    };
   }
-  /** Keeps at most one pending supportive phrase, scheduled from the last pertinent activity. */
-  private rearmEncouragement(runtime: Runtime, afterSpoken = false) {
+  /**
+   * The single follow-up slot: one planned follow-up at most, with identity, due time and priority. It is replanned
+   * whenever speech, audio, task, adaptation, pause, technical state or close change; an unchanged plan keeps its clock.
+   */
+  private replanFollowUp(runtime: Runtime) {
     const enc = runtime.encourage;
     const c = runtime.protocol;
-    const p = c?.state.interaction.profile;
-    if (!c || !p?.encouragementEnabled) return;
+    if (!c || terminal(runtime.evaluation.status)) return;
     const key = `${c.state.visitId}:${c.focusNodeId()}`;
     if (key !== enc.key) {
       enc.key = key;
       enc.count = 0;
       enc.delivered = [];
     }
-    const sig = `${key}|${c.state.status}|${c.state.window?.utteranceId}|${c.state.window?.held}|${c.state.pendingUtterances.length}|${this.openTurns(runtime)}|${runtime.evaluation.status}`;
-    if (!afterSpoken && enc.timer && enc.sig === sig) return;
+    const facts = this.followUpFacts(runtime);
+    const plan = facts ? planFollowUp(facts) : null;
+    const wake = facts && facts.grantRemainingMs > 0 ? `grant:${key}:${runtime.grant!.until}` : '';
+    const next = plan?.id ?? wake;
+    if (enc.timer && enc.planned === next) return;
     enc.timer?.cancel();
     enc.timer = null;
-    enc.sig = sig;
-    if (!this.mayEncourage(runtime) || enc.count >= (p.encouragementMaxPerPrompt ?? 0)) return;
-    const ms = enc.count === 0 ? p.encouragementDelayMs ?? 35_000 : p.encouragementCooldownMs ?? 60_000;
-    enc.timer = this.clock.after(ms, () => {
-      enc.timer = null;
-      void this.encourageNow(runtime, key);
-    });
+    enc.planned = '';
+    if (plan && plan.id !== enc.fired) {
+      enc.planned = plan.id;
+      enc.timer = this.clock.after(plan.dueMs, () => {
+        enc.timer = null;
+        enc.fired = plan.id;
+        void this.runFollowUp(runtime, plan);
+      });
+    } else if (wake) {
+      // The granted wait ending is not an event by itself: the planner wakes up to decide again.
+      enc.planned = wake;
+      enc.timer = this.clock.after(facts!.grantRemainingMs, () => {
+        enc.timer = null;
+        enc.planned = '';
+        this.replanFollowUp(runtime);
+      });
+    }
+  }
+  /** Revalidated when it fires: if the plan changed in the meantime nothing is said and it is replanned. */
+  private async runFollowUp(runtime: Runtime, plan: FollowUp) {
+    const c = runtime.protocol;
+    const facts = this.followUpFacts(runtime);
+    const current = facts ? planFollowUp(facts) : null;
+    if (!c || !current || current.id !== plan.id) return void this.replanFollowUp(runtime);
+    this.store.audit('system', `protocol.followup.${plan.kind}.${plan.reason}`, runtime.evaluation.id);
+    if (plan.kind === 'recovery') {
+      this.recoverIfOrphaned(runtime);
+      return;
+    }
+    const adapter = runtime.adapter;
+    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter)) return;
+    const enc = runtime.encourage;
+    enc.total++;
+    enc.count++;
+    const motor = c.loaded.node(c.focusNodeId()).type === 'motor';
+    await this.speakCatalog(runtime, motor ? 'motor_wait' : 'answer_wait', true);
   }
   /** A phrase from the versioned catalog; the reason and catalog id (never free text) are audited. */
   private speakCatalog(runtime: Runtime, reason: SupportReason, capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
@@ -414,18 +502,6 @@ export class Sessions {
     if (out.outcome === 'applied') void this.speakCatalog(runtime, 'completion_needs_observation', false, { guard: this.guard(runtime, controller, target) });
     return out;
   }
-  private async encourageNow(runtime: Runtime, key: string) {
-    const c = runtime.protocol;
-    const adapter = runtime.adapter;
-    // Anything that changed while waiting cancels the phrase: it is never held back and released later.
-    if (!c || runtime.encourage.key !== key || !this.mayEncourage(runtime)) return;
-    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter)) return;
-    const enc = runtime.encourage;
-    enc.total++;
-    enc.count++;
-    const motor = c.loaded.node(c.focusNodeId()).type === 'motor';
-    await this.speakCatalog(runtime, motor ? 'motor_wait' : 'answer_wait', true);
-  }
   /**
    * Speaks a phrase outside the walkthrough through the shared output chain. It changes no evaluation state, yields
    * to any real utterance and is dropped, never delayed, if the person has the floor or the context changed.
@@ -451,6 +527,12 @@ export class Sessions {
         return ok;
       const enc = runtime.encourage;
       const utteranceId = randomUUID();
+      // The state that blocks other follow-ups is set before anything is published.
+      if (voiced) {
+        enc.speaking = utteranceId;
+        runtime.audioPending.add(utteranceId);
+        this.track(runtime, utteranceId, 'support', text.length);
+      }
       runtime.evaluation.messages.push({
           id: randomUUID(),
           role: 'assistant',
@@ -464,8 +546,6 @@ export class Sessions {
         queueMicrotask(() => opts.done?.());
         return ok;
       }
-      enc.speaking = utteranceId;
-      runtime.audioPending.add(utteranceId);
       if (opts.done) runtime.supportDone.set(utteranceId, opts.done);
       try {
         await (adapter as ProtocolVoice).speakProtocolUtterance({
@@ -476,11 +556,10 @@ export class Sessions {
           promptId: live.focusNodeId(),
           text,
         });
-      } catch {
-        enc.speaking = null;
-        runtime.audioPending.delete(utteranceId);
-        runtime.supportDone.delete(utteranceId);
-        opts.done?.();
+        this.accepted(runtime, utteranceId);
+      } catch (error) {
+        // A failed phrase has its own single outcome; its callback still runs so no wait is left half open.
+        this.outcome(runtime, utteranceId, 'failed', this.causeOf(error));
       }
       return ok;
     };
@@ -542,9 +621,11 @@ export class Sessions {
     controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
     let settled = false;
     let budget: { cancel(): void } | null = null;
+    runtime.classifying++;
     const settle = (reply: string | null) => {
       if (settled) return;
       settled = true;
+      runtime.classifying--;
       budget?.cancel();
       if (!fresh()) return;
       const done = () => this.resumeWaiting(runtime, controller, ref);
@@ -577,8 +658,7 @@ export class Sessions {
   private protocolHooks(runtime: Runtime) {
     const id = () => runtime.evaluation.id;
     // Output operations are chained: a new utterance never starts before the previous cut is confirmed.
-    const failed = (utteranceId: string) =>
-      runtime.protocol?.dispatch({ type: 'presentation.failed', utteranceId });
+    const failed = (utteranceId: string, cause: DeliveryFailure) => this.outcome(runtime, utteranceId, 'failed', cause);
     return {
       speak: (fx: Extract<Effect, { type: 'speak' }>) => {
         // Questions and instructions outrank a supportive phrase that may still be playing.
@@ -604,7 +684,8 @@ export class Sessions {
             runtime.paceAnchor = this.clock.now().getTime();
             runtime.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: fx.utteranceId });
           });
-        if (!runtime.mediaCloser) return void queueMicrotask(() => failed(fx.utteranceId));
+        this.track(runtime, fx.utteranceId, 'protocol', fx.text.length);
+        if (!runtime.mediaCloser) return void queueMicrotask(() => failed(fx.utteranceId, 'connection'));
         runtime.audioPending.add(fx.utteranceId);
         const state = runtime.protocol!.state;
         const revision = state.interaction.communicationRevision;
@@ -618,7 +699,7 @@ export class Sessions {
             return ok;
           }
           if (!ok) {
-            failed(fx.utteranceId);
+            failed(fx.utteranceId, 'not_confirmed');
             return true;
           }
           // Text prepared under another adaptation is never played; the engine re-plans the step.
@@ -681,10 +762,10 @@ export class Sessions {
               promptId: fx.promptId,
               text: link ? `${link} ${fx.text}` : fx.text,
             });
+            this.accepted(runtime, fx.utteranceId);
             return true;
-          } catch {
-            runtime.audioPending.delete(fx.utteranceId);
-            failed(fx.utteranceId);
+          } catch (error) {
+            failed(fx.utteranceId, this.causeOf(error));
             return true;
           }
         });
@@ -697,24 +778,14 @@ export class Sessions {
       cancelSpeech: () => {
         runtime.gap?.abort();
         this.cutPlayback(runtime);
-        const adapter = runtime.adapter;
-        if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !runtime.mediaCloser) return;
-        runtime.output = runtime.output.then(() =>
-          adapter.interruptOutput().then(
-            () => true,
-            () => {
-              this.store.audit('system', 'protocol.cancel_unconfirmed', id());
-              return false;
-            },
-          ),
-        );
+        this.interruptOutput(runtime);
       },
       notify: (code: string) => this.store.audit('system', `protocol.${code}`, id()),
       stopActivity: () => this.store.audit('system', 'protocol.stop_activity', id()),
       changed: (execution: Evaluation['protocolExecution']) => {
         runtime.evaluation.protocolExecution = execution;
         if (!terminal(runtime.evaluation.status)) this.publish(runtime);
-        this.rearmEncouragement(runtime);
+        this.replanFollowUp(runtime);
       },
     };
   }
@@ -785,7 +856,11 @@ export class Sessions {
             void this.speakCatalog(runtime, 'time_grant', false, {
               guard: ok,
               done: () => {
-                if (ok()) this.resumeWaiting(runtime, controller, target, controller.state.interaction.profile.timeGrantMs);
+                if (!ok()) return;
+                const ms = controller.state.interaction.profile.timeGrantMs;
+                // The extra wait counts from here, the delivery of the acknowledgement; it is no repetition or mark.
+                if (ms) runtime.grant = { until: this.clock.now().getTime() + ms, key: `${controller.state.visitId}:${controller.focusNodeId()}` };
+                this.resumeWaiting(runtime, controller, target, ms);
               },
             });
           }
@@ -831,9 +906,11 @@ export class Sessions {
     controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
     // Interpreting has its own budget; past it the local fallback answers and the late result is discarded.
     let decided = false;
+    runtime.classifying++;
     const decide = (fn: () => void) => {
       if (decided) return;
       decided = true;
+      runtime.classifying--;
       budget.cancel();
       if (fresh()) fn();
     };
@@ -947,6 +1024,8 @@ export class Sessions {
     const cut = this.cutPlayback(runtime);
     runtime.inputNonce++;
     runtime.turns.clear();
+    this.cancelAllSttWaits(runtime);
+    runtime.timedOut.clear();
     runtime.holder = null;
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     this.setMediaState(id, { captureState: 'ready', playbackState: 'idle' });
@@ -972,7 +1051,7 @@ export class Sessions {
       return;
     Object.assign(e, patch);
     this.publish(runtime);
-    this.rearmEncouragement(runtime);
+    this.replanFollowUp(runtime);
     // The greeting goes out once, when the media channel is really up; a later reattach only resumes.
     if (patch.captureState === 'on' && runtime.protocol) {
       const status = runtime.protocol.state.status;
@@ -983,19 +1062,118 @@ export class Sessions {
   /** The browser confirmed it played this reply to the end. */
   audioDelivered(id: string, turnId: string) {
     const runtime = this.running.get(id);
-    runtime?.audioPending.delete(turnId);
-    if (runtime && runtime.encourage.speaking === turnId) {
-      // The drain of a supportive phrase confirms nothing about any question.
-      runtime.encourage.speaking = null;
-      const done = runtime.supportDone.get(turnId);
-      runtime.supportDone.delete(turnId);
-      // The callback belongs to this phrase only; it is revalidated against the current floor before it runs.
-      if (done && !this.openTurns(runtime)) done();
-      this.rearmEncouragement(runtime);
-      return;
+    if (!runtime) return;
+    // A late confirmation of a settled or replaced utterance is discarded by its ledger entry.
+    if (this.outcome(runtime, turnId, 'delivered') !== 'untracked') return;
+    runtime.audioPending.delete(turnId);
+    runtime.paceAnchor = this.clock.now().getTime();
+    runtime.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: turnId });
+  }
+  /** Ledger of utterance deliveries: one terminal outcome each, with its own timers and callbacks. */
+  private track(runtime: Runtime, id: string, kind: Delivery['kind'], chars: number) {
+    runtime.deliveries.set(id, { kind, state: 'queued', chars, timer: null });
+    if (runtime.deliveries.size > 64) {
+      const [oldId, old] = runtime.deliveries.entries().next().value!;
+      old.timer?.cancel();
+      runtime.deliveries.delete(oldId);
     }
-    if (runtime) runtime.paceAnchor = this.clock.now().getTime();
-    runtime?.protocol?.dispatch({ type: 'presentation.delivered', utteranceId: turnId });
+  }
+  private clearDeliveries(runtime: Runtime) {
+    for (const d of runtime.deliveries.values()) d.timer?.cancel();
+    runtime.deliveries.clear();
+  }
+  private deliveryTimer(runtime: Runtime, id: string, ms: number) {
+    const d = runtime.deliveries.get(id);
+    if (!d) return;
+    d.timer?.cancel();
+    d.timer = this.clock.after(ms, () => {
+      if (runtime.evaluation.status !== 'active') return;
+      this.outcome(runtime, id, 'failed', 'timeout', true);
+    });
+  }
+  private deliveryBudget(runtime: Runtime) {
+    return runtime.protocol?.state.interaction.profile.deliveryTimeoutMs ?? 20_000;
+  }
+  /** Python accepted the speech: playback must begin within the technical budget, or it did not reach the person. */
+  private accepted(runtime: Runtime, id: string) {
+    const d = runtime.deliveries.get(id);
+    if (!d || d.state !== 'queued') return;
+    d.state = 'accepted';
+    this.deliveryTimer(runtime, id, this.deliveryBudget(runtime));
+  }
+  private onPlayback(runtime: Runtime, event: Extract<AdapterEvent, { type: 'playback' }>) {
+    if (this.stale(runtime, event.generation)) return;
+    const d = runtime.deliveries.get(event.utteranceId);
+    if (!d || SETTLED.includes(d.state)) return;
+    if (event.phase === 'begin' && (d.state === 'queued' || d.state === 'accepted')) {
+      d.state = 'playing';
+      // Expected duration plus the technical budget for the browser's drain confirmation.
+      this.deliveryTimer(runtime, event.utteranceId, Math.min(90_000, d.chars * 90) + this.deliveryBudget(runtime));
+    } else if (event.phase === 'end' && d.state === 'playing') d.state = 'sent';
+  }
+  private causeOf(error: unknown): DeliveryFailure {
+    const code = error instanceof ConversationError ? error.code : '';
+    if (/TTS/.test(code)) return 'tts';
+    if (/^(SERVICE|NETWORK|UNAVAILABLE|CONTINUITY|TIMEOUT|MEDIA)/.test(code)) return 'connection';
+    return 'rejected';
+  }
+  private interruptOutput(runtime: Runtime) {
+    const adapter = runtime.adapter;
+    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !runtime.mediaCloser) return;
+    runtime.output = runtime.output.then(() =>
+      adapter.interruptOutput().then(
+        () => true,
+        () => {
+          this.store.audit('system', 'protocol.cancel_unconfirmed', runtime.evaluation.id);
+          return false;
+        },
+      ),
+    );
+  }
+  /**
+   * The only place an utterance gets its outcome. A settled utterance ignores anything later; a failed one keeps its
+   * chat text and is marked with the technical cause; the engine hears about it exactly once.
+   */
+  private outcome(
+    runtime: Runtime,
+    id: string,
+    result: 'delivered' | 'interrupted' | 'failed',
+    cause?: DeliveryFailure,
+    cut = false,
+  ): 'done' | 'duplicate' | 'untracked' {
+    const d = runtime.deliveries.get(id);
+    if (!d) return 'untracked';
+    if (SETTLED.includes(d.state)) return 'duplicate';
+    d.timer?.cancel();
+    d.timer = null;
+    d.state = result;
+    runtime.audioPending.delete(id);
+    if (result === 'failed') {
+      const shown = this.assistantMessage(runtime, id);
+      if (shown) shown.audioFailure = cause ?? 'rejected';
+      this.store.audit('system', `protocol.delivery_failed.${cause ?? 'rejected'}`, runtime.evaluation.id);
+    }
+    if (cut) {
+      this.cutPlayback(runtime);
+      this.interruptOutput(runtime);
+    }
+    const enc = runtime.encourage;
+    if (d.kind === 'support') {
+      if (enc.speaking === id) enc.speaking = null;
+      const done = runtime.supportDone.get(id);
+      runtime.supportDone.delete(id);
+      // Delivered: the callback is revalidated against the floor. Failed: it still runs so no wait stays half open.
+      if (done && (result === 'failed' || (result === 'delivered' && !this.openTurns(runtime)))) done();
+    } else if (runtime.protocol) {
+      if (result === 'delivered') runtime.paceAnchor = this.clock.now().getTime();
+      runtime.protocol.dispatch(
+        result === 'failed'
+          ? { type: 'presentation.failed', utteranceId: id, ...(cause ? { cause } : {}) }
+          : { type: result === 'delivered' ? 'presentation.delivered' : 'presentation.interrupted', utteranceId: id },
+      );
+    }
+    this.publish(runtime);
+    return 'done';
   }
   /** Closing the media channel cuts whatever was still being generated or played: it is marked, never erased. */
   private cutPlayback(runtime: Runtime): boolean {
@@ -1011,6 +1189,12 @@ export class Sessions {
       }
     }
     runtime.audioPending.clear();
+    for (const d of runtime.deliveries.values()) {
+      if (SETTLED.includes(d.state)) continue;
+      d.timer?.cancel();
+      d.timer = null;
+      d.state = 'interrupted';
+    }
     return changed;
   }
   private assistantMessage(runtime: Runtime, turnId: string) {
@@ -1044,13 +1228,9 @@ export class Sessions {
   }
   private onInterrupted(runtime: Runtime, event: Extract<AdapterEvent, { type: 'interrupted' }>) {
     if (this.stale(runtime, event.generation)) return false;
-    if (runtime.encourage.speaking === event.turnId) {
-      runtime.encourage.speaking = null;
-      runtime.supportDone.delete(event.turnId);
-      this.rearmEncouragement(runtime);
-    }
-    // A cut protocol utterance never drains; the engine must not wait for it.
-    runtime.protocol?.dispatch({ type: 'presentation.interrupted', utteranceId: event.turnId });
+    // A cut utterance never drains; the engine must not wait for it, and a late confirmation is ignored.
+    if (this.outcome(runtime, event.turnId, 'interrupted') === 'untracked')
+      runtime.protocol?.dispatch({ type: 'presentation.interrupted', utteranceId: event.turnId });
     const message = this.assistantMessage(runtime, event.turnId);
     if (!message) return false;
     if (!event.textComplete && message.status === 'streaming') message.status = 'interrupted';
@@ -1065,6 +1245,8 @@ export class Sessions {
     this.cutPlayback(runtime);
     runtime.inputNonce++;
     runtime.turns.clear();
+    this.cancelAllSttWaits(runtime);
+    runtime.timedOut.clear();
     runtime.holder = null;
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     runtime.evaluation.captureState = capture;
@@ -1079,11 +1261,57 @@ export class Sessions {
   private closeTurn(runtime: Runtime, inputTurnId: string): boolean {
     if (runtime.closedTurns.has(inputTurnId) || !runtime.turns.has(inputTurnId)) return false;
     runtime.turns.delete(inputTurnId);
+    this.cancelSttWait(runtime, inputTurnId);
     runtime.closedTurns.add(inputTurnId);
     if (runtime.closedTurns.size > 64) runtime.closedTurns.delete(runtime.closedTurns.values().next().value!);
     // A superseded identity is kept only to judge its late result: it never gets the floor back.
     if (runtime.holder === inputTurnId) runtime.holder = null;
     return true;
+  }
+  /** Technical wait for the transcript: counted from the end of speech plus the continuation grace, never from its start. */
+  private armSttWait(runtime: Runtime, inputTurnId: string) {
+    const profile = runtime.protocol?.state.interaction.profile;
+    if (!profile || !runtime.turns.has(inputTurnId)) return;
+    this.cancelSttWait(runtime, inputTurnId);
+    const ms = profile.turnGraceMs + (profile.sttResultTimeoutMs ?? 8000);
+    runtime.sttWait.set(inputTurnId, this.clock.after(ms, () => this.sttTimedOut(runtime, inputTurnId)));
+  }
+  private cancelSttWait(runtime: Runtime, inputTurnId: string) {
+    runtime.sttWait.get(inputTurnId)?.cancel();
+    runtime.sttWait.delete(inputTurnId);
+  }
+  private cancelAllSttWaits(runtime: Runtime) {
+    for (const t of runtime.sttWait.values()) t.cancel();
+    runtime.sttWait.clear();
+  }
+  /** Frees only the turn whose transcript never came; recovery is neutral: no clinical mark, no requested repetition. */
+  private sttTimedOut(runtime: Runtime, inputTurnId: string) {
+    runtime.sttWait.delete(inputTurnId);
+    const stamp = runtime.turns.get(inputTurnId);
+    const c = runtime.protocol;
+    if (!stamp || !c || runtime.evaluation.status !== 'active' || runtime.blocked || runtime.closing) return;
+    runtime.timedOut.set(inputTurnId, stamp);
+    if (runtime.timedOut.size > 16) runtime.timedOut.delete(runtime.timedOut.keys().next().value!);
+    const wasHolder = runtime.holder === inputTurnId;
+    this.closeTurn(runtime, inputTurnId);
+    this.store.audit('system', 'stt.result_timeout', runtime.evaluation.id);
+    // Another turn still holds the floor: nothing else is released.
+    if (!wasHolder || runtime.holder || c.state.status === 'finished') return void this.replanFollowUp(runtime);
+    const st = c.state;
+    const ref = {
+      visitId: st.visitId,
+      taskEpoch: st.taskEpoch,
+      interactionEpoch: st.interaction.interactionEpoch,
+      communicationRevision: st.interaction.communicationRevision,
+    };
+    const ok = this.guard(runtime, c, ref);
+    c.dispatch({ type: 'patient.input_received', promptId: c.focusNodeId() }, { ...ref });
+    void this.speakCatalog(runtime, 'technical_recovery', false, {
+      guard: ok,
+      done: () => {
+        if (ok()) this.resumeWaiting(runtime, c, ref);
+      },
+    });
   }
   /** Number of turns that really hold the floor (superseded identities do not). */
   private openTurns(runtime: Runtime) {
@@ -1129,7 +1357,18 @@ export class Sessions {
       this.store.audit('system', event.code === 'SERVICE_RESTARTED' ? 'adapter.service_restarted' : 'adapter.error', id);
     } else if (runtime.evaluation.status !== 'active') return;
     else if (event.type === 'state') runtime.evaluation.assistantState = event.state;
-    else if (event.type === 'speech-started') {
+    else if (event.type === 'playback') {
+      this.onPlayback(runtime, event);
+      return;
+    } else if (event.type === 'speech-stopped') {
+      if (!this.stale(runtime, event.generation) && runtime.protocol) this.armSttWait(runtime, event.inputTurnId);
+      return;
+    } else if (event.type === 'speech-started') {
+      // The person resumed: the technical wait of this turn is recalculated at the next stop, and any granted wait is over.
+      if (!this.stale(runtime, event.generation)) {
+        this.cancelSttWait(runtime, event.inputTurnId);
+        runtime.grant = null;
+      }
       if (!this.stale(runtime, event.generation) && runtime.protocol && runtime.protocol.state.status !== 'finished') {
         const st = runtime.protocol.state;
         const now: Stamp = {
@@ -1186,8 +1425,15 @@ export class Sessions {
       if (typeof event.text !== 'string' || event.text.length > 8000)
         return this.onEvent(id, { type: 'error', code: 'INVALID_RESPONSE' });
       // The identity ties the text to the step where its own turn began, never to whatever came first.
-      const turnStamp = event.type === 'patient-transcript' ? runtime.turns.get(event.inputTurnId) : undefined;
-      if (event.type === 'patient-transcript') this.closeTurn(runtime, event.inputTurnId);
+      // A transcript after the technical timeout keeps the identity of its own turn, never the current one's.
+      const turnStamp =
+        event.type === 'patient-transcript'
+          ? (runtime.turns.get(event.inputTurnId) ?? runtime.timedOut.get(event.inputTurnId))
+          : undefined;
+      if (event.type === 'patient-transcript') {
+        this.closeTurn(runtime, event.inputTurnId);
+        runtime.timedOut.delete(event.inputTurnId);
+      }
       if (event.type === 'patient-transcript' && !event.text.trim()) return;
       const patient = event.type === 'patient-transcript';
       const existing =
@@ -1310,6 +1556,7 @@ export class Sessions {
         runtime.activeTurnId = null;
         this.captureTime(runtime);
         e.status = 'paused';
+        this.cancelAllSttWaits(runtime);
         e.assistantState = 'paused';
         await runtime.adapter.pause();
       } else if (action === 'resume' || action === 'reconnect') {
@@ -1407,6 +1654,8 @@ export class Sessions {
     if (terminal(e.status)) {
       if (runtime.disconnectTimer) clearTimeout(runtime.disconnectTimer);
       runtime.encourage.timer?.cancel();
+      this.cancelAllSttWaits(runtime);
+      this.clearDeliveries(runtime);
       this.running.delete(id);
     }
     return this.get(id);

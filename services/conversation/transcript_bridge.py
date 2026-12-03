@@ -23,6 +23,7 @@ from pipecat.frames.frames import (
     TTSStartedFrame,
     TTSStoppedFrame,
     UserStartedSpeakingFrame,
+    VADUserStoppedSpeakingFrame,
 )
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
@@ -81,6 +82,12 @@ class PatientTranscriptBridge(_Emitter):
         if isinstance(frame, UserStartedSpeakingFrame):
             # Lets Node bind the transcript to the step active when the person began to speak.
             await self._emit_now("patient.speech_started", inputTurnId=self._state.open_input_turn())
+        if isinstance(frame, VADUserStoppedSpeakingFrame) and direction == FrameDirection.UPSTREAM:
+            # The voice activity ended: Node starts its technical wait for the transcript of this logical turn.
+            # Only the upstream copy is used, and nothing is opened here: a stop with no open turn says nothing.
+            turn = self._state.input_turn_id
+            if turn:
+                await self._emit_now("patient.speech_stopped", inputTurnId=turn)
         if isinstance(frame, TranscriptionFrame):
             text = frame.text.strip()
             if not text:

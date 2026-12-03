@@ -62,6 +62,8 @@ export type Message = {
   status?: MessageStatus;
   /** The text is complete but its audio was cut before the browser confirmed it was played. */
   audioInterrupted?: boolean;
+  /** The text stays in the chat but its audio was never delivered; the code names the technical cause. */
+  audioFailure?: 'tts' | 'connection' | 'timeout' | 'rejected' | 'not_confirmed';
 };
 export type Scale = {
   id: string;

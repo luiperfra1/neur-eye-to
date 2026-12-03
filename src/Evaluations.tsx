@@ -605,6 +605,12 @@ export function ActiveEvaluation({
                     <span className="message-flag" data-testid="message-interrupted">
                       Respuesta interrumpida
                     </span>
+                  ) : m.audioFailure ? (
+                    <span className="message-flag" data-testid="audio-failed">
+                      Audio no entregado (
+                      {{ tts: 'voz', connection: 'conexión', timeout: 'sin confirmación a tiempo', rejected: 'rechazado', not_confirmed: 'corte sin confirmar' }[m.audioFailure]}
+                      ); el texto se conserva
+                    </span>
                   ) : m.audioInterrupted ? (
                     <span className="message-flag" data-testid="audio-interrupted">
                       Audio interrumpido

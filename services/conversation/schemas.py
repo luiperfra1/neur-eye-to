@@ -113,6 +113,7 @@ OUTBOUND_TYPES = frozenset(
     {
         "media.ready",
         "patient.transcript",
+        "patient.speech_stopped",
         "assistant.final",
         "assistant.state",
         "assistant.delta",

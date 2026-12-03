@@ -380,6 +380,9 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
       case 'patient.turn_empty':
         this.emit({ type: 'turn-empty', generation: event.generation, inputTurnId: event.inputTurnId });
         break;
+      case 'patient.speech_stopped':
+        this.emit({ type: 'speech-stopped', generation: event.generation, inputTurnId: event.inputTurnId });
+        break;
       case 'patient.speech_started':
         this.emit({ type: 'speech-started', generation: event.generation, inputTurnId: event.inputTurnId });
         break;
@@ -437,6 +440,11 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
         break;
       case 'media.ready':
         break; // private: consumed by the handshake, never forwarded
+      case 'playback.begin':
+      case 'playback.end':
+        this.emit({ type: 'playback', phase: event.type === 'playback.begin' ? 'begin' : 'end', generation: event.generation, utteranceId: event.utteranceId });
+        this.sink?.event(event);
+        break;
       default:
         this.sink?.event(event);
     }
