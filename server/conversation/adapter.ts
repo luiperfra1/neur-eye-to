@@ -8,6 +8,8 @@ export type AdapterEvent =
       type: 'patient-transcript';
       eventId: string;
       turnId: string;
+      /** Identity of the logical input turn: a transcript or an empty end only ever refers to its own turn. */
+      inputTurnId: string;
       generation: number;
       text: string;
       confidence?: number;
@@ -18,8 +20,8 @@ export type AdapterEvent =
       generation: number;
       text: string;
     }
-  | { type: 'speech-started'; generation: number }
-  | { type: 'turn-empty'; generation: number }
+  | { type: 'speech-started'; generation: number; inputTurnId: string }
+  | { type: 'turn-empty'; generation: number; inputTurnId: string }
   | { type: 'interrupted'; turnId: string; generation: number; textComplete: boolean }
   | { type: 'error'; code: string };
 export interface ConversationAdapter {

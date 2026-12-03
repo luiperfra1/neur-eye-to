@@ -80,7 +80,7 @@ class PatientTranscriptBridge(_Emitter):
         await super().process_frame(frame, direction)
         if isinstance(frame, UserStartedSpeakingFrame):
             # Lets Node bind the transcript to the step active when the person began to speak.
-            await self._emit_now("patient.speech_started")
+            await self._emit_now("patient.speech_started", inputTurnId=self._state.open_input_turn())
         if isinstance(frame, TranscriptionFrame):
             text = frame.text.strip()
             if not text:
@@ -90,7 +90,10 @@ class PatientTranscriptBridge(_Emitter):
                 await self.push_frame(frame, direction)
                 return
             turn_id = self._state.new_turn()
-            await self._emit("patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, text=text)
+            input_turn = self._state.close_input_turn() or turn_id
+            await self._emit(
+                "patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, inputTurnId=input_turn, text=text
+            )
             if self._state.scripted:
                 return  # Node's protocol engine decides what is said next; no free LLM reply
             await self._emit("assistant.state", state="processing")
@@ -108,13 +111,18 @@ class LogicalTurnGate(_Emitter):
             text = _last_user_text(frame.context)
             if text:
                 turn_id = self._state.new_turn()
-                await self._emit("patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, text=text)
+                input_turn = self._state.close_input_turn() or turn_id
+                await self._emit(
+                    "patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, inputTurnId=input_turn, text=text
+                )
             return
         await self.push_frame(frame, direction)
 
     async def turn_closed(self, text: str | None) -> None:
         if self._state.scripted and not (text or "").strip():
-            await self._emit_now("patient.turn_empty")
+            turn = self._state.close_input_turn()
+            if turn:
+                await self._emit_now("patient.turn_empty", inputTurnId=turn)
 
 
 def _last_user_text(context: LLMContext) -> str:

@@ -341,16 +341,17 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
           type: 'patient-transcript',
           eventId: event.eventId,
           turnId: event.turnId,
+          inputTurnId: event.inputTurnId,
           generation: event.generation,
           text: event.text,
           ...(event.confidence === undefined ? {} : { confidence: event.confidence }),
         });
         break;
       case 'patient.turn_empty':
-        this.emit({ type: 'turn-empty', generation: event.generation });
+        this.emit({ type: 'turn-empty', generation: event.generation, inputTurnId: event.inputTurnId });
         break;
       case 'patient.speech_started':
-        this.emit({ type: 'speech-started', generation: event.generation });
+        this.emit({ type: 'speech-started', generation: event.generation, inputTurnId: event.inputTurnId });
         break;
       case 'assistant.final':
         this.emit({

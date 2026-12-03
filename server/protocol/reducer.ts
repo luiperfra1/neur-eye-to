@@ -185,10 +185,16 @@ class Machine {
     this.s.status = 'presenting';
   }
   /** Timers for an answer window that was just opened or resumed. */
-  armWindow(utteranceId: string, promptId: string) {
+  armWindow(utteranceId: string, promptId: string, extraMs?: number) {
     const p = this.s.interaction.profile;
     if (p.autoReprompt)
-      return void this.fx.push({ type: 'arm', utteranceId, promptId, ms: p.responseWindowMs ?? this.L.definition.window.responseMs, kind: 'silence' });
+      return void this.fx.push({
+        type: 'arm',
+        utteranceId,
+        promptId,
+        ms: extraMs ?? p.responseWindowMs ?? this.L.definition.window.responseMs,
+        kind: 'silence',
+      });
     // Waiting is only shown to the clinician: nothing is spoken, skipped or marked for a long silence.
     this.fx.push(
       { type: 'arm', utteranceId, promptId, ms: p.reminderMs, kind: 'reminder' },
@@ -601,7 +607,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       if (event.promptId !== m.focusId() || !w || w.promptId !== event.promptId || !w.held) return reject('no_window');
       // Noise or an empty turn: waiting resumes from now, still without penalising anyone.
       w.held = false;
-      if (w.delivered && L.node(w.promptId).type !== 'motor') m.armWindow(w.utteranceId, w.promptId);
+      if (w.delivered && L.node(w.promptId).type !== 'motor') m.armWindow(w.utteranceId, w.promptId, event.windowMs);
       return;
     }
     case 'patient.task_confirmed': {
@@ -712,17 +718,21 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
     }
     case 'patient.time_requested': {
       live();
-      // Waiting resumes from now; nothing is marked and no repetition is consumed.
+      // Nothing is marked and no repetition is consumed. The wait stays closed until the acknowledgement has been
+      // delivered; Node then releases it with the extra time granted.
       const w = s.window;
-      if (w) w.held = true;
-      m.reopen();
+      if (w) {
+        w.held = true;
+        m.fx.push({ type: 'cancelTimers' });
+      }
       return;
     }
     case 'assistant.recovery': {
       live();
       const node = focus();
       if (event.promptId && event.promptId !== node.id) return reject('stale_prompt');
-      m.speak(`${L.definition.repeatLead} ${m.text(node)}`, node.id, 'repetition', true);
+      if (s.attention === 'unclear_answer' || s.attention === 'presentation_interrupted') s.attention = null;
+      m.speak(`${event.lead ?? L.definition.repeatLead} ${m.text(node)}`, node.id, 'repetition', true);
       return;
     }
     case 'patient.unclear': {

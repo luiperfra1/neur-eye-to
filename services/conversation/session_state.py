@@ -16,6 +16,8 @@ class MediaState:
         self.generation = generation
         self.connection_id = connection_id
         self.current_turn_id: str | None = None
+        # Logical input turn of the patient: opened at the first speech start, closed by its transcript or its empty end.
+        self.input_turn_id: str | None = None
         self.current_utterance: str | None = None
         self.last_drained: str | None = None
         # Turn of each LLM response, captured when the response starts (not when audio plays).
@@ -45,6 +47,16 @@ class MediaState:
     def new_turn(self) -> str:
         self.current_turn_id = f"t-{uuid.uuid4().hex}"
         return self.current_turn_id
+
+    def open_input_turn(self) -> str:
+        """Starts of the same logical turn (VAD restarts inside the grace period) share one identity."""
+        if self.input_turn_id is None:
+            self.input_turn_id = f"i-{uuid.uuid4().hex}"
+        return self.input_turn_id
+
+    def close_input_turn(self) -> str | None:
+        turn, self.input_turn_id = self.input_turn_id, None
+        return turn
 
     def new_utterance(self, turn_id: str) -> str:
         self.current_utterance = f"u-{uuid.uuid4().hex}"

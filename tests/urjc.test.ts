@@ -447,7 +447,7 @@ test('urjc-fast: voice protocol greets once media is up, times the window from t
     assert.match(voice.spoken[1]!.text, /Si no le importa/);
     assert.equal(sessions.get(e.id).messages.length, 2);
     // A patient request to move on never navigates.
-    sessions.acceptPatientTranscript(e.id, { type: 'patient-transcript', eventId: 'p1', turnId: 'tp1', generation: 1, text: 'Pasa a la siguiente prueba' });
+    sessions.acceptPatientTranscript(e.id, { type: 'patient-transcript', eventId: 'p1', turnId: 'tp1', inputTurnId: 'ip1', generation: 1, text: 'Pasa a la siguiente prueba' });
     assert.equal(sessions.protocolState(e.id)!.current!.nodeId, 'F0.1.saludo');
     // Closing the media pauses the walkthrough and cancels the timers.
     await sessions.action(e.id, 'pause', 'test');
@@ -517,9 +517,17 @@ async function voiceSession(profile = SOURCE_PROFILE) {
       }
     await tick();
   };
-  const say = (text: string) => {
-    voice.emitEvent({ type: 'patient-transcript', eventId: randomUUID(), turnId: randomUUID(), generation: gen(), text });
+  const start = () => {
+    const inputTurnId = `i-${randomUUID()}`;
+    voice.emitEvent({ type: 'speech-started', generation: gen(), inputTurnId });
+    return inputTurnId;
   };
+  /** A transcript closes the logical turn it belongs to; without one given, a fresh turn is opened first. */
+  const say = (text: string, turn?: string) => {
+    const inputTurnId = turn ?? start();
+    voice.emitEvent({ type: 'patient-transcript', eventId: randomUUID(), turnId: randomUUID(), inputTurnId, generation: gen(), text });
+  };
+  const empty = (inputTurnId: string) => voice.emitEvent({ type: 'turn-empty', generation: gen(), inputTurnId });
   const state = () => sessions.protocolState(id)!;
   const control = async (action: string, code?: string) => {
     sessions.protocolControl(id, body(state(), action, code));
@@ -549,25 +557,33 @@ async function voiceSession(profile = SOURCE_PROFILE) {
     assert.equal(state().execution.mainTaskId, node);
   };
   const logged = (code: string) => state().execution.log.some((l) => l.code === code);
-  return { store, sessions, clock, voice, id, gen, flush, say, state, control, goTo, logged };
+  return { store, sessions, clock, voice, id, gen, flush, say, start, empty, state, control, goTo, logged };
 }
 
 test('urjc-fast: R1 verbal outcomes of physical steps reach the engine through the real input path', async () => {
   const v = await voiceSession();
   try {
     await v.goTo('1.1');
+    v.clock.advance(3_000);
+    await v.flush();
     v.say('No puedo levantar las sillas');
     await tick();
     assert.ok(v.logged('1.1.b03'));
     await v.goTo('1.3');
+    v.clock.advance(3_000);
+    await v.flush();
     v.say('¿Dónde pongo las cucharas?');
     await tick();
     assert.ok(v.logged('1.3.b02'));
     await v.goTo('3.1');
+    v.clock.advance(3_000);
+    await v.flush();
     v.say('No encuentro los platos');
     await tick();
     assert.ok(v.logged('3.1.b02'));
     await v.goTo('4.1');
+    v.clock.advance(3_000);
+    await v.flush();
     v.say('Listo');
     await tick();
     assert.equal(v.state().execution.motorStatus, 'completed', 'a spoken confirmation resolves the physical step');
@@ -676,10 +692,12 @@ test('urjc-fast: R5 a provider failure is a technical notice, not an absent answ
     await tick();
     v.clock.advance(5_000);
     await tick();
+    await v.flush();
     const ex = v.state().execution;
-    assert.equal(ex.attention, 'unclear_answer');
-    assert.equal(Object.values(ex.repetitionByPrompt).every((r) => r.automatic === 0), true);
-    assert.equal(v.clock.pending, 0);
+    // The failure marks nothing; the assistant re-asks locally and the clinician was already notified.
+    assert.equal(ex.attention, null);
+    assert.equal(Object.values(ex.repetitionByPrompt).every((r) => r.automatic === 0 && r.requested === 0), true);
+    assert.match(v.voice.spoken.at(-1)!.text, /^Claro, se lo repito/);
   } finally {
     v.store.close();
   }
@@ -689,10 +707,10 @@ test('urjc-fast: R4 a late transcript belongs to the step where the person began
   const v = await voiceSession();
   try {
     await v.goTo('F0.3.dia');
-    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    const a = v.start();
     await v.control('next');
     assert.equal(v.state().execution.mainTaskId, 'F0.3.manana');
-    v.say('lunes');
+    v.say('lunes', a);
     await tick();
     assert.equal(v.logged('F0.3.manana.b01'), false);
     assert.equal(v.logged('F0.3.manana.b02'), false);
@@ -708,14 +726,14 @@ test('urjc-fast: R4b a delayed transcript of speech A is not applied to the ques
   const v = await voiceSession();
   try {
     await v.goTo('F0.3.dia');
-    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    const a = v.start();
     await v.control('next');
-    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
-    v.say('lunes');
+    const b = v.start();
+    v.say('lunes', a);
     await tick();
     assert.equal(v.state().execution.mainTaskId, 'F0.3.manana', 'A is discarded and nothing advances');
     assert.equal(v.logged('F0.3.manana.b01'), false);
-    v.say('Por la mañana');
+    v.say('Por la mañana', b);
     await tick();
     assert.ok(v.state().execution.log.some((l) => l.nodeId === 'F0.3.manana' && l.kind === 'answer'), 'B still answers its own question');
   } finally {
@@ -813,7 +831,7 @@ test('urjc-fast: encouragement comes after a real wait, is capped, changes nothi
     await v.control('next');
     const mark = v.voice.spoken.length;
     v.clock.advance(20_000);
-    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    v.start();
     v.clock.advance(60_000);
     await v.flush();
     assert.equal(v.voice.spoken.length, mark, 'no phrase while the patient has the turn');
@@ -949,7 +967,7 @@ test('urjc-fast: an auxiliary reply prepared before the patient spoke again is n
     const before = v.voice.spoken.length;
     v.say('mmm');
     await tick();
-    v.voice.emitEvent({ type: 'speech-started', generation: v.gen() });
+    v.start();
     release('Le escucho');
     await tick();
     await v.flush();
@@ -958,3 +976,58 @@ test('urjc-fast: an auxiliary reply prepared before the patient spoke again is n
     v.store.close();
   }
 });
+
+test('urjc-fast: an old empty turn or an old classification never releases or answers turn B', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('F0.3.dia');
+    await v.flush();
+    let late!: (o: unknown) => void;
+    v.voice.classifyImpl = () => new Promise((r) => (late = r));
+    const a = v.start();
+    v.say('mmm tal vez', a);
+    await tick();
+    const b = v.start();
+    v.empty(a);
+    await tick();
+    const mark = v.voice.spoken.length;
+    v.clock.advance(60_000);
+    await v.flush();
+    assert.equal(v.voice.spoken.length, mark, 'the empty A neither releases the window nor speaks while B holds the floor');
+    late({ intent: 'unclear', needsReview: true, taskId: 'F0.3.dia', visitId: 'x', taskEpoch: 0, answerCode: null, numericValue: null });
+    await tick();
+    await v.flush();
+    assert.equal(v.voice.spoken.length, mark, 'the old classification is discarded');
+    v.empty(b);
+    await tick();
+    assert.ok(v.state().execution.status === 'waiting_answer');
+  } finally {
+    v.store.close();
+  }
+});
+
+for (const support of [false, true]) {
+  test(`urjc-fast: a time request grants a configurable wait from the acknowledgement, then checks in (support ${support})`, async () => {
+    const v = await voiceSession();
+    try {
+      await v.goTo('F2.2');
+      await v.flush();
+      if (support) await v.control('communication_support', 'on').catch(() => undefined);
+      const mark = v.voice.spoken.length;
+      v.say('Un momento por favor');
+      await tick();
+      await v.flush();
+      assert.equal(v.voice.spoken.length, mark + 1, 'only the acknowledgement; the question is not repeated');
+      const e = v.state().execution;
+      assert.equal(Object.values(e.repetitionByPrompt).reduce((n, r) => n + r.requested + r.automatic, 0), 0);
+      v.clock.advance(20_000);
+      await v.flush();
+      assert.equal(v.voice.spoken.length, mark + 1, 'still inside the granted wait');
+      v.clock.advance(15_000);
+      await v.flush();
+      assert.equal(v.voice.spoken.length, mark + 2, 'after the long pause the check-in comes');
+    } finally {
+      v.store.close();
+    }
+  });
+}

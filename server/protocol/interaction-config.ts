@@ -1,6 +1,6 @@
 import type { InteractionProfile } from '../../shared/protocol';
 
-export const PROFILE_VERSION = 'urjc-interaction-adapted-2';
+export const PROFILE_VERSION = 'urjc-interaction-adapted-3';
 
 /** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
 export const ADAPTED_PROFILE: InteractionProfile = {
@@ -17,6 +17,9 @@ export const ADAPTED_PROFILE: InteractionProfile = {
   encouragementDelayMs: 35_000,
   encouragementCooldownMs: 60_000,
   encouragementMaxPerPrompt: 2,
+  classifyBudgetMs: 3000,
+  assistBudgetMs: 2000,
+  timeGrantMs: 30_000,
 };
 /** The windows of the Word source: three automatic prompts after 10 s of silence. Reference only. */
 export const SOURCE_PROFILE: InteractionProfile = {
@@ -55,6 +58,9 @@ export function readInteractionProfile(env: NodeJS.ProcessEnv = process.env): In
     bridgeEnabled: bool(env, 'PROTOCOL_BRIDGE_ENABLED', d.bridgeEnabled),
     bridgeTimeoutMs: int(env, 'PROTOCOL_BRIDGE_TIMEOUT_MS', d.bridgeTimeoutMs, 100, 10_000),
     responseWindowMs: int(env, 'PROTOCOL_RESPONSE_WINDOW_MS', d.responseWindowMs!, 1000, 120_000),
+    classifyBudgetMs: int(env, 'PROTOCOL_CLASSIFY_BUDGET_MS', d.classifyBudgetMs!, 200, 30_000),
+    assistBudgetMs: int(env, 'PROTOCOL_ASSIST_BUDGET_MS', d.assistBudgetMs!, 200, 30_000),
+    timeGrantMs: int(env, 'PROTOCOL_TIME_GRANT_MS', d.timeGrantMs!, 1000, 300_000),
     encouragementEnabled: bool(env, 'PROTOCOL_ENCOURAGEMENT_ENABLED', d.encouragementEnabled!),
     encouragementDelayMs: int(env, 'PROTOCOL_ENCOURAGEMENT_DELAY_MS', d.encouragementDelayMs!, 1000, 600_000),
     encouragementCooldownMs: int(env, 'PROTOCOL_ENCOURAGEMENT_COOLDOWN_MS', d.encouragementCooldownMs!, 1000, 600_000),

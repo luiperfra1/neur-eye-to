@@ -51,9 +51,16 @@ type Runtime = {
   inputNonce: number;
   /** Bumped whenever the person takes the floor: an auxiliary reply prepared before is never spoken over them. */
   assistNonce: number;
-  /** Step that was active when the patient started speaking; trusted, set by the media channel. */
-  /** One stamp per speech start, oldest first: a delayed transcript is judged against its own step. */
-  speechStamps: Stamp[];
+  /** Open input turns by identity, each with the step that was active when it began: a transcript is judged against its own. */
+  turns: Map<string, Stamp>;
+  /** Latest open input turn: while it exists the person has the floor, speaking or inside the continuation pause. */
+  holder: string | null;
+  /** Identities of turns already closed, so a late duplicate or empty end can never act twice. */
+  closedTurns: Set<string>;
+  /** Single ordered output chain shared by instructions, replies, recoveries and supportive phrases. */
+  output: Promise<boolean>;
+  /** What to do once the supportive phrase being played has drained. */
+  supportDone: { id: string; fn: () => void } | null;
   /** Clock time (ms) of the last boundary the next question is paced from: turn end or last drain. */
   paceAnchor: number;
   /** The utterance waiting out its pause, and how to cut that wait. */
@@ -74,6 +81,7 @@ const ENCOURAGEMENT = [
 ];
 // Auxiliary phrases never consume the room a complete walkthrough needs inside the message limit.
 const ENCOURAGEMENT_MESSAGE_CEILING = 150;
+type Ref = { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number };
 type Stamp = { visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
 // Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
 const STREAM_PUBLISH_MS = 40;
@@ -202,7 +210,11 @@ export class Sessions {
       protocol: null,
       inputNonce: 0,
       assistNonce: 0,
-      speechStamps: [],
+      turns: new Map(),
+      holder: null,
+      closedTurns: new Set(),
+      output: Promise.resolve(true),
+      supportDone: null,
       paceAnchor: 0,
       gap: null,
       unpresented: null,
@@ -272,7 +284,7 @@ export class Sessions {
     const s = c.state;
     if (!['waiting_answer', 'waiting_observation', 'waiting_motor_and_dialogue'].includes(s.status)) return false;
     if (s.attention && !['waiting_response', 'prolonged_wait'].includes(s.attention)) return false;
-    if (s.pendingUtterances.length || s.window?.held || runtime.speechStamps.length) return false;
+    if (s.pendingUtterances.length || s.window?.held || runtime.turns.size) return false;
     return !runtime.gap && !runtime.audioPending.size && !runtime.encourage.speaking;
   }
   /** Keeps at most one pending supportive phrase, scheduled from the last pertinent activity. */
@@ -286,7 +298,7 @@ export class Sessions {
       enc.key = key;
       enc.count = 0;
     }
-    const sig = `${key}|${c.state.status}|${c.state.window?.utteranceId}|${c.state.window?.held}|${c.state.pendingUtterances.length}|${runtime.speechStamps.length}|${runtime.evaluation.status}`;
+    const sig = `${key}|${c.state.status}|${c.state.window?.utteranceId}|${c.state.window?.held}|${c.state.pendingUtterances.length}|${runtime.turns.size}|${runtime.evaluation.status}`;
     if (!afterSpoken && enc.timer && enc.sig === sig) return;
     enc.timer?.cancel();
     enc.timer = null;
@@ -319,71 +331,140 @@ export class Sessions {
     enc.count++;
     await this.speakSupport(runtime, text, true);
   }
-  /** Speaks a phrase outside the walkthrough: it changes no evaluation state and yields to any real utterance. */
-  private async speakSupport(runtime: Runtime, text: string, capped = false) {
+  /**
+   * Speaks a phrase outside the walkthrough through the shared output chain. It changes no evaluation state, yields
+   * to any real utterance and is dropped, never delayed, if the person has the floor or the context changed.
+   */
+  private speakSupport(runtime: Runtime, text: string, capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
     const c = runtime.protocol;
-    const adapter = runtime.adapter;
-    if (!c) return;
-    const voiced = isVoiceAdapter(adapter) && hasProtocolVoice(adapter);
-    const enc = runtime.encourage;
-    const utteranceId = randomUUID();
-    if (!capped || runtime.evaluation.messages.length < ENCOURAGEMENT_MESSAGE_CEILING)
-      runtime.evaluation.messages.push({
-        id: randomUUID(),
-        role: 'assistant',
-        text,
-        at: this.clock.now().toISOString(),
-        turnId: utteranceId,
-        status: 'complete',
-      });
-    this.publish(runtime);
-    if (!voiced) return;
-    enc.speaking = utteranceId;
-    runtime.audioPending.add(utteranceId);
-    try {
-      await adapter.speakProtocolUtterance({
-        executionId: c.state.id,
-        visitId: c.state.visitId,
-        taskEpoch: c.state.taskEpoch,
-        utteranceId,
-        promptId: c.focusNodeId(),
-        text,
-      });
-    } catch {
-      enc.speaking = null;
-      runtime.audioPending.delete(utteranceId);
-    }
+    if (!c) return Promise.resolve();
+    const run = async (ok: boolean) => {
+      const adapter = runtime.adapter;
+      const live = runtime.protocol;
+      const voiced = isVoiceAdapter(adapter) && hasProtocolVoice(adapter) && !!runtime.mediaCloser;
+      if (
+        !live ||
+        runtime.evaluation.status !== 'active' ||
+        runtime.holder ||
+        live.state.pendingUtterances.length ||
+        runtime.gap ||
+        (opts.guard && !opts.guard())
+      )
+        return ok;
+      const enc = runtime.encourage;
+      const utteranceId = randomUUID();
+      if (!capped || runtime.evaluation.messages.length < ENCOURAGEMENT_MESSAGE_CEILING)
+        runtime.evaluation.messages.push({
+          id: randomUUID(),
+          role: 'assistant',
+          text,
+          at: this.clock.now().toISOString(),
+          turnId: utteranceId,
+          status: 'complete',
+        });
+      this.publish(runtime);
+      if (!voiced) {
+        queueMicrotask(() => opts.done?.());
+        return ok;
+      }
+      enc.speaking = utteranceId;
+      runtime.audioPending.add(utteranceId);
+      if (opts.done) runtime.supportDone = { id: utteranceId, fn: opts.done };
+      try {
+        await (adapter as ProtocolVoice).speakProtocolUtterance({
+          executionId: live.state.id,
+          visitId: live.state.visitId,
+          taskEpoch: live.state.taskEpoch,
+          utteranceId,
+          promptId: live.focusNodeId(),
+          text,
+        });
+      } catch {
+        enc.speaking = null;
+        runtime.audioPending.delete(utteranceId);
+        if (runtime.supportDone?.id === utteranceId) runtime.supportDone = null;
+        opts.done?.();
+      }
+      return ok;
+    };
+    runtime.output = runtime.output.then(run, () => run(false));
+    return runtime.output.then(() => undefined);
   }
-  /** The person is never ignored: what the protocol cannot route gets a conversational reply, or the instruction again. */
-  private answerPatient(
-    runtime: Runtime,
-    controller: NonNullable<Runtime['protocol']>,
-    instruction: string,
-    text: string,
-    ref: { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number },
-  ) {
-    const adapter = runtime.adapter;
-    if (runtime.evaluation.status !== 'active') return;
+  /** Context a deferred reply must still match when it is about to be used: nothing about the person's turn changed. */
+  private guard(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref) {
     const focusId = controller.focusNodeId();
     const nonce = runtime.inputNonce;
     const assistNonce = runtime.assistNonce;
-    const fresh = () =>
+    return () =>
       runtime.protocol === controller &&
       runtime.inputNonce === nonce &&
       runtime.assistNonce === assistNonce &&
+      runtime.evaluation.status === 'active' &&
       !terminal(runtime.evaluation.status) &&
       controller.state.status !== 'paused' &&
       controller.state.visitId === ref.visitId &&
       controller.state.taskEpoch === ref.taskEpoch &&
       controller.state.interaction.interactionEpoch === ref.interactionEpoch &&
+      controller.state.interaction.communicationRevision === ref.communicationRevision &&
       controller.focusNodeId() === focusId;
-    const repeat = () => {
-      if (fresh()) controller.dispatch({ type: 'assistant.recovery', promptId: focusId }, { ...ref });
+  }
+  /** The wait for an answer resumes from now (or from the acknowledgement's delivery); an orphan question is re-asked. */
+  private resumeWaiting(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref, windowMs?: number) {
+    controller.dispatch(
+      { type: 'patient.input_released', promptId: controller.focusNodeId(), ...(windowMs ? { windowMs } : {}) },
+      { ...ref },
+    );
+    this.recoverIfOrphaned(runtime);
+  }
+  /** An open question with no window and nothing pending would wait forever: the assistant asks it again. */
+  private recoverIfOrphaned(runtime: Runtime, lead?: string) {
+    const c = runtime.protocol;
+    if (!c || runtime.evaluation.status !== 'active' || runtime.holder || runtime.gap) return;
+    const s = c.state;
+    if (s.status !== 'waiting_answer' || s.window || s.pendingUtterances.length) return;
+    if (c.loaded.node(c.focusNodeId()).type === 'motor') return;
+    runtime.unpresented = null;
+    c.dispatch({ type: 'assistant.recovery', promptId: c.focusNodeId(), ...(lead ? { lead } : {}) });
+  }
+  /** The person is never ignored: what the protocol cannot route gets a bounded conversational reply or a local recovery. */
+  private answerPatient(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    instruction: string,
+    text: string,
+    ref: Ref,
+  ) {
+    const adapter = runtime.adapter;
+    if (runtime.evaluation.status !== 'active') return;
+    const focusId = controller.focusNodeId();
+    const fresh = this.guard(runtime, controller, ref);
+    const profile = controller.state.interaction.profile;
+    // Interpreting or helping is not silence from the person: the wait stays closed while this works.
+    controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
+    let settled = false;
+    let budget: { cancel(): void } | null = null;
+    const settle = (reply: string | null) => {
+      if (settled) return;
+      settled = true;
+      budget?.cancel();
+      if (!fresh()) return;
+      const done = () => this.resumeWaiting(runtime, controller, ref);
+      // With communication support nothing may ask the person to speak or confirm: only a neutral phrase.
+      if (controller.state.interaction.communicationSupport)
+        return void this.speakSupport(runtime, 'Seguimos con esta tarea, con calma. La terapeuta está atenta por si necesita ayuda.', false, { guard: fresh, done });
+      if (!reply || !controller.state.window) {
+        // Local fallback: the assistant re-asks without counting a repetition the person never requested.
+        runtime.unpresented = null;
+        return void controller.dispatch(
+          { type: 'assistant.recovery', promptId: focusId, ...(reply ? { lead: reply } : {}) },
+          { ...ref },
+        );
+      }
+      void this.speakSupport(runtime, reply, false, { guard: fresh, done });
     };
-    // With communication support nothing may ask the person to speak or confirm: only a neutral, informative phrase.
-    if (controller.state.interaction.communicationSupport)
-      return void this.speakSupport(runtime, 'Seguimos con esta tarea, con calma. La terapeuta está atenta por si necesita ayuda.');
-    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return repeat();
+    if (controller.state.interaction.communicationSupport || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
+      return queueMicrotask(() => settle(null));
+    budget = this.clock.after(profile.assistBudgetMs ?? 2000, () => settle(null));
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
@@ -392,17 +473,11 @@ export class Sessions {
         instruction,
         text,
       })
-      .then((reply) => {
-        if (!fresh()) return;
-        if (!reply) return repeat();
-        void this.speakSupport(runtime, reply);
-      })
-      .catch(repeat);
+      .then((reply) => settle(reply), () => settle(null));
   }
   private protocolHooks(runtime: Runtime) {
     const id = () => runtime.evaluation.id;
     // Output operations are chained: a new utterance never starts before the previous cut is confirmed.
-    let output: Promise<boolean> = Promise.resolve(true);
     const failed = (utteranceId: string) =>
       runtime.protocol?.dispatch({ type: 'presentation.failed', utteranceId });
     return {
@@ -413,7 +488,7 @@ export class Sessions {
           this.cutPlayback(runtime);
           const a = runtime.adapter;
           if (isVoiceAdapter(a) && hasProtocolVoice(a) && runtime.mediaCloser)
-            output = output.then(() => a.interruptOutput().then(() => true, () => false));
+            runtime.output = runtime.output.then(() => a.interruptOutput().then(() => true, () => false));
         }
         if (runtime.evaluation.messages.length < 200)
           runtime.evaluation.messages.push({
@@ -436,7 +511,7 @@ export class Sessions {
         const state = runtime.protocol!.state;
         // The narrator works while the pause elapses; its answer only counts inside the profile's budget.
         const bridge = fx.bridge && !runtime.lastWasReply ? this.narrate(runtime, adapter, fx) : null;
-        output = output.then(async (ok) => {
+        runtime.output = runtime.output.then(async (ok) => {
           // An instruction queued before a cut, a pause or a step change must never be spoken afterwards.
           const live = runtime.protocol?.state;
           if (!live || !live.pendingUtterances.includes(fx.utteranceId) || !runtime.mediaCloser) {
@@ -512,7 +587,7 @@ export class Sessions {
         this.cutPlayback(runtime);
         const adapter = runtime.adapter;
         if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !runtime.mediaCloser) return;
-        output = output.then(() =>
+        runtime.output = runtime.output.then(() =>
           adapter.interruptOutput().then(
             () => true,
             () => {
@@ -566,7 +641,8 @@ export class Sessions {
       this.store.audit('system', 'protocol.input_before_presentation', runtime.evaluation.id);
       const early = classifyAnswer(focus, text, confirmable);
       if (early.intent === 'withdrawal') return void controller.dispatch({ type: 'patient.withdrawal' }, { ...ref });
-      return void controller.dispatch({ type: 'patient.unclear' }, { ...ref });
+      // Nothing is scored; the assistant answers briefly and asks the question it never got to ask.
+      return void this.answerPatient(runtime, controller, focus.utterance, text, ref);
     }
     const apply = (p: Proposal | { intent: 'unclear'; technical: true }) => {
       const target = { ...ref };
@@ -591,7 +667,16 @@ export class Sessions {
             : this.claimedWithoutConfirmation(runtime, controller, target);
         case 'time_requested':
           controller.dispatch({ type: 'patient.time_requested' }, target);
-          void this.speakSupport(runtime, 'Claro, tómese el tiempo que necesite.');
+          {
+            const ok = this.guard(runtime, controller, target);
+            // The extra wait is counted from the delivery of the acknowledgement, not from its request.
+            void this.speakSupport(runtime, 'Claro, tómese el tiempo que necesite.', false, {
+              guard: ok,
+              done: () => {
+                if (ok()) this.resumeWaiting(runtime, controller, target, controller.state.interaction.profile.timeGrantMs);
+              },
+            });
+          }
           return;
         case 'control_attempt':
           void this.speakSupport(runtime, 'Seguimos con esta tarea; la terapeuta puede ayudarnos si hace falta.');
@@ -617,16 +702,7 @@ export class Sessions {
         .map((b) => [b.id, b.description]),
     );
     if (first.intent !== 'unclear' || !hasProtocolVoice(adapter) || !Object.keys(allowed).length) return void apply(first);
-    const nonce = runtime.inputNonce;
-    const fresh = () =>
-      runtime.protocol === controller &&
-      runtime.inputNonce === nonce &&
-      controller.state.status !== 'paused' &&
-      controller.state.visitId === ref.visitId &&
-      controller.state.taskEpoch === ref.taskEpoch &&
-      controller.state.interaction.interactionEpoch === ref.interactionEpoch &&
-      controller.state.interaction.communicationRevision === ref.communicationRevision &&
-      controller.focusNodeId() === focusId;
+    const fresh = this.guard(runtime, controller, ref);
     // The model may use what is expected to judge a sound-alike, since the transcription can be wrong.
     const words = focus.branches.flatMap((b) => (b.match?.startsWith('word:') ? [b.match.slice(5)] : []));
     const expected =
@@ -637,6 +713,17 @@ export class Sessions {
           : undefined;
     // Interpreting is not silence: the answer window stays closed while the model works.
     controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
+    // Interpreting has its own budget; past it the local fallback answers and the late result is discarded.
+    let decided = false;
+    const decide = (fn: () => void) => {
+      if (decided) return;
+      decided = true;
+      budget.cancel();
+      if (fresh()) fn();
+    };
+    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 3000, () =>
+      decide(() => apply({ intent: 'unclear', technical: true })),
+    );
     void adapter
       .classifyProtocolAnswer({
         executionId: controller.state.id,
@@ -652,25 +739,24 @@ export class Sessions {
         },
         text,
       })
-      .then((out) => {
-        if (!fresh()) return;
-        if (out.taskId !== focusId || out.visitId !== ref.visitId || out.taskEpoch !== ref.taskEpoch)
-          return void apply({ intent: 'unclear', technical: true });
-        // The model never completes a physical step: an ambiguous «ya está» is left to the clinician.
-        if (out.needsReview || out.intent === 'unclear' || out.intent === 'completion_claimed')
-          return void apply(otherWordAnswer(focus, text) ?? { intent: 'unclear' });
-        if (out.intent === 'answer')
-          return void apply(
-            out.answerCode && out.answerCode in allowed
-              ? { intent: 'answer', answerCode: out.answerCode, ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}) }
-              : { intent: 'unclear' },
-          );
-        apply({ intent: out.intent } as Proposal);
-      })
-      .catch(() => {
-        // A provider failure is never evidence about the patient.
-        if (fresh()) apply({ intent: 'unclear', technical: true });
-      });
+      .then((out) =>
+        decide(() => {
+          if (out.taskId !== focusId || out.visitId !== ref.visitId || out.taskEpoch !== ref.taskEpoch)
+            return void apply({ intent: 'unclear', technical: true });
+          // The model never completes a physical step: an ambiguous «ya está» is left to the clinician.
+          if (out.needsReview || out.intent === 'unclear' || out.intent === 'completion_claimed')
+            return void apply(otherWordAnswer(focus, text) ?? { intent: 'unclear' });
+          if (out.intent === 'answer')
+            return void apply(
+              out.answerCode && out.answerCode in allowed
+                ? { intent: 'answer', answerCode: out.answerCode, ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}) }
+                : { intent: 'unclear' },
+            );
+          apply({ intent: out.intent } as Proposal);
+        }),
+      )
+      // A provider failure is never evidence about the patient.
+      .catch(() => decide(() => apply({ intent: 'unclear', technical: true })));
   }
   /** Therapist control of the walkthrough; Node stays the only authority on navigation. */
   protocolControl(id: string, body: unknown): ProtocolPublicState {
@@ -744,7 +830,8 @@ export class Sessions {
     closer?.('disabled');
     const cut = this.cutPlayback(runtime);
     runtime.inputNonce++;
-    runtime.speechStamps = [];
+    runtime.turns.clear();
+    runtime.holder = null;
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     this.setMediaState(id, { captureState: 'ready', playbackState: 'idle' });
     if (cut) this.publish(runtime);
@@ -784,6 +871,9 @@ export class Sessions {
     if (runtime && runtime.encourage.speaking === turnId) {
       // The drain of a supportive phrase confirms nothing about any question.
       runtime.encourage.speaking = null;
+      const done = runtime.supportDone?.id === turnId ? runtime.supportDone.fn : null;
+      runtime.supportDone = null;
+      done?.();
       this.rearmEncouragement(runtime);
       return;
     }
@@ -840,6 +930,7 @@ export class Sessions {
     if (this.stale(runtime, event.generation)) return false;
     if (runtime.encourage.speaking === event.turnId) {
       runtime.encourage.speaking = null;
+      runtime.supportDone = null;
       this.rearmEncouragement(runtime);
     }
     // A cut protocol utterance never drains; the engine must not wait for it.
@@ -857,7 +948,8 @@ export class Sessions {
     runtime.mediaCloser = null;
     this.cutPlayback(runtime);
     runtime.inputNonce++;
-    runtime.speechStamps = [];
+    runtime.turns.clear();
+    runtime.holder = null;
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
     runtime.evaluation.captureState = capture;
     runtime.evaluation.playbackState = 'idle';
@@ -866,6 +958,15 @@ export class Sessions {
     } catch {
       // Closing an already broken socket must not block the control flow.
     }
+  }
+  /** Closes an input turn once; the latest remaining open turn (if any) keeps the floor. */
+  private closeTurn(runtime: Runtime, inputTurnId: string): boolean {
+    if (runtime.closedTurns.has(inputTurnId) || !runtime.turns.has(inputTurnId)) return false;
+    runtime.turns.delete(inputTurnId);
+    runtime.closedTurns.add(inputTurnId);
+    if (runtime.closedTurns.size > 64) runtime.closedTurns.delete(runtime.closedTurns.values().next().value!);
+    if (runtime.holder === inputTurnId) runtime.holder = [...runtime.turns.keys()].at(-1) ?? null;
+    return true;
   }
   private firstSeen(runtime: Runtime, key: string) {
     if (runtime.seen.has(key)) return false;
@@ -912,10 +1013,13 @@ export class Sessions {
           interactionEpoch: st.interaction.interactionEpoch,
           communicationRevision: st.interaction.communicationRevision,
         };
-        const old = runtime.speechStamps.at(-1);
-        // Repeated starts inside the same step belong to one turn; a different step opens a new one.
-        const same = old && (Object.keys(now) as Array<keyof Stamp>).every((k) => old[k] === now[k]);
-        if (!same) runtime.speechStamps = [...runtime.speechStamps, now].slice(-4);
+        // Restarts inside one logical turn share its identity and keep the step where it began.
+        if (runtime.closedTurns.has(event.inputTurnId)) return;
+        if (!runtime.turns.has(event.inputTurnId)) {
+          runtime.turns.set(event.inputTurnId, now);
+          if (runtime.turns.size > 16) runtime.turns.delete(runtime.turns.keys().next().value!);
+        }
+        runtime.holder = event.inputTurnId;
         // The patient takes the floor: a next question still waiting out its pause is never presented over them.
         const waiting = runtime.gap;
         if (waiting) {
@@ -930,9 +1034,13 @@ export class Sessions {
       return;
     } else if (event.type === 'turn-empty') {
       // The turn closed without a usable transcript: waiting resumes, nothing is invented.
-      if (!this.stale(runtime, event.generation) && runtime.protocol)
-        runtime.protocol.dispatch({ type: 'patient.input_released', promptId: runtime.protocol.focusNodeId() });
-      runtime.speechStamps.shift();
+      if (this.stale(runtime, event.generation) || !runtime.protocol) return;
+      // Only the turn that holds the floor can release the wait: an old empty end changes nothing.
+      const wasHolder = runtime.holder === event.inputTurnId;
+      if (!this.closeTurn(runtime, event.inputTurnId) || !wasHolder || runtime.holder) return;
+      const c = runtime.protocol;
+      c.dispatch({ type: 'patient.input_released', promptId: c.focusNodeId() });
+      this.recoverIfOrphaned(runtime);
       return;
     } else if (event.type === 'delta') return this.onDelta(runtime, event);
     else if (event.type === 'interrupted') {
@@ -948,6 +1056,9 @@ export class Sessions {
         return;
       if (typeof event.text !== 'string' || event.text.length > 8000)
         return this.onEvent(id, { type: 'error', code: 'INVALID_RESPONSE' });
+      // The identity ties the text to the step where its own turn began, never to whatever came first.
+      const turnStamp = event.type === 'patient-transcript' ? runtime.turns.get(event.inputTurnId) : undefined;
+      if (event.type === 'patient-transcript') this.closeTurn(runtime, event.inputTurnId);
       if (event.type === 'patient-transcript' && !event.text.trim()) return;
       const patient = event.type === 'patient-transcript';
       const existing =
@@ -978,8 +1089,8 @@ export class Sessions {
         this.store.audit('system', 'session.voice_message', id);
         if (runtime.protocol) {
           runtime.evaluation.assistantState = 'listening';
-          const stamp = runtime.speechStamps.shift();
-          this.routePatientText(runtime, event.eventId, event.text, stamp);
+          if (!turnStamp) this.store.audit('system', 'protocol.unknown_input_turn', id);
+          else this.routePatientText(runtime, event.eventId, event.text, turnStamp);
         }
       }
     }

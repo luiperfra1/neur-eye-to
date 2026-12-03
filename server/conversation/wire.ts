@@ -26,13 +26,15 @@ export const internalEvent = z.discriminatedUnion('type', [
       type: z.literal('patient.transcript'),
       eventId: opaqueId,
       turnId: opaqueId,
+      /** Logical input turn this text closes; the same identity started and will close it. */
+      inputTurnId: opaqueId,
       text: text.min(1),
       confidence: z.number().min(0).max(1).optional(),
     })
     .strict(),
   // The person began to speak; carries no content, only lets Node bind the transcript to a step.
-  z.object({ ...base, type: z.literal('patient.speech_started') }).strict(),
-  z.object({ ...base, type: z.literal('patient.turn_empty') }).strict(),
+  z.object({ ...base, type: z.literal('patient.speech_started'), inputTurnId: opaqueId }).strict(),
+  z.object({ ...base, type: z.literal('patient.turn_empty'), inputTurnId: opaqueId }).strict(),
   z
     .object({
       ...base,

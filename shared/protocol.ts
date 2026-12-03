@@ -184,6 +184,11 @@ export type InteractionProfile = {
   encouragementDelayMs?: number;
   encouragementCooldownMs?: number;
   encouragementMaxPerPrompt?: number;
+  /** Technical budgets: the time spent interpreting or helping is never silence from the person. */
+  classifyBudgetMs?: number;
+  assistBudgetMs?: number;
+  /** Extra wait granted, counted from the acknowledgement's delivery, when the person asks for time. */
+  timeGrantMs?: number;
 };
 export type InteractionState = {
   profile: InteractionProfile;
@@ -279,7 +284,7 @@ export type ProtocolEvent =
   | { type: 'presentation.interrupted'; utteranceId: string }
   | { type: 'patient.input_received'; promptId: string }
   | { type: 'patient.speaking'; promptId: string }
-  | { type: 'patient.input_released'; promptId: string }
+  | { type: 'patient.input_released'; promptId: string; windowMs?: number }
   | { type: 'patient.task_confirmed'; inputTurnId: string }
   | { type: 'settings.communication_changed'; enabled: boolean; actor: string }
   | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts }
@@ -291,7 +296,7 @@ export type ProtocolEvent =
   /** The person asked for time: same task, no marks, no repetition counted. */
   | { type: 'patient.time_requested' }
   /** The assistant, not the person, re-asks after a technical failure: it counts as no requested repetition. */
-  | { type: 'assistant.recovery'; promptId?: string }
+  | { type: 'assistant.recovery'; promptId?: string; lead?: string }
   | {
       type: 'observation';
       eventId: string;

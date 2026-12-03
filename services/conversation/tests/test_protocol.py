@@ -113,13 +113,19 @@ async def test_speech_start_is_announced_for_each_segment():
 
     bridge = PatientTranscriptBridge(MediaState("e", 1))
     sent: list[str] = []
+    ids: list[str] = []
 
     async def push(frame, direction=FrameDirection.DOWNSTREAM):
         message = getattr(frame, "message", None)
         if message:
             sent.append(message["type"])
+            ids.append(message.get("inputTurnId"))
 
     bridge.push_frame = push  # type: ignore[method-assign]
     bridge._check_started = lambda *_: True  # type: ignore[method-assign]
     await bridge.process_frame(UserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
     assert sent == ["patient.speech_started"]
+    assert ids[0]
+    # A restart inside the same logical turn keeps its identity.
+    await bridge.process_frame(UserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
+    assert ids[1] == ids[0]
