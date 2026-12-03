@@ -187,6 +187,10 @@ export const answerProposal = z
     answerCode: z.string().max(80).nullable(),
     numericValue: z.number().nullable(),
     needsReview: z.boolean(),
+    /** `technical_error`: the model broke the contract, which says nothing about the person. `unresolved`: it could not tell. */
+    status: z.enum(['ok', 'unresolved', 'technical_error']),
+    act: z.enum(['none', 'question', 'clarification', 'greeting', 'identity', 'courtesy', 'repetition', 'time', 'hint', 'control', 'withdrawal']),
+    candidate: z.enum(['none', 'valid', 'invalid_format']),
   })
   .strict();
 export const serviceErrorBody = z.object({ code: errorCode }).passthrough();

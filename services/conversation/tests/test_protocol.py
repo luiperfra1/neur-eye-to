@@ -35,9 +35,18 @@ def test_valid_proposal_passes():
         json.dumps({"intent": "answer", "answerCode": "F0.3.dia.b01", "needsReview": False, "goto": "F3.1"}),
     ],
 )
-def test_anything_off_contract_is_unresolved_never_guessed(text):
+def test_anything_off_contract_is_a_technical_error_never_a_guess(text):
     result = parse_proposal(text, set(ALLOWED))
-    assert result["intent"] == "unclear" and result["needsReview"] is True and result["answerCode"] is None
+    assert result["status"] == "technical_error" and result["answerCode"] is None and result["candidate"] == "none"
+
+
+def test_an_honest_unclear_is_unresolved_and_a_remark_is_understood():
+    unclear = parse_proposal(raw(intent="unclear", answerCode=None, needsReview=True), set(ALLOWED))
+    assert unclear["status"] == "unresolved"
+    remark = parse_proposal(raw(intent="unclear", answerCode=None, needsReview=True, act="question"), set(ALLOWED))
+    assert remark["status"] == "ok" and remark["act"] == "question"
+    malformed = parse_proposal(raw(intent="unclear", answerCode=None, needsReview=True, candidate="invalid_format"), set(ALLOWED))
+    assert malformed["status"] == "ok" and malformed["candidate"] == "invalid_format"
 
 
 async def test_classifier_uses_only_the_given_provider_and_neutralizes_injection():

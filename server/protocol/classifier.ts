@@ -125,6 +125,16 @@ export function otherWordAnswer(focus: ProtocolNode, text: string): Proposal | n
   return { intent: 'answer', answerCode: other.id };
 }
 
+/**
+ * A pain answer that is an attempt but cannot be one answer: several numbers or a retracted one. Determined locally from the
+ * text itself, so it needs no model; anything else that merely fails to be a number stays an interpretation question.
+ */
+export function ambiguousNumber(focus: ProtocolNode, text: string): boolean {
+  if (focus.type !== 'pain') return false;
+  const numbers = numbersIn(text.replace(RANGE_MENTION, ' '));
+  return numbers.length > 1 || (numbers.length === 1 && numberNegated(norm(text)));
+}
+
 export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: ProtocolNode): Proposal {
   const t = norm(text);
   if (!t) return { intent: 'unclear' };

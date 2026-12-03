@@ -448,7 +448,7 @@ class SessionManager:
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
         try:
-            text = await assist_reply(self.engine.complete, body.instruction, body.text)
+            text = await assist_reply(self.engine.complete, body.instruction, body.text, body.aside)
         except Exception as error:
             logger.error("assist failed: {}", type(error).__name__)
             text = None

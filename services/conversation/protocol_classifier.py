@@ -12,11 +12,23 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 INTENTS = ("answer", "repeat_requested", "completion_claimed", "control_attempt", "withdrawal", "unclear")
+# What else the turn does besides (or instead of) answering; the model only labels it, Node decides what happens.
+ACTS = (
+    "none", "question", "clarification", "greeting", "identity", "courtesy", "repetition", "time", "hint", "control", "withdrawal"
+)
+# Whether the turn holds an answer to the current question: none, a valid candidate or one in an invalid format.
+CANDIDATES = ("none", "valid", "invalid_format")
+KEYS = {"intent", "answerCode", "numericValue", "needsReview", "act", "candidate"}
 CLASSIFIER_SYSTEM = (
     "Eres un clasificador de respuestas de un protocolo guiado. Recibes la pregunta actual, las opciones "
     "permitidas y lo que dijo la persona. Responde SOLO con un objeto JSON con las claves "
     '"intent" (una de: ' + ", ".join(INTENTS) + '), "answerCode" (una de las opciones o null), '
-    '"numericValue" (número o null) y "needsReview" (booleano). '
+    '"numericValue" (número o null), "needsReview" (booleano), "act" (una de: ' + ", ".join(ACTS) + ') y "candidate" '
+    '(none si no hay respuesta a la pregunta, valid si hay una respuesta de las permitidas, invalid_format si la persona '
+    'intenta responder pero con algo que no es una respuesta admisible, como un número fuera de la escala o algo que no '
+    'tiene relación con la pregunta). "act" describe lo demás que hace la persona: una pregunta, una aclaración, un saludo, '
+    'preguntar quién eres, cortesía, pedir repetición o tiempo, pedir una pista o intentar controlar el protocolo; none si '
+    'solo responde. Si la persona responde y además pregunta algo, devuelve la respuesta y el acto. '
     'Si "respuestaEsperada" indica una respuesta concreta (un número o una palabra), la transcripción de voz '
     "puede tener errores fonéticos: si lo que dijo suena claramente como esa respuesta (por ejemplo «finco» por "
     "«cinco»), propón esa opción con needsReview false; si hay duda razonable entre varias, usa unclear. "
@@ -33,29 +45,46 @@ def build_messages(question: str, allowed: dict[str, str], text: str, facts: dic
     return [{"role": "system", "content": CLASSIFIER_SYSTEM}, {"role": "user", "content": user}]
 
 
-def _unclear() -> dict[str, Any]:
-    return {"intent": "unclear", "answerCode": None, "numericValue": None, "needsReview": True}
+def _technical() -> dict[str, Any]:
+    """The model failed the contract: this says nothing about the person, so Node must not count an attempt."""
+    return {
+        "status": "technical_error", "intent": "unclear", "answerCode": None, "numericValue": None,
+        "needsReview": True, "act": "none", "candidate": "none",
+    }
 
 
 def parse_proposal(raw: str, allowed: set[str]) -> dict[str, Any]:
-    """Anything that is not exactly the contract becomes an unresolved proposal, never a guess."""
+    """Anything that is not exactly the contract is a technical error, never a guess about the person.
+
+    A well-formed proposal is `ok` when the turn was understood (an answer, a remark, a request or a malformed
+    attempt) and `unresolved` when the model honestly could not tell what the person meant."""
     match = re.search(r"\{.*\}", raw, re.DOTALL)
     try:
         data = json.loads(match.group(0)) if match else None
     except ValueError:
         data = None
-    if not isinstance(data, dict) or set(data) - {"intent", "answerCode", "numericValue", "needsReview"}:
-        return _unclear()
+    if not isinstance(data, dict) or set(data) - KEYS:
+        return _technical()
     intent, code, number, review = (data.get(k) for k in ("intent", "answerCode", "numericValue", "needsReview"))
-    if intent not in INTENTS or not isinstance(review, bool):
-        return _unclear()
+    act = data.get("act", "none")
+    candidate = data.get("candidate", "valid" if intent == "answer" else "none")
+    if intent not in INTENTS or not isinstance(review, bool) or act not in ACTS or candidate not in CANDIDATES:
+        return _technical()
     if code is not None and code not in allowed:
-        return _unclear()
+        return _technical()
     if intent == "answer" and code is None:
-        return _unclear()
+        return _technical()
     if number is not None and (isinstance(number, bool) or not isinstance(number, (int, float)) or not -1000 <= number <= 1000):
-        return _unclear()
-    return {"intent": intent, "answerCode": code, "numericValue": number, "needsReview": review or intent == "unclear"}
+        return _technical()
+    if intent == "answer":
+        candidate = "valid"
+    elif candidate == "valid":
+        candidate = "none"  # a valid candidate without an allowed code is not one
+    understood = intent != "unclear" or act != "none" or candidate == "invalid_format"
+    return {
+        "status": "ok" if understood else "unresolved", "intent": intent, "answerCode": code, "numericValue": number,
+        "needsReview": review or intent == "unclear", "act": act, "candidate": candidate,
+    }
 
 
 async def classify(

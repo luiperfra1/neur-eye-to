@@ -525,7 +525,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
       throw new ConversationError('INVALID_RESPONSE');
     return out.transition;
   }
-  async assistProtocolTurn(args: ProtocolRef & { instruction: string; text: string }) {
+  async assistProtocolTurn(args: ProtocolRef & { instruction: string; text: string; aside?: boolean }) {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();
     const generation = this.generation;

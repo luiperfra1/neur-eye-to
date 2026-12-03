@@ -99,6 +99,8 @@ class AssistRequest(Strict):
     taskEpoch: int = Field(ge=0, le=1_000_000)
     instruction: str = Field(min_length=1, max_length=1200)
     text: str = Field(min_length=1, max_length=2000)
+    # The person already answered the question: only the aside is replied to, nothing is re-asked or confirmed.
+    aside: bool = False
 
 
 class DrainedMessage(Strict):
