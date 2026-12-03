@@ -1124,7 +1124,9 @@ export class Sessions {
       runtime.evaluation.status = 'error';
       runtime.evaluation.assistantState = 'error';
       void runtime.adapter.pause().catch(() => runtime.adapter.stop().catch(() => {}));
-      this.store.audit('system', 'adapter.error', id); // No untrusted provider error text in logs.
+      if (event.code === 'SERVICE_RESTARTED') runtime.evaluation.continuityLost = true;
+      // No untrusted provider error text in logs.
+      this.store.audit('system', event.code === 'SERVICE_RESTARTED' ? 'adapter.service_restarted' : 'adapter.error', id);
     } else if (runtime.evaluation.status !== 'active') return;
     else if (event.type === 'state') runtime.evaluation.assistantState = event.state;
     else if (event.type === 'speech-started') {
@@ -1290,6 +1292,8 @@ export class Sessions {
       throw new AppError(409, 'Solo se puede pausar una sesión activa.');
     if (action === 'resume' && e.status !== 'paused')
       throw new AppError(409, 'La sesión no está pausada.');
+    if ((action === 'reconnect' || action === 'resume') && e.continuityLost)
+      throw new AppError(409, 'El servicio de voz se reinició: la conversación no puede continuar. Finalice la evaluación; quedará interrumpida, sin resultado confirmado.');
     if ((action === 'reconnect' || action === 'resume') && e.closure)
       throw new AppError(409, 'El cierre está pendiente: reintente el cierre de la evaluación.');
     // A pending close keeps its intent: switching it is not something a generic button may do by accident.
@@ -1348,8 +1352,27 @@ export class Sessions {
       e.status = 'error';
       e.endedAt = null;
       e.assistantState = 'error';
-      if (runtime.closing) {
-        const code = error instanceof ConversationError ? error.code : '';
+      const failure = error instanceof ConversationError ? error.code : '';
+      if (failure === 'SERVICE_RESTARTED') e.continuityLost = true;
+      if (runtime.closing && failure === 'SERVICE_RESTARTED') {
+        // Another Python process cannot confirm the close of the original one: the evaluation ends explicitly interrupted.
+        e.status = 'interrupted';
+        e.assistantState = 'ended';
+        e.endedAt = runtime.closing.endedAt;
+        e.closure = {
+          state: 'failed',
+          action: runtime.closing.action,
+          at: runtime.closing.endedAt,
+          requiresRestart: false,
+          cause: 'service_restarted',
+          candidate: runtime.closing.frozen ?? null,
+          message: 'El servicio de voz se reinició y la conversación original no pudo confirmarse como detenida. La evaluación queda interrumpida, sin resultado confirmado; el resumen parcial es solo orientativo.',
+        };
+        if (!e.storeTranscript) e.messages = [];
+        runtime.closing = null;
+        this.store.audit('system', 'session.interrupted_unconfirmed', id);
+      } else if (runtime.closing) {
+        const code = failure;
         const requiresRestart = code === 'CANCEL_FAILED';
         const cause = requiresRestart
           ? 'service_cancel'

@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from config import Settings, load_settings
+from instance import INSTANCE_HEADER, INSTANCE_ID
 from logging_setup import configure_logging
 from context import SessionContext
 from pipeline import Engine, PipecatEngine, PipelineBuildError
@@ -56,7 +57,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
             request.headers.get("authorization"), settings.token
         ):
             return JSONResponse({"code": "UNAUTHORIZED"}, status_code=401)
-        return await call_next(request)
+        response = await call_next(request)
+        # Every answer, errors included, names the process that produced it: Node pins the one that created the session.
+        response.headers[INSTANCE_HEADER] = INSTANCE_ID
+        return response
 
     @app.get("/health/live")
     async def live() -> dict[str, bool]:

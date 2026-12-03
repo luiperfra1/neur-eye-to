@@ -100,6 +100,8 @@ export type Evaluation = {
   playbackState?: PlaybackState;
   /** Guided protocol state (protocol scales only). Codes and timings, never audio. */
   protocolExecution?: ProtocolExecution;
+  /** The Python process that created the voice session is gone: this conversation can never continue or be confirmed closed. */
+  continuityLost?: boolean;
   /** Present while a close is unconfirmed: «pending» until the voice service acknowledges, «failed» if it could not. */
   closure?: {
     state: 'pending' | 'failed';
@@ -109,7 +111,7 @@ export type Evaluation = {
     requiresRestart: boolean;
     message: string;
     /** Why it failed, so the instruction matches the cause: the network, the service, or a restart of this process. */
-    cause?: 'network' | 'service_cancel' | 'service_state' | 'process_restart';
+    cause?: 'network' | 'service_cancel' | 'service_state' | 'process_restart' | 'service_restarted';
     /** Frozen candidate summary kept for diagnosis; it is never a confirmed result. */
     candidate?: ProtocolResult | null;
   };

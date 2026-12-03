@@ -766,11 +766,16 @@ export function ActiveEvaluation({
           {error}
         </p>
       ) : null}
+      {evaluation.continuityLost && !evaluation.closure ? (
+        <p role="alert" className="protocol-alert" data-kind="technical">
+          El servicio de voz se reinició y esta conversación no puede continuar ni reconectarse. Finalice la evaluación: quedará interrumpida, sin resultado confirmado.
+        </p>
+      ) : null}
       {evaluation.closure ? (
         <p role="alert" className="error-box">
           {evaluation.closure.state === 'pending' ? 'Cierre pendiente: ' : 'Cierre no confirmado: '}
           {evaluation.closure.message}
-          {evaluation.closure.state === 'failed' && evaluation.closure.cause !== 'process_restart'
+          {evaluation.closure.state === 'failed' && !['process_restart', 'service_restarted'].includes(evaluation.closure.cause ?? '')
             ? ' No se ha guardado ningún resultado confirmado todavía.'
             : ''}
           {evaluation.closure.state === 'failed' && evaluation.status !== 'interrupted' ? (

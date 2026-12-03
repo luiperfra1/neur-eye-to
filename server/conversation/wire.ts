@@ -19,7 +19,7 @@ const text = z.string().max(8000);
 const base = { version: z.literal(1), generation };
 export const internalEvent = z.discriminatedUnion('type', [
   // Private handshake: the pipeline is built and the transport is up. Never forwarded to the browser.
-  z.object({ ...base, type: z.literal('media.ready'), connectionId: opaqueId }).strict(),
+  z.object({ ...base, type: z.literal('media.ready'), connectionId: opaqueId, instanceId: opaqueId }).strict(),
   z
     .object({
       ...base,
@@ -128,7 +128,9 @@ export type PublicMessage =
   | { type: 'playback.clear'; generation: number; utteranceId?: string };
 
 // REST responses from the private Python service.
-export const sessionCreated = z.object({ ready: z.literal(true), generation }).strict();
+/** `instanceId` identifies the Python process that holds the in-memory session; any other process cannot continue it. */
+export const sessionCreated = z.object({ ready: z.literal(true), generation, instanceId: opaqueId }).strict();
+export const INSTANCE_HEADER = 'x-service-instance';
 export const controlAck = z
   .object({
     requestId: opaqueId,

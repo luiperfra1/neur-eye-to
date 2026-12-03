@@ -11,6 +11,7 @@ from loguru import logger
 
 from config import Settings
 from context import SessionContext
+from instance import INSTANCE_ID
 from session_state import MediaState
 
 
@@ -220,7 +221,7 @@ class PipecatEngine:
             state.ready = True
             await _worker.queue_frame(
                 OutputTransportMessageUrgentFrame(
-                    message=state.message("media.ready", connectionId=state.connection_id)
+                    message=state.message("media.ready", connectionId=state.connection_id, instanceId=INSTANCE_ID)
                 )
             )
 

@@ -12,6 +12,7 @@ from typing import Any
 from loguru import logger
 
 from config import Settings
+from instance import INSTANCE_ID
 from context import ActiveTurn, DialogTurn, Replay, Session, SessionContext, Tombstone, remember
 from pipeline import Engine, EngineStopError, NotSupportedError
 from protocol_assist import reply as assist_reply
@@ -175,7 +176,7 @@ class SessionManager:
         if current and current.evaluation_id != body.evaluationId:
             raise ServiceError(409, "BUSY")
         if current:
-            return {"ready": True, "generation": current.generation}
+            return {"ready": True, "generation": current.generation, "instanceId": INSTANCE_ID}
         system = build_system(body.promptBundle)  # validates mode/status before any state exists
         self.session = Session(
             body.evaluationId,
@@ -185,7 +186,7 @@ class SessionManager:
             delivery_notes=body.promptBundle.protocol.get("mode") == "simulation",
             scripted=body.promptBundle.protocol.get("mode") == "protocol",
         )
-        return {"ready": True, "generation": body.generation}
+        return {"ready": True, "generation": body.generation, "instanceId": INSTANCE_ID}
 
     # --- media ------------------------------------------------------------------------------
 

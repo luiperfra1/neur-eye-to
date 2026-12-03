@@ -23,6 +23,7 @@ import {
   answerProposal,
   assistAck,
   bridgeAck,
+  INSTANCE_HEADER,
   type InternalEvent,
 } from './wire';
 
@@ -47,6 +48,10 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
   private sink: MediaSink | null = null;
   private pendingDetach: string | null = null;
   private detaching: Promise<void> | null = null;
+  /** Python process that created the session. A different one can never confirm or continue it. */
+  instanceId: string | null = null;
+  private restarted = false;
+  private lastSeenInstance: string | null = null;
   constructor(
     private config: ConversationConfig,
     private http: Fetch = fetch,
@@ -63,6 +68,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     timeoutMs: number,
     signal?: AbortSignal,
   ): Promise<T> {
+    this.assertSameInstance();
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
@@ -79,6 +85,13 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
       if (signal?.aborted) throw error;
       throw new ConversationError(timeout.aborted ? 'SERVICE_TIMEOUT' : 'SERVICE_UNAVAILABLE');
     }
+    // Continuity is bound to the creating process: a different one is a lost session, not a recoverable network error.
+    const seen = response.headers.get(INSTANCE_HEADER);
+    this.lastSeenInstance = seen;
+    if (this.instanceId && seen !== this.instanceId) {
+      if (seen) this.markRestarted();
+      throw new ConversationError(seen ? 'SERVICE_RESTARTED' : 'INVALID_RESPONSE');
+    }
     // Remote error bodies are never propagated: only a bounded technical code is read.
     if (!response.ok) {
       const parsed = serviceErrorBody.safeParse(await response.json().catch(() => null));
@@ -89,6 +102,17 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     const parsed = schema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) throw new ConversationError('INVALID_RESPONSE');
     return parsed.data;
+  }
+  /** Reported once: the media channel closes and the session is flagged; later calls fail fast without the network. */
+  private markRestarted() {
+    if (this.restarted) return;
+    this.restarted = true;
+    this.closeMedia('SERVICE_RESTARTED');
+    this.turn?.abort();
+    this.emit({ type: 'error', code: 'SERVICE_RESTARTED' });
+  }
+  private assertSameInstance() {
+    if (this.restarted) throw new ConversationError('SERVICE_RESTARTED');
   }
 
   async initialize(context: PromptBundle, emit: (event: AdapterEvent) => void) {
@@ -112,7 +136,10 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
       this.config.initTimeoutMs,
       abort.signal,
     ).then(
-      () => {
+      (created) => {
+        // The header of the same response must agree with the body: both name the creating process.
+        if (created.instanceId !== this.lastSeenInstance) throw new ConversationError('INVALID_RESPONSE');
+        this.instanceId = created.instanceId;
         this.initState = 'ok';
       },
       (error) => {
@@ -279,7 +306,10 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
           event = null;
         }
         if (event?.type === 'media.ready') {
-          if (event.generation === generation && event.connectionId === connectionId) {
+          if (event.instanceId !== this.instanceId) {
+            this.markRestarted();
+            settle.reject(new ConversationError('SERVICE_RESTARTED'));
+          } else if (event.generation === generation && event.connectionId === connectionId) {
             ready = true;
             settle.resolve();
           } else settle.reject(new ConversationError('INVALID_RESPONSE'));
@@ -447,8 +477,8 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
         this.config.controlTimeoutMs,
       );
     } catch (error) {
-      // A service that lost the session holds no media either.
-      if (!(error instanceof ConversationError && error.code === 'CONTINUITY_LOST')) throw error;
+      // A service that lost the session, or another process than the one that held the media, holds none of it.
+      if (!(error instanceof ConversationError && ['CONTINUITY_LOST', 'SERVICE_RESTARTED'].includes(error.code))) throw error;
     }
     if (this.pendingDetach === connectionId) this.pendingDetach = null;
   }
