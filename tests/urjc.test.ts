@@ -1,3 +1,4 @@
+import { ConversationError } from '../server/conversation/adapter';
 import { classifyAnswer, otherWordAnswer } from '../server/protocol/classifier';
 import { MockAdapter } from '../server/conversation/mock';
 import type { AdapterEvent } from '../server/conversation/adapter';
@@ -1070,6 +1071,34 @@ test('urjc-fast: with communication support a time request is acknowledged witho
     v.clock.advance(120_000);
     await v.flush();
     assert.equal(Object.values(v.state().execution.repetitionByPrompt).reduce((n, r) => n + r.automatic, 0), 0, 'a motor step is never timed');
+  } finally {
+    v.store.close();
+  }
+});
+
+test('urjc-fast: a close the service cannot confirm stays failed and retryable, and is only terminal after the ACK', async () => {
+  const v = await voiceSession();
+  try {
+    await v.goTo('F0.3.dia');
+    const real = v.voice.stop.bind(v.voice);
+    let calls = 0;
+    v.voice.stop = async () => {
+      if (++calls === 1) throw new ConversationError('CANCEL_FAILED');
+      return real();
+    };
+    const failed = await v.sessions.action(v.id, 'complete', 'test');
+    assert.equal(failed.status, 'error');
+    assert.equal(failed.closure?.state, 'failed');
+    assert.equal(failed.closure?.requiresRestart, true);
+    assert.equal(failed.result, null, 'no terminal result before the remote acknowledgement');
+    assert.equal(failed.endedAt, null);
+    await assert.rejects(() => v.sessions.action(v.id, 'reconnect', 'test'), /cierre está pendiente/);
+    const closed = await v.sessions.action(v.id, 'complete', 'test');
+    assert.equal(closed.status, 'completed');
+    assert.equal(closed.closure, undefined);
+    assert.equal(closed.result?.kind, 'protocol');
+    assert.equal(closed.endedAt, closed.result?.generatedAt, 'the first closing moment is kept');
+    assert.equal(v.store.audits().filter((a) => a.action === 'session.complete' && a.entityId === v.id).length, 1);
   } finally {
     v.store.close();
   }

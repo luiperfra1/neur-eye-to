@@ -287,12 +287,14 @@ class SessionManager:
                 async with s.lock:
                     s.generation = body.generation  # the barrier: older turns can no longer commit
                     if body.action in {"pause", "stop"}:
+                        # Late input is rejected while halting; «stopped» is only set once the halt is proven.
                         s.paused = True
-                        s.stopped = body.action == "stop"
                     else:
                         s.paused = False
                 if body.action in {"pause", "stop"}:
                     await self._halt(s)
+                if body.action == "stop":
+                    s.stopped = True
             ack = {"requestId": body.requestId, "generation": s.generation, "action": body.action, "ack": True}
             if body.action == "stop":
                 self._bury(evaluation_id, body, ack)

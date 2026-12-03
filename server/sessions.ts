@@ -36,6 +36,8 @@ type Runtime = {
   blocked: boolean;
   /** In-flight control operation; closing waits for it instead of failing with 409. */
   control: Promise<unknown> | null;
+  /** Close in progress or failed: the moment is kept so a retry freezes the same date and result. */
+  closing: { action: 'complete' | 'cancel' | 'interrupt'; endedAt: string } | null;
   /** Evaluation revision when the communication setting last changed. */
   settingsRevision: number;
   subscribers: Set<(e: Evaluation) => void>;
@@ -201,6 +203,7 @@ export class Sessions {
       evaluation,
       tick: Date.now(),
       blocked: false,
+      closing: null,
       control: null,
       settingsRevision: 0,
       encourage: { timer: null, key: '', count: 0, total: 0, sig: '', speaking: null },
@@ -1015,6 +1018,7 @@ export class Sessions {
     if (
       !runtime ||
       runtime.blocked ||
+      runtime.closing ||
       terminal(runtime.evaluation.status) ||
       runtime.evaluation.status === 'paused'
     )
@@ -1196,6 +1200,8 @@ export class Sessions {
       throw new AppError(409, 'Solo se puede pausar una sesión activa.');
     if (action === 'resume' && e.status !== 'paused')
       throw new AppError(409, 'La sesión no está pausada.');
+    if ((action === 'reconnect' || action === 'resume') && e.closure)
+      throw new AppError(409, 'El cierre está pendiente: reintente el cierre de la evaluación.');
     if (action === 'reconnect' && !['error', 'paused'].includes(e.status))
       throw new AppError(409, 'No se necesita reconexión.');
     runtime.blocked = true;
@@ -1218,21 +1224,25 @@ export class Sessions {
         if (isVoiceAdapter(runtime.adapter)) e.captureState = 'ready'; // The microphone is never reopened automatically.
         runtime.tick = Date.now();
       } else {
+        const target = action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'interrupted';
+        // A retry keeps the first closing moment, so the result is frozen once and never duplicated.
+        runtime.closing ??= { action, endedAt: new Date().toISOString() };
+        const endedAt = runtime.closing.endedAt;
+        e.closure = { state: 'pending', action, at: endedAt, requiresRestart: false, message: 'Cerrando la sesión; esperando la confirmación del servicio de voz.' };
         this.captureTime(runtime);
         runtime.protocol?.dispose();
         this.closeMedia(runtime, 'stopped');
         runtime.activeTurnId = null;
-        // Make terminal before stop so late callbacks cannot affect the session.
-        e.status =
-          action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'interrupted';
-        e.assistantState = 'ended';
-        e.endedAt = new Date().toISOString();
-        const frozen = runtime.protocol?.snapshotResult(
-          action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'interrupted',
-          e.endedAt,
-        );
-        if (frozen) e.result = frozen;
+        const frozen = runtime.protocol?.snapshotResult(target, endedAt);
+        this.publish(runtime);
         await runtime.adapter.stop();
+        // Only the remote acknowledgement makes the state terminal and stores the result.
+        e.status = target;
+        e.assistantState = 'ended';
+        e.endedAt = endedAt;
+        if (frozen) e.result = frozen;
+        delete e.closure;
+        runtime.closing = null;
         if (!e.storeTranscript) e.messages = [];
       }
     } catch (error) {
@@ -1243,13 +1253,26 @@ export class Sessions {
       e.status = 'error';
       e.endedAt = null;
       e.assistantState = 'error';
+      if (runtime.closing) {
+        const requiresRestart = error instanceof ConversationError && error.code === 'CANCEL_FAILED';
+        e.closure = {
+          state: 'failed',
+          action: runtime.closing.action,
+          at: runtime.closing.endedAt,
+          requiresRestart,
+          message: requiresRestart
+            ? 'El servicio de voz no pudo confirmar que se detuvo. Reintente el cierre; si vuelve a fallar, reinicie el servicio de voz.'
+            : 'El cierre no se pudo confirmar. La evaluación sigue abierta: reintente el cierre.',
+        };
+      }
       this.captureTime(runtime);
       this.store.audit('system', 'adapter.control_error', id);
     } finally {
       runtime.blocked = false;
       runtime.control = null;
       release();
-      this.store.audit(actor, `session.${action}`, id);
+      // A failed close is audited as an error; the action is recorded once, when it is confirmed.
+      if (e.closure?.state !== 'failed') this.store.audit(actor, `session.${action}`, id);
       this.publish(runtime);
     }
     if (terminal(e.status)) {

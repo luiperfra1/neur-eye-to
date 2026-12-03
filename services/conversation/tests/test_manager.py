@@ -77,6 +77,20 @@ async def test_cancel_failure_is_not_acked_and_marks_unhealthy():
         assert (await create(client, "22222222-2222-2222-2222-222222222222")).status_code == 503
 
 
+async def test_failed_stop_can_be_retried_and_a_lost_ack_is_replayed():
+    client, engine, manager = await make_client()
+    engine.fail_cancel = True
+    async with client:
+        await create(client)
+        first = await post(client, "/controls", control("s1", "stop"))
+        assert first.status_code == 503 and first.json() == {"code": "CANCEL_FAILED"}
+        engine.fail_cancel = False
+        retry = await post(client, "/controls", control("s1", "stop"))
+        assert retry.status_code == 200 and retry.json()["ack"] is True, "a failed halt must not leave the session «stopped»"
+        again = await post(client, "/controls", control("s1", "stop"))
+        assert again.status_code == 200 and again.json() == retry.json(), "a lost ACK is replayed, never NOT_ACTIVE"
+
+
 # 2 + 3. One confirmed history shared by text and voice, system never lost
 
 

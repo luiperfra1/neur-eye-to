@@ -714,6 +714,13 @@ export function ActiveEvaluation({
           {error}
         </p>
       ) : null}
+      {evaluation.closure ? (
+        <p role="alert" className="error-box">
+          {evaluation.closure.state === 'pending' ? 'Cierre pendiente: ' : 'Cierre no confirmado: '}
+          {evaluation.closure.message}
+          {evaluation.closure.state === 'failed' ? ' Pulse de nuevo «Finalizar prueba» y confirme para reintentarlo; no se ha guardado ningún resultado todavía.' : ''}
+        </p>
+      ) : null}
       <div className="session-controls">
         <div>
           <ShieldCheck size={18} />
@@ -776,6 +783,9 @@ export function ActiveEvaluation({
           }}
         >
           <p>
+            {confirmation === 'complete' && evaluation.protocolExecution && evaluation.protocolExecution.status !== 'finished' ? (
+              <strong>La evaluación está incompleta: se guardará con un resultado parcial. </strong>
+            ) : null}
             Se detendrá completamente el asistente y se cerrará la sesión. El registro quedará en el
             historial como{' '}
             {confirmation === 'complete'

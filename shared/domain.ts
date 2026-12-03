@@ -98,6 +98,15 @@ export type Evaluation = {
   playbackState?: PlaybackState;
   /** Guided protocol state (protocol scales only). Codes and timings, never audio. */
   protocolExecution?: ProtocolExecution;
+  /** Present while a close is unconfirmed: «pending» until the voice service acknowledges, «failed» if it could not. */
+  closure?: {
+    state: 'pending' | 'failed';
+    action: 'complete' | 'cancel' | 'interrupt';
+    at: string;
+    /** True when the service could not prove the voice pipeline stopped: only a service restart clears it. */
+    requiresRestart: boolean;
+    message: string;
+  };
 };
 export type Settings = { storeTranscripts: boolean; retentionDays: number; transcriptPolicy?: number };
 export type User = { id: string; username: string; name: string; role: 'therapist' };
