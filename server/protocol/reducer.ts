@@ -18,6 +18,7 @@ import {
 } from '../../shared/protocol';
 import { type LoadedDefinition } from './definition';
 import { evaluateGuard } from './guards';
+import { shortQuestion } from './dialogue';
 import { ADAPTED_PROFILE } from './interaction-config';
 
 export type Ctx = { at: string; id: () => string };
@@ -182,8 +183,11 @@ class Machine {
     });
   }
 
+  /** Set once a reply was prepared in this operation: that text already links, so no narrator adds a second link. */
+  linked = false;
   speak(text: string, promptId: string, role: SpeakRole, opensWindow: boolean) {
     const utteranceId = this.ctx.id();
+    if (role === 'reply') this.linked = true;
     const profile = this.s.interaction.profile;
     this.s.pendingUtterances.push(utteranceId);
     if (this.s.attention === 'waiting_response' || this.s.attention === 'prolonged_wait') this.s.attention = null;
@@ -201,7 +205,7 @@ class Machine {
       role,
       opensWindow,
       pauseMs: this.pace && role === 'instruction' ? profile.interquestionPauseMs : 0,
-      bridge: this.pace && question && profile.bridgeEnabled && !this.adapted && this.from ? { fromNodeId: this.from } : null,
+      bridge: this.pace && question && !this.linked && profile.bridgeEnabled && !this.adapted && this.from ? { fromNodeId: this.from } : null,
     });
     this.s.status = 'presenting';
   }
@@ -329,7 +333,7 @@ class Machine {
     const exit = node.branches.find((x) => x.trigger === 'silence_final');
     if (!exit) return this.settle();
     this.fx.push({ type: 'notify', code: 'invalid_answer_exhausted' });
-    return this.takeBranch(node, { ...exit, reply: EXHAUSTED_REPLY, marks: [] }, 'patient');
+    return this.takeBranch(node, { ...exit, reply: EXHAUSTED_REPLY, marks: [] }, 'patient', undefined, undefined, null, { logAs: 'invalid_answers_exhausted' });
   }
   private rangeClarification(node: ProtocolNode) {
     return node.type === 'pain'
@@ -470,16 +474,18 @@ class Machine {
     const list = (this.s.answers ??= []);
     list.push({ id: this.ctx.id(), nodeId: node.id, visitId: this.s.visitId, branchId: b.id, trigger: b.trigger, numericValue: numericValue ?? null, ...(facts ? { facts } : {}), source, at: this.at });
   }
-  takeBranch(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number, facts?: AnswerFacts, turnId: string | null = null) {
+  /** `logAs` records the cause when the legal exit is not a clinical event of that kind; `quiet` drops a bare acknowledgement reply. */
+  takeBranch(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number, facts?: AnswerFacts, turnId: string | null = null, opts: { logAs?: string; quiet?: boolean } = {}) {
     const s = this.s;
-    this.log(b.trigger, b.id, source);
+    this.log(opts.logAs ?? b.trigger, b.id, source);
     if (['answer', 'complete', 'clarify', 'observation', 'stop'].includes(b.trigger)) this.recordAnswer(node, b, source, numericValue, facts);
     this.applyMarks(node, b, source, facts);
     if (node.type === 'pain' && b.match === 'number') this.recordPain(node, numericValue, source);
     if (node.type === 'motor' && b.trigger === 'complete') this.recordCompletion(node, source, turnId);
     this.pace = source === 'patient';
     this.from = node.id;
-    const reply = this.replyText(node, b);
+    let reply = this.replyText(node, b);
+    if (opts.quiet && reply && reply.split(/\s+/).length <= 3) reply = null;
     if (b.to === null) {
       // The node stays: a clarification reopens the answer window; a silent/observational row does nothing.
       if (reply) this.speak(reply, node.id, 'reply', true);
@@ -859,7 +865,16 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
         return m.invalidAttempt(node, 'out_of_range', event.numericValue ?? null, event.inputTurnId ?? null);
       if (policy && (s.invalidAttempts ?? []).some((a) => a.inputTurnId && a.inputTurnId === event.inputTurnId)) return reject('duplicate_turn');
       m.resolveAttempts(node.id, 'clarified');
-      return m.takeBranch(node, b, 'patient', event.numericValue, event.facts);
+      return m.takeBranch(node, b, 'patient', event.numericValue, event.facts, null, { quiet: event.quiet === true });
+    }
+    case 'patient.lateral': {
+      live();
+      const node = focus();
+      if (event.promptId !== node.id) return reject('stale_prompt');
+      m.pace = true;
+      m.from = node.id;
+      m.speak(`${event.lead} ${shortQuestion(node, m.text(node), m.adapted)}`, node.id, 'repeat', true);
+      return;
     }
     case 'patient.invalid_answer': {
       live();

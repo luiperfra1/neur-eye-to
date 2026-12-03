@@ -332,7 +332,9 @@ export type ProtocolEvent =
   | { type: 'patient.input_released'; promptId: string; windowMs?: number }
   | { type: 'patient.task_confirmed'; inputTurnId: string }
   | { type: 'settings.communication_changed'; enabled: boolean; actor: string }
-  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts; inputTurnId?: string }
+  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts; inputTurnId?: string; quiet?: boolean }
+  /** A greeting, courtesy question or hint request: answered with a local lead and the pending question again. No attempt, no mark. */
+  | { type: 'patient.lateral'; promptId: string; lead: string }
   /** A final turn that is interpretable but not a valid answer in the requested format. Consumes one attempt. */
   | { type: 'patient.invalid_answer'; promptId: string; reason: InvalidAttempt['reason']; candidate?: number | null; inputTurnId?: string }
   | { type: 'patient.repeat_requested'; promptId?: string }
@@ -415,6 +417,8 @@ export type ProtocolControl = z.infer<typeof protocolControlSchema>;
 export type TaskResultStatus =
   | 'completed'
   | 'answered'
+  /** Two invalid answers: neither silence, nor a clinical zero, nor an omission by communication support. */
+  | 'invalid_exhausted'
   | 'presented'
   | 'omitted_communication'
   | 'skipped_manual'
@@ -424,6 +428,7 @@ export type TaskResultStatus =
 /** One entry per time a node was entered; the row of the task shows the selected one, the rest stay inspectable. */
 export type VisitDetail = Omit<TaskResult, 'visits' | 'visitDetails' | 'selection'> & {
   ordinal: number;
+  invalidAttempts?: InvalidAttempt[];
   variant: 'standard' | 'supported' | null;
   /** Every variant presented inside this visit, in order, when the adaptation changed during it. */
   variants?: Array<'standard' | 'supported'>;

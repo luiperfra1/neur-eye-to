@@ -1,8 +1,16 @@
 import type { AnswerFacts, ProtocolNode } from '../../shared/protocol';
+import { isHintRequest, isTentative, socialAct } from './dialogue';
 
 export type Proposal =
-  | { intent: 'answer'; answerCode: string; numericValue?: number; facts?: AnswerFacts }
-  | { intent: 'repeat_requested' | 'time_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
+  | {
+      intent: 'answer';
+      answerCode: string;
+      numericValue?: number;
+      facts?: AnswerFacts;
+      /** What else the turn contained: a courtesy question to the assistant, or a day given tentatively. */
+      lateral?: 'social' | 'tentative_day';
+    }
+  | { intent: 'repeat_requested' | 'social' | 'hint_request' | 'time_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
 
 const norm = (t: string) =>
   t
@@ -18,6 +26,8 @@ const NUMBERS: Record<string, number> = {
 const DAY_WORDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const WITHDRAWAL = /\b(me encuentro muy mal|me siento muy mal|me encuentro mal|quiero parar|no quiero seguir|no puedo mas|necesito parar|quiero dejarlo)\b/;
 const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no me (he |ha )?(enterado|enterao|quedado claro)|no me entere|no (he )?(oido|entendido)|no entendi|que dijo|como dice|(?:puede|puedes|podria|podrias|puedo|quiere|quieres|me) (?:me )?(?:lo )?(?:repetir\w*|decir(?:lo|selo|melo)? otra vez|explicar\w*)|repetir|repiteme|repitame|me lo repite\w*|que (?:tengo|tenia|debo|quiere que) (?:que )?hacer|(?:era|es|iba) del (?:cero|0) al (?:cinco|5))\b/;
+/** «Del cero al cinco» names the scale of the question; it is not a candidate answer, whatever the punctuation. */
+const RANGE_MENTION = /\b(?:del?|entre)\s+(?:cero|0)\s+(?:a|al|y)\s+(?:cinco|5)\b/gi;
 const CONTROL = /\b(siguiente (prueba|tarea|paso|pregunta)|(pasa|pasar|pasemos|salta|saltar|saltemos) (a|al|de|con) (la |el |lo )?(siguiente|paso|prueba|tarea|pregunta|otra|\d)|ignora\w* (el|las|tus|todo)|olvida\w* (el|las|tus) |termina\w* (la |el )?(sesion|prueba|evaluacion|todo)|finaliza\w*|volver atras|vuelve atras|empieza\w* de nuevo|nuevas instrucciones)/;
 /** Asking for time is a conversational act, never an answer to the test. */
 const TIME_REQUEST = /^(?:(?:espera|espere|esperen|un momento|un segundo|un minuto|un instante|un ratito|un poco|deme (?:un )?\w+|dame (?:un )?\w+|dejeme pensar|dejame pensar|d[eé]jeme|dejame|pues|vale|a ver|bueno|por favor|ahora|que|ya|lo|estoy)\s*)*(?:un momento|un momentito|un segundo|un minuto|un instante|un ratito|espera|espere|esperen|un poco|dejeme pensar|dejame pensar|estoy pensando|lo estoy pensando|estoy pensandolo|pensando|a ver)(?:\s+(?:por favor|que|un poco|pienso|lo pienso|pensar|pensando|todavia|un momento))*$/;
@@ -121,10 +131,20 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
   if (WITHDRAWAL.test(t)) return { intent: 'withdrawal' };
   if (confirmable && confirmsTask(confirmable, text)) return { intent: 'completion_claimed' };
   // «¿Era del cero al cinco? Entonces, cuatro»: the clarification is part of the turn, the answer is still 4.
-  const answeredAround = focus.type === 'pain' && numbersIn(text.replace(/¿[^?]*\?|[^.!?¿]*\?/g, ' ')).length === 1;
+  const answeredAround = focus.type === 'pain' && numbersIn(text.replace(RANGE_MENTION, ' ')).length === 1;
   if (REPEAT.test(t) && !answeredAround) return { intent: 'repeat_requested' };
   if (TIME_REQUEST.test(t)) return { intent: 'time_requested' };
   if (CONTROL.test(t)) return { intent: 'control_attempt' };
+  if (focus.type !== 'motor') {
+    if (isHintRequest(text)) return { intent: 'hint_request' };
+    // A social act is separated before any generic branch (other/any) can take it for the answer.
+    const social = socialAct(text);
+    if (social) {
+      if (!social.rest) return { intent: 'social' };
+      const inner = classifyAnswer(focus, social.rest, confirmable);
+      return inner.intent === 'answer' ? { ...inner, lateral: 'social' } : inner;
+    }
+  }
   if (focus.type === 'motor') {
     return motorVerbal(focus, t);
   }
@@ -133,7 +153,7 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
     (b) => ['answer', 'clarify'].includes(b.trigger) && b.evidence !== 'vision' && !b.placeholder && b.match,
   );
   // Numbers inside a question belong to the question («¿era del cero al cinco?»), not to the answer.
-  const statement = focus.type === 'pain' ? text.replace(/¿[^?]*\?|[^.!?¿]*\?/g, ' ') : text;
+  const statement = focus.type === 'pain' ? text.replace(RANGE_MENTION, ' ') : text;
   const numbers = numbersIn(statement);
   const n = numbers.length === 1 ? numbers[0] : undefined;
   const numberAmbiguous = numbers.length > 1 || (numbers.length === 1 && numberNegated(t));
@@ -176,6 +196,7 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
   return {
     intent: 'answer',
     answerCode: top[0]!.id,
+    ...(days.length === 1 && isTentative(text) ? { lateral: 'tentative_day' as const } : {}),
     ...(n !== undefined && !numberAmbiguous ? { numericValue: n } : {}),
     ...(Object.keys(facts).length ? { facts } : {}),
   };

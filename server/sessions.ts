@@ -31,7 +31,8 @@ import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
-import { classifyAnswer, otherWordAnswer, type Proposal } from './protocol/classifier';
+import { classifyAnswer, numbersIn, otherWordAnswer, type Proposal } from './protocol/classifier';
+import { dayAck, HINT_LEAD, norm as normText, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -79,6 +80,11 @@ type Runtime = {
   unpresented: string | null;
   /** The previous utterance was a Word reply: it already links to the next question. */
   lastWasReply: boolean;
+  /**
+   * A valid answer held back while a brief reply to a lateral remark is delivered. It lives in memory only and holds
+   * normalized identity, never the patient's words: after a restart the existing interruption mechanism applies.
+   */
+  continuation: { id: string; inputTurnId: string; visitId: string; nodeId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number; action: 'apply_answer' } | null;
   settingsRequests: Map<string, { hash: string; enabled: boolean }>;
   /** Supportive phrases during long waits: own identity, never an answer window or a repetition. */
   encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; planned: string; fired: string; speaking: string | null; delivered: string[] };
@@ -316,6 +322,7 @@ export class Sessions {
       gap: null,
       unpresented: null,
       lastWasReply: false,
+      continuation: null,
       settingsRequests: new Map(),
     };
     if (loadedProtocol) {
@@ -349,16 +356,25 @@ export class Sessions {
   /** Brief link before the next question. Sensitive questions use a neutral catalog sentence and no model. */
   private narrate(runtime: Runtime, adapter: ProtocolVoice, fx: Extract<Effect, { type: 'speak' }>): Promise<string | null> {
     const controller = runtime.protocol!;
-    const fallback = 'Entiendo.';
-    if (fx.promptId.startsWith('F2.') || fx.bridge!.fromNodeId.startsWith('F2.')) return Promise.resolve('Gracias por contármelo.');
+    // No link is the fallback: a fixed filler would claim an understanding nobody checked.
     if (!adapter.bridgeProtocolTransition) return Promise.resolve(null);
     const budget = controller.state.interaction.profile.bridgeTimeoutMs;
     return new Promise((resolve) => {
-      const timer = this.clock.after(budget, () => resolve(fallback));
+      const timer = this.clock.after(budget, () => {
+        this.store.audit('system', 'protocol.bridge.timeout', runtime.evaluation.id);
+        resolve(null);
+      });
       adapter
         .bridgeProtocolTransition!({ executionId: controller.state.id, nextQuestion: fx.text })
-        .then((t) => resolve(t ?? fallback))
-        .catch(() => resolve(fallback))
+        .then((t) => {
+          const link = usefulLink(t);
+          this.store.audit('system', `protocol.bridge.${t === null ? 'empty' : link ? 'used' : 'useless'}`, runtime.evaluation.id);
+          resolve(link);
+        })
+        .catch(() => {
+          this.store.audit('system', 'protocol.bridge.error', runtime.evaluation.id);
+          resolve(null);
+        })
         .finally(() => timer.cancel());
     });
   }
@@ -523,7 +539,7 @@ export class Sessions {
    * Speaks a phrase outside the walkthrough through the shared output chain. It changes no evaluation state, yields
    * to any real utterance and is dropped, never delayed, if the person has the floor or the context changed.
    */
-  private speakSupport(runtime: Runtime, text: string, _capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
+  private speakSupport(runtime: Runtime, text: string, _capped = false, opts: { guard?: () => boolean; done?: () => void; dropped?: () => void } = {}) {
     const c = runtime.protocol;
     if (!c) return Promise.resolve();
     const revision = c.state.interaction.communicationRevision;
@@ -540,8 +556,11 @@ export class Sessions {
         // The adaptation is revalidated: a phrase prepared under another setting is never played.
         live.state.interaction.communicationRevision !== revision ||
         (opts.guard && !opts.guard())
-      )
+      ) {
+        // Dropped, never delayed: whoever waits on this phrase decides what to do without it.
+        opts.dropped?.();
         return ok;
+      }
       const enc = runtime.encourage;
       const utteranceId = randomUUID();
       // The state that blocks other follow-ups is set before anything is published.
@@ -582,6 +601,44 @@ export class Sessions {
     };
     runtime.output = runtime.output.then(run, () => run(false));
     return runtime.output.then(() => undefined);
+  }
+  /**
+   * Delivers a brief reply to a remark and then runs the held answer exactly once, if the context is unchanged. The
+   * answer window stays closed meanwhile: replying is not silence. A reply that cannot be played still lets the answer
+   * through (the candidate is never lost); a changed context drops it.
+   */
+  private continueAfter(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    target: Ref,
+    inputTurnId: string,
+    lead: string,
+    run: () => unknown,
+  ) {
+    const valid = this.guard(runtime, controller, target);
+    const state = controller.state;
+    const id = randomUUID();
+    runtime.continuation = {
+      id,
+      inputTurnId,
+      visitId: state.visitId,
+      nodeId: controller.focusNodeId(),
+      taskEpoch: state.taskEpoch,
+      interactionEpoch: state.interaction.interactionEpoch,
+      communicationRevision: state.interaction.communicationRevision,
+      action: 'apply_answer',
+    };
+    controller.dispatch({ type: 'patient.input_received', promptId: controller.focusNodeId() }, { ...target });
+    let used = false;
+    const finish = (delivered: boolean) => {
+      if (used) return;
+      used = true;
+      const mine = runtime.continuation?.id === id;
+      if (mine) runtime.continuation = null;
+      this.store.audit('system', `protocol.continuation.${mine && valid() ? (delivered ? 'applied' : 'applied_undelivered') : 'dropped'}`, runtime.evaluation.id);
+      if (mine && valid()) run();
+    };
+    void this.speakSupport(runtime, lead, false, { guard: valid, done: () => finish(true), dropped: () => finish(false) });
   }
   /** Context a deferred reply must still match when it is about to be used: nothing about the person's turn changed. */
   private guard(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref) {
@@ -861,18 +918,32 @@ export class Sessions {
     const apply = (p: Proposal | { intent: 'unclear'; technical: true }) => {
       const target = { ...ref };
       switch (p.intent) {
-        case 'answer':
-          return controller.dispatch(
-            {
-              type: 'patient.answer',
-              promptId: focusId,
-              answerCode: p.answerCode,
-              ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}),
-              ...(p.facts ? { facts: p.facts } : {}),
-              inputTurnId: transcriptId,
-            },
-            target,
-          );
+        case 'answer': {
+          const give = (quiet: boolean) =>
+            controller.dispatch(
+              {
+                type: 'patient.answer',
+                promptId: focusId,
+                answerCode: p.answerCode,
+                ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}),
+                ...(p.facts ? { facts: p.facts } : {}),
+                ...(quiet ? { quiet: true } : {}),
+                inputTurnId: transcriptId,
+              },
+              target,
+            );
+          // The reply to the remark comes first; the answer and its transition are applied once, after it is delivered.
+          const ack = p.lateral === 'tentative_day' && p.facts?.day ? dayAck(p.facts.day) : null;
+          const lead = ack ?? (p.lateral === 'social' ? socialLead(socialAct(text) ?? { kind: 'ask', greeted: false, rest: '' }) : null);
+          if (!lead) return give(false);
+          return void this.continueAfter(runtime, controller, target, transcriptId, lead, () => give(!!ack));
+        }
+        case 'social':
+        case 'hint_request': {
+          const lead = p.intent === 'hint_request' ? HINT_LEAD : socialLead(socialAct(text) ?? { kind: 'greeting', greeted: true, rest: '' });
+          this.store.audit('system', `protocol.lateral.${p.intent}`, runtime.evaluation.id);
+          return controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead }, target);
+        }
         case 'repeat_requested':
           return controller.dispatch({ type: 'patient.repeat_requested', promptId: focusId }, target);
         case 'completion_claimed':
@@ -908,6 +979,12 @@ export class Sessions {
         case 'withdrawal':
           return controller.dispatch({ type: 'patient.withdrawal' }, target);
         default: {
+          // A final, interpretable turn that is not an admissible number is one invalid attempt; a technical failure never is.
+          if (!('technical' in p) && focus.type === 'pain' && controller.state.interaction.profile.dialoguePolicyVersion !== undefined && normText(text).length >= 2)
+            return controller.dispatch(
+              { type: 'patient.invalid_answer', promptId: focusId, reason: numbersIn(text).length > 1 ? 'ambiguous' : 'invalid_format', inputTurnId: transcriptId },
+              target,
+            );
           const out = controller.dispatch(
             { type: 'patient.unclear', ...('technical' in p ? { technical: true } : {}) },
             target,
