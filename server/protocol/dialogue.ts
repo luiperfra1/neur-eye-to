@@ -1,7 +1,7 @@
 import type { ProtocolNode } from '../../shared/protocol';
 
 /** Version of the conversational rules below (social acts, local acknowledgements, link filtering). */
-export const DIALOGUE_RULES_VERSION = 'urjc-dialogue-rules-1';
+export const DIALOGUE_RULES_VERSION = 'urjc-dialogue-rules-2';
 
 export const norm = (t: string) =>
   t
@@ -13,46 +13,82 @@ export const norm = (t: string) =>
     .trim();
 
 const GREETING = /\b(hola|buenas|buenos dias|buenas tardes|buenas noches|hey)\b/g;
-const SOCIAL_ASK =
-  /\b(como (?:estas|esta usted|te encuentras|te va|le va|andas)|que tal(?: estas| esta usted| tu| usted)?|y tu|y usted|como te llamas|como se llama usted|quien eres|quien es usted|eres marta|es usted marta)\b/g;
-const ADDRESS = /\b(marta|senorita)\b/g;
+const WELLBEING = /\b(como (?:estas|esta usted|te encuentras|te va|le va|andas)|que tal(?: estas| esta usted| tu| usted)?|y tu|y usted)\b/g;
+const IDENTITY = /\b(como te llamas|como se llama usted|quien eres|quien es usted)\b/g;
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Thanks that close a courtesy exchange: never part of an answer. */
+const THANKS = /\b(muchas gracias|muy amable|de nada|gracias)\b/g;
 
-export type SocialAct = { kind: 'greeting' | 'ask'; greeted: boolean; rest: string };
+export type SocialAct = {
+  kind: 'greeting' | 'ask' | 'thanks';
+  greeted: boolean;
+  rest: string;
+  /** Who is being asked about: «cómo te llamas»/«quién eres» (`who`) or «eres X» (`claimed` is the name offered). */
+  identity?: { who: true } | { claimed: string };
+};
 /**
  * A greeting or a courtesy question addressed to the assistant. It is detected by its meaning, not by punctuation
  * (a transcription may carry no question marks): `rest` is whatever is left once the social part is removed.
  */
-export function socialAct(text: string): SocialAct | null {
+export function socialAct(text: string, assistantName = 'Marta'): SocialAct | null {
   const t = norm(text);
+  const name = norm(assistantName);
+  const nameRe = name ? new RegExp(`\\b(?:${escape(name)}|senorita)\\b`, 'g') : /\bsenorita\b/g;
+  const claim = name ? new RegExp(`\\b(?:eres|es usted)\\s+(${escape(name)})\\b`).exec(t) : null;
   const greeted = new RegExp(GREETING.source).test(t);
-  const asks = new RegExp(SOCIAL_ASK.source).test(t);
-  if (!greeted && !asks) return null;
+  const wellbeing = new RegExp(WELLBEING.source).test(t);
+  const who = new RegExp(IDENTITY.source).test(t);
+  const thanks = new RegExp(THANKS.source).test(t);
+  if (!greeted && !wellbeing && !who && !claim) {
+    // Thanks alone is courtesy, not an answer: no generic branch may take it.
+    return thanks && !t.replace(THANKS, ' ').replace(/\b(vale|ok|perfecto|pues|entonces)\b/g, ' ').trim()
+      ? { kind: 'thanks', greeted: false, rest: '' }
+      : null;
+  }
   const rest = t
     .replace(GREETING, ' ')
-    .replace(SOCIAL_ASK, ' ')
-    .replace(ADDRESS, ' ')
+    .replace(WELLBEING, ' ')
+    .replace(IDENTITY, ' ')
+    .replace(claim ? new RegExp(claim[0]) : /$^/, ' ')
+    .replace(nameRe, ' ')
+    .replace(THANKS, ' ')
     .replace(/\b(pues|oye|eh|y)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return { kind: asks ? 'ask' : 'greeting', greeted, rest };
+  return {
+    kind: wellbeing || who || claim ? 'ask' : 'greeting',
+    greeted,
+    rest,
+    ...(claim ? { identity: { claimed: claim[1]! } } : who ? { identity: { who: true as const } } : {}),
+  };
 }
 
-/** Local courtesy; it claims no personal experience and invents no data about the system. */
-export function socialLead(act: SocialAct) {
+/** Local courtesy; it claims no personal experience and invents no data. Identity comes only from the configured name. */
+export function socialLead(act: SocialAct, assistantName = '') {
+  if (act.identity) {
+    const own = assistantName ? `Soy ${assistantName}, su asistente en esta actividad.` : 'Soy el asistente de esta actividad.';
+    return 'claimed' in act.identity && assistantName ? `Sí, soy ${assistantName}. Estoy aquí para acompañarle.` : `${own} Estoy aquí para acompañarle.`;
+  }
+  if (act.kind === 'thanks') return 'De nada. Estoy aquí para acompañarle.';
   if (act.kind === 'ask') return `${act.greeted ? 'Hola, g' : 'G'}racias por preguntar. Estoy aquí para acompañarle.`;
   return 'Hola, estoy aquí para acompañarle.';
 }
 
-const HINT =
-  /\b(cual es la respuesta|dime la respuesta|me (?:puede|puedes) (?:decir|dar) la respuesta|es correcto|lo (?:he )?(?:dicho|hecho) bien|acerte)\b/;
-/** Someone asking whether an answer is right or for the answer itself: neither is confirmed nor revealed. */
+/** A direct request for the answer itself: never revealed. */
+const HINT = /\b(cual es la respuesta|dime la respuesta|me (?:puede|puedes) (?:decir|dar) la respuesta)\b/;
 export const isHintRequest = (text: string) => HINT.test(norm(text));
+/** «¿Es correcto?» asked about an answer the person just gave: the answer is kept, its correctness is never confirmed. */
+const CONFIRMATION = /\b(es correcto|esta bien|lo (?:he )?(?:dicho|hecho) bien|acerte)\b/g;
+export const hasConfirmationRequest = (text: string) => new RegExp(CONFIRMATION.source).test(norm(text));
+export const stripConfirmation = (text: string) => norm(text).replace(CONFIRMATION, ' ').replace(/\s+/g, ' ').trim();
+/** A format-only acknowledgement of what was noted; it says nothing about whether it is right. */
+export const noted = (what: string | number | null | undefined) => `Gracias, he anotado ${what ?? 'su respuesta'}.`;
 export const HINT_LEAD = 'Prefiero no orientarle sobre la respuesta; dígame lo que usted piense o recuerde.';
 
 /** A day the person gave tentatively («lunes, creo, ¿no?»): acknowledged in format only, never confirmed. */
 const TENTATIVE = /\b(creo|supongo|me parece|puede ser)\b/;
 export const isTentative = (text: string) => TENTATIVE.test(norm(text));
-export const dayAck = (day: string) => `Gracias, he anotado ${day}.`;
+export const dayAck = (day: string) => noted(day);
 
 const FILLER =
   /^(?:(?:entiendo|entendido|vale|de acuerdo|claro|ok|bien|muy bien|perfecto|genial|ya|gracias|ah|mm+|aha|bueno)[ ,.!]*)+$/;

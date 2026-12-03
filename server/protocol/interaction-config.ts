@@ -2,8 +2,8 @@ import type { InteractionProfile } from '../../shared/protocol';
 import { SUPPORT_CATALOG_VERSION } from './support-catalog';
 
 /** Policy added by the user's request, not part of the Word source: two answers in total for a numeric question. */
-export const DIALOGUE_POLICY_VERSION = 'urjc-dialogue-policy-1';
-export const PROFILE_VERSION = 'urjc-interaction-adapted-6';
+export const DIALOGUE_POLICY_VERSION = 'urjc-dialogue-policy-2';
+export const PROFILE_VERSION = 'urjc-interaction-adapted-7';
 
 /** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
 export const ADAPTED_PROFILE: InteractionProfile = {

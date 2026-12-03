@@ -876,7 +876,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
         held.state = 'superseded';
       }
       m.resolveAttempts(node.id, 'clarified');
-      return m.takeBranch(node, b, 'patient', event.numericValue, event.facts, null, { quiet: event.quiet === true });
+      return m.takeBranch(node, b, 'patient', event.numericValue, event.facts, null, { quiet: event.quiet === true || !!event.continuationId });
     }
     case 'continuation.prepared': {
       live();

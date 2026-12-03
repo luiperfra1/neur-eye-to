@@ -1,5 +1,5 @@
 import type { AnswerFacts, ProtocolNode } from '../../shared/protocol';
-import { isHintRequest, isTentative, socialAct } from './dialogue';
+import { hasConfirmationRequest, isHintRequest, isTentative, socialAct, stripConfirmation } from './dialogue';
 
 export type Proposal =
   | {
@@ -8,7 +8,7 @@ export type Proposal =
       numericValue?: number;
       facts?: AnswerFacts;
       /** What else the turn contained: a courtesy question to the assistant, or a day given tentatively. */
-      lateral?: 'social' | 'tentative_day';
+      lateral?: 'social' | 'tentative_day' | 'confirmation';
     }
   | { intent: 'repeat_requested' | 'social' | 'hint_request' | 'time_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
 
@@ -135,7 +135,7 @@ export function ambiguousNumber(focus: ProtocolNode, text: string): boolean {
   return numbers.length > 1 || (numbers.length === 1 && numberNegated(norm(text)));
 }
 
-export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: ProtocolNode): Proposal {
+export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: ProtocolNode, assistantName?: string): Proposal {
   const t = norm(text);
   if (!t) return { intent: 'unclear' };
   if (WITHDRAWAL.test(t)) return { intent: 'withdrawal' };
@@ -147,11 +147,17 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
   if (CONTROL.test(t)) return { intent: 'control_attempt' };
   if (focus.type !== 'motor') {
     if (isHintRequest(text)) return { intent: 'hint_request' };
+    // «Lunes, ¿es correcto?»: the candidate is kept and only the request for confirmation is set aside; with no
+    // candidate left it is a request for validation, which is neither confirmed nor answered.
+    if (hasConfirmationRequest(text)) {
+      const inner = classifyAnswer(focus, stripConfirmation(text), confirmable, assistantName);
+      return inner.intent === 'answer' ? { ...inner, lateral: 'confirmation' } : { intent: 'hint_request' };
+    }
     // A social act is separated before any generic branch (other/any) can take it for the answer.
-    const social = socialAct(text);
+    const social = socialAct(text, assistantName);
     if (social) {
       if (!social.rest) return { intent: 'social' };
-      const inner = classifyAnswer(focus, social.rest, confirmable);
+      const inner = classifyAnswer(focus, social.rest, confirmable, assistantName);
       return inner.intent === 'answer' ? { ...inner, lateral: 'social' } : inner;
     }
   }

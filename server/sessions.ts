@@ -32,7 +32,7 @@ import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
 import { ambiguousNumber, classifyAnswer, otherWordAnswer, type Proposal } from './protocol/classifier';
-import { dayAck, HINT_LEAD, socialAct, socialLead, usefulLink } from './protocol/dialogue';
+import { dayAck, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -364,22 +364,23 @@ export class Sessions {
     if (!adapter.bridgeProtocolTransition) return Promise.resolve(null);
     const budget = controller.state.interaction.profile.bridgeTimeoutMs;
     return new Promise((resolve) => {
-      const timer = this.clock.after(budget, () => {
-        this.store.audit('system', 'protocol.bridge.timeout', runtime.evaluation.id);
-        resolve(null);
-      });
+      // Single settlement: whatever arrives after the timeout is ignored, never audited as used.
+      let settled = false;
+      const settle = (code: string, link: string | null) => {
+        if (settled) return;
+        settled = true;
+        timer.cancel();
+        this.store.audit('system', `protocol.bridge.${code}`, runtime.evaluation.id);
+        resolve(link);
+      };
+      const timer = this.clock.after(budget, () => settle('timeout', null));
       adapter
         .bridgeProtocolTransition!({ executionId: controller.state.id, nextQuestion: fx.text })
         .then((t) => {
           const link = usefulLink(t);
-          this.store.audit('system', `protocol.bridge.${t === null ? 'empty' : link ? 'used' : 'useless'}`, runtime.evaluation.id);
-          resolve(link);
+          settle(t === null ? 'empty' : link ? 'used' : 'useless', link);
         })
-        .catch(() => {
-          this.store.audit('system', 'protocol.bridge.error', runtime.evaluation.id);
-          resolve(null);
-        })
-        .finally(() => timer.cancel());
+        .catch(() => settle('error', null));
     });
   }
   /** Releases every timer of every live runtime (shutdown and test fixtures). */
@@ -788,7 +789,7 @@ export class Sessions {
         { ...ref },
       );
     // Nothing is promised: where the model has nothing to say, a short fallback never invents data or policies.
-    const fallback = act === 'greeting' || act === 'courtesy' ? socialLead({ kind: 'greeting', greeted: true, rest: '' }) : 'Disculpe, ahora no puedo atender eso.';
+    const fallback = act === 'greeting' || act === 'courtesy' ? socialLead({ kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName) : 'Disculpe, ahora no puedo atender eso.';
     controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
     let settled = false;
     let budget: { cancel(): void } | null = null;
@@ -995,7 +996,7 @@ export class Sessions {
     if (runtime.unpresented === focusId) {
       runtime.unpresented = null;
       this.store.audit('system', 'protocol.input_before_presentation', runtime.evaluation.id);
-      const early = classifyAnswer(focus, text, confirmable);
+      const early = classifyAnswer(focus, text, confirmable, controller.state.assistantName);
       if (early.intent === 'withdrawal') return void controller.dispatch({ type: 'patient.withdrawal' }, { ...ref });
       // Nothing is scored; the assistant answers briefly and asks the question it never got to ask.
       return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
@@ -1020,15 +1021,21 @@ export class Sessions {
               target,
             );
           // The reply to the remark comes first; the answer and its transition are applied once, after it is delivered.
-          const ack = p.lateral === 'tentative_day' && p.facts?.day ? dayAck(p.facts.day) : null;
-          const lead = ack ?? (p.lateral === 'social' ? socialLead(socialAct(text) ?? { kind: 'ask', greeted: false, rest: '' }) : null);
+          const name = controller.state.assistantName;
+          const ack =
+            p.lateral === 'tentative_day' && p.facts?.day
+              ? dayAck(p.facts.day)
+              : p.lateral === 'confirmation'
+                ? noted(p.facts?.day ?? p.numericValue)
+                : null;
+          const lead = ack ?? (p.lateral === 'social' ? socialLead(socialAct(text, name) ?? { kind: 'ask', greeted: false, rest: '' }, name) : null);
           if (!lead) return give(false);
           const candidate = { answerCode: p.answerCode, ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}), ...(p.facts ? { facts: p.facts } : {}) };
           return void this.continueAfter(runtime, controller, target, transcriptId, candidate, lead, (cid) => give(!!ack, cid));
         }
         case 'social':
         case 'hint_request': {
-          const lead = p.intent === 'hint_request' ? HINT_LEAD : socialLead(socialAct(text) ?? { kind: 'greeting', greeted: true, rest: '' });
+          const lead = p.intent === 'hint_request' ? HINT_LEAD : socialLead(socialAct(text, controller.state.assistantName) ?? { kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName);
           this.store.audit('system', `protocol.lateral.${p.intent}`, runtime.evaluation.id);
           return controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead }, target);
         }
@@ -1081,7 +1088,7 @@ export class Sessions {
         }
       }
     };
-    const first = classifyAnswer(focus, text, confirmable);
+    const first = classifyAnswer(focus, text, confirmable, controller.state.assistantName);
     const adapter = runtime.adapter;
     // The model only proposes, and only among the verbal alternatives of this node.
     const allowed = Object.fromEntries(
