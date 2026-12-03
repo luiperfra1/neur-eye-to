@@ -523,7 +523,7 @@ export class Sessions {
    * Speaks a phrase outside the walkthrough through the shared output chain. It changes no evaluation state, yields
    * to any real utterance and is dropped, never delayed, if the person has the floor or the context changed.
    */
-  private speakSupport(runtime: Runtime, text: string, capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
+  private speakSupport(runtime: Runtime, text: string, _capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
     const c = runtime.protocol;
     if (!c) return Promise.resolve();
     const revision = c.state.interaction.communicationRevision;
@@ -869,6 +869,7 @@ export class Sessions {
               answerCode: p.answerCode,
               ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}),
               ...(p.facts ? { facts: p.facts } : {}),
+              inputTurnId: transcriptId,
             },
             target,
           );

@@ -5,6 +5,7 @@ import {
   type AnswerFacts,
   type Branch,
   type InteractionProfile,
+  type InvalidAttempt,
   type Effect,
   type EventSource,
   type EvidenceStatus,
@@ -23,6 +24,7 @@ export type Ctx = { at: string; id: () => string };
 const LOG_LIMIT = 400;
 const SEEN_LIMIT = 200;
 export const MAX_RECOVERIES = 3;
+const EXHAUSTED_REPLY = 'De acuerdo, dejamos esta respuesta sin concretar y seguimos.';
 /** Automatic re-presentations of an instruction that never reached the person, before the clinician is called. */
 const MAX_DELIVERY_RETRIES = 2;
 /** A reply that asks the patient to speak back; adapted variants must never contain one. */
@@ -274,7 +276,7 @@ class Machine {
       });
     }
   }
-  private recordPain(node: ProtocolNode, value: number | undefined, source: EventSource) {
+  private recordPain(node: ProtocolNode, value: number | undefined, source: EventSource, exhausted = false) {
     const index = this.L.definition.nodes.filter((n) => n.type === 'pain').findIndex((n) => n.id === node.id) + 1;
     if (index < 1 || index > 3) return;
     const valid = value !== undefined && Number.isInteger(value) && value >= 0 && value <= 5;
@@ -284,9 +286,55 @@ class Machine {
       index: index as 1 | 2 | 3,
       value: value ?? null, // Out-of-range values are kept as given and flagged, never clamped or zeroed.
       valid,
+      ...(exhausted ? { exhausted: true } : {}),
       source,
       at: this.ctx.at,
     });
+  }
+  /** Pain is the one numeric question: a value outside 0–5 is never a measure. */
+  painInvalid(node: ProtocolNode, b: Branch, value: number | undefined) {
+    return node.type === 'pain' && b.match === 'number' && !(value !== undefined && Number.isInteger(value) && value >= 0 && value <= 5);
+  }
+  invalidCount(nodeId: string) {
+    return (this.s.invalidAttempts ?? []).filter((a) => a.nodeId === nodeId && a.visitId === this.s.visitId).length;
+  }
+  /** An earlier invalid attempt on this question and visit is closed by a later valid answer. */
+  resolveAttempts(nodeId: string, resolution: 'clarified' | 'exhausted') {
+    for (const a of this.s.invalidAttempts ?? []) if (a.nodeId === nodeId && a.visitId === this.s.visitId && !a.resolution) a.resolution = resolution;
+  }
+  /**
+   * One invalid final turn. The first gets a single clarification and the same question again; the last one resolves
+   * the question without a value through its own legal exit (the silence-final row: no marks, no invented answer).
+   */
+  invalidAttempt(node: ProtocolNode, reason: InvalidAttempt['reason'], candidate: number | null, turnId: string | null) {
+    const s = this.s;
+    const p = s.interaction.profile;
+    const list = (s.invalidAttempts ??= []);
+    // The same logical turn can never consume two attempts.
+    if (turnId && list.some((a) => a.inputTurnId === turnId && a.nodeId === node.id && a.visitId === s.visitId)) return;
+    const position = this.invalidCount(node.id) + 1;
+    list.push({
+      id: this.ctx.id(), nodeId: node.id, visitId: s.visitId, position, inputTurnId: turnId, reason, candidate,
+      source: 'patient', policyVersion: p.dialoguePolicyVersion ?? 'none', at: this.ctx.at,
+    });
+    this.log('invalid_answer', null, 'patient');
+    this.pace = true;
+    this.from = node.id;
+    if (position < (p.maxInvalidAnswers ?? 2)) {
+      this.fx.push({ type: 'notify', code: 'invalid_answer_clarification' });
+      return this.speak(this.rangeClarification(node), node.id, 'reply', true);
+    }
+    this.resolveAttempts(node.id, 'exhausted');
+    if (node.type === 'pain') this.recordPain(node, undefined, 'patient', true);
+    const exit = node.branches.find((x) => x.trigger === 'silence_final');
+    if (!exit) return this.settle();
+    this.fx.push({ type: 'notify', code: 'invalid_answer_exhausted' });
+    return this.takeBranch(node, { ...exit, reply: EXHAUSTED_REPLY, marks: [] }, 'patient');
+  }
+  private rangeClarification(node: ProtocolNode) {
+    return node.type === 'pain'
+      ? 'En esta escala, 0 es nada de dolor y 5 es el máximo. Tómese su tiempo: ¿qué número del 0 al 5 describe mejor su dolor?'
+      : this.text(node);
   }
 
   enterMain(id: string, replaceTop = false): void {
@@ -805,7 +853,21 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       if (event.promptId !== node.id) return reject('stale_prompt');
       const b = node.branches.find((x) => x.id === event.answerCode);
       if (!b || !['answer', 'clarify'].includes(b.trigger) || b.evidence === 'vision') return reject('invalid_answer');
+      const policy = s.interaction.profile.dialoguePolicyVersion !== undefined;
+      // The engine itself refuses an out-of-range measure, whoever proposed it (the model, Node's parser or a caller).
+      if (policy && m.painInvalid(node, b, event.numericValue))
+        return m.invalidAttempt(node, 'out_of_range', event.numericValue ?? null, event.inputTurnId ?? null);
+      if (policy && (s.invalidAttempts ?? []).some((a) => a.inputTurnId && a.inputTurnId === event.inputTurnId)) return reject('duplicate_turn');
+      m.resolveAttempts(node.id, 'clarified');
       return m.takeBranch(node, b, 'patient', event.numericValue, event.facts);
+    }
+    case 'patient.invalid_answer': {
+      live();
+      const node = focus();
+      if (event.promptId !== node.id) return reject('stale_prompt');
+      if (s.interaction.profile.dialoguePolicyVersion === undefined) return reject('policy_not_active');
+      if (node.type !== 'pain') return reject('no_validation_policy');
+      return m.invalidAttempt(node, event.reason, event.candidate ?? null, event.inputTurnId ?? null);
     }
     case 'observation':
       return observation(L, m, event, live, reject);

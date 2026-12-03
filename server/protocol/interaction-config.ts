@@ -1,7 +1,9 @@
 import type { InteractionProfile } from '../../shared/protocol';
 import { SUPPORT_CATALOG_VERSION } from './support-catalog';
 
-export const PROFILE_VERSION = 'urjc-interaction-adapted-5';
+/** Policy added by the user's request, not part of the Word source: two answers in total for a numeric question. */
+export const DIALOGUE_POLICY_VERSION = 'urjc-dialogue-policy-1';
+export const PROFILE_VERSION = 'urjc-interaction-adapted-6';
 
 /** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
 export const ADAPTED_PROFILE: InteractionProfile = {
@@ -24,6 +26,8 @@ export const ADAPTED_PROFILE: InteractionProfile = {
   sttResultTimeoutMs: 8000,
   deliveryTimeoutMs: 20_000,
   supportCatalogVersion: SUPPORT_CATALOG_VERSION,
+  dialoguePolicyVersion: DIALOGUE_POLICY_VERSION,
+  maxInvalidAnswers: 2,
 };
 /** The windows of the Word source: three automatic prompts after 10 s of silence. Reference only. */
 export const SOURCE_PROFILE: InteractionProfile = {
@@ -33,6 +37,8 @@ export const SOURCE_PROFILE: InteractionProfile = {
   bridgeEnabled: false,
   responseWindowMs: undefined,
   encouragementEnabled: false,
+  dialoguePolicyVersion: undefined,
+  maxInvalidAnswers: undefined,
 };
 
 const int = (env: NodeJS.ProcessEnv, key: string, fallback: number, min: number, max: number) => {
@@ -55,6 +61,8 @@ export function readInteractionProfile(env: NodeJS.ProcessEnv = process.env): In
   const profile: InteractionProfile = {
     version: d.version,
     supportCatalogVersion: d.supportCatalogVersion,
+    dialoguePolicyVersion: d.dialoguePolicyVersion,
+    maxInvalidAnswers: int(env, 'PROTOCOL_MAX_INVALID_ANSWERS', d.maxInvalidAnswers!, 1, 5),
     turnGraceMs: int(env, 'PROTOCOL_USER_TURN_GRACE_MS', d.turnGraceMs, 0, 30_000),
     reminderMs: int(env, 'PROTOCOL_RESPONSE_REMINDER_MS', d.reminderMs, 1000, 600_000),
     attentionMs: int(env, 'PROTOCOL_RESPONSE_ATTENTION_MS', d.attentionMs, 1000, 1_200_000),

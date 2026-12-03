@@ -115,13 +115,26 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
           </ul>
         </details>
       ))}
+      {result.invalidAttempts?.length ? (
+        <details>
+          <summary>Respuestas no válidas ({result.invalidAttempts.length})</summary>
+          <ul>
+            {result.invalidAttempts.map((a) => (
+              <li key={a.id}>
+                {a.nodeId} · intento {a.position}: {a.candidate !== null ? `valor ${a.candidate} ` : ''}({a.reason === 'out_of_range' ? 'fuera de rango' : a.reason})
+                {a.resolution === 'exhausted' ? ' · intentos agotados' : a.resolution === 'clarified' ? ' · aclarado' : ''}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       {result.pain.length ? (
         <details>
           <summary>Dolor ({result.pain.length})</summary>
           <ul>
             {result.pain.map((p, i) => (
               <li key={i}>
-                Medida {p.index}: {p.valid && p.value !== null ? p.value : 'No válida / no evaluable'}
+                Medida {p.index}: {p.valid && p.value !== null ? p.value : p.exhausted ? 'Sin respuesta válida · intentos agotados' : 'No válida / no evaluable'}
               </li>
             ))}
           </ul>

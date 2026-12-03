@@ -155,6 +155,7 @@ export function buildProtocolResult(
     evidence: ex.evidence,
     omissions: ex.omissions,
     answers,
+    ...(ex.invalidAttempts?.length ? { invalidAttempts: ex.invalidAttempts } : {}),
     scoring: { status: 'not_configured', rulesVersion: null },
   };
 }

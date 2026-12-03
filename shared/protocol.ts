@@ -152,8 +152,25 @@ export type PainMeasure = {
   index: 1 | 2 | 3;
   value: number | null;
   valid: boolean;
+  /** The invalid-answer budget ran out: no valid value exists (not the same as having said nothing). */
+  exhausted?: boolean;
   source: EventSource;
   at: string;
+};
+/** A final patient turn that could not be recorded as the requested answer. Out-of-range candidates live here, never as measures. */
+export type InvalidAttempt = {
+  id: string;
+  nodeId: string;
+  visitId: string;
+  /** 1-based position among the invalid attempts of this question and visit. */
+  position: number;
+  inputTurnId: string | null;
+  reason: 'out_of_range' | 'invalid_format' | 'ambiguous' | 'not_pertinent';
+  candidate: number | null;
+  source: EventSource;
+  policyVersion: string;
+  at: string;
+  resolution?: 'clarified' | 'exhausted';
 };
 export type SkippedNode = { nodeId: string; visitId: string; cause: string };
 export type LogEntry = {
@@ -195,6 +212,10 @@ export type InteractionProfile = {
   sttResultTimeoutMs?: number;
   /** Technical wait for an accepted utterance to start and finish playing before it counts as not delivered. */
   deliveryTimeoutMs?: number;
+  /** Dialogue policy of this profile (absent in executions saved before it existed: they keep their behaviour). */
+  dialoguePolicyVersion?: string;
+  /** Invalid answers allowed per question and visit before it is resolved without a valid value. */
+  maxInvalidAnswers?: number;
 };
 export type InteractionState = {
   profile: InteractionProfile;
@@ -292,6 +313,8 @@ export type ProtocolExecution = {
   exposures: Exposure[];
   /** Absent in executions saved before this field existed. */
   answers?: AnswerRecord[];
+  /** Absent in executions saved before the dialogue policy: nothing is attributed to them. */
+  invalidAttempts?: InvalidAttempt[];
 };
 
 // ---------- Events and effects ----------
@@ -309,7 +332,9 @@ export type ProtocolEvent =
   | { type: 'patient.input_released'; promptId: string; windowMs?: number }
   | { type: 'patient.task_confirmed'; inputTurnId: string }
   | { type: 'settings.communication_changed'; enabled: boolean; actor: string }
-  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts }
+  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts; inputTurnId?: string }
+  /** A final turn that is interpretable but not a valid answer in the requested format. Consumes one attempt. */
+  | { type: 'patient.invalid_answer'; promptId: string; reason: InvalidAttempt['reason']; candidate?: number | null; inputTurnId?: string }
   | { type: 'patient.repeat_requested'; promptId?: string }
   | { type: 'patient.completion_claimed' }
   | { type: 'patient.control_attempt' }
@@ -447,6 +472,7 @@ export type ProtocolResult = {
   omissions: Omission[];
   /** Structured answers by question and visit; absent in results frozen before it existed. */
   answers?: AnswerRecord[];
+  invalidAttempts?: InvalidAttempt[];
   /** Set on a rebuilt summary: what could not be recovered from an old checkpoint. */
   reconstructionNote?: string;
   scoring: { status: 'not_configured'; rulesVersion: null };
