@@ -28,7 +28,7 @@ import { buildProtocolResult } from './protocol/result';
 import { interactionSettingsSchema, type DeliveryFailure, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
 import { historicalState } from './protocol/public';
-import { planFollowUp, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
+import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
 import { classifyAnswer, otherWordAnswer, type Proposal } from './protocol/classifier';
@@ -84,6 +84,8 @@ type Runtime = {
   encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; planned: string; fired: string; speaking: string | null; delivered: string[] };
   /** Extra wait granted on request for one node/visit: the single planner stays silent until it ends. */
   grant: { until: number; key: string } | null;
+  /** Follow-up needs expressed by the engine; the planner alone schedules them (one programme, `encourage.timer`). */
+  needs: Map<EngineNeed['kind'], EngineNeed>;
   /** Technical wait for a transcript, per logical turn, counted from the end of speech plus the continuation grace. */
   sttWait: Map<string, { cancel(): void }>;
   /** Identity of turns freed by the technical timeout: a late transcript keeps its own, never the current turn's. */
@@ -290,6 +292,7 @@ export class Sessions {
       settingsRevision: 0,
       encourage: { timer: null, key: '', count: 0, total: 0, planned: '', fired: '', speaking: null, delivered: [] },
       grant: null,
+      needs: new Map(),
       sttWait: new Map(),
       timedOut: new Map(),
       classifying: 0,
@@ -379,13 +382,13 @@ export class Sessions {
     const s = c.state;
     const p = s.interaction.profile;
     const node = c.loaded.node(c.focusNodeId());
-    const rep = s.repetitionByPrompt[node.id];
+    const rep = s.repetitionByPrompt[`${s.visitId}:${node.id}`];
     const key = `${s.visitId}:${node.id}`;
     const now = this.clock.now().getTime();
     const enc = runtime.encourage;
     return {
       active: e.status === 'active',
-      blocked: runtime.blocked,
+      blocked: runtime.blocked || !!runtime.closing,
       media: !!runtime.mediaCloser,
       assistantState: e.assistantState,
       playing: e.playbackState === 'playing',
@@ -413,6 +416,8 @@ export class Sessions {
         delayMs: p.encouragementDelayMs ?? 35_000,
         cooldownMs: p.encouragementCooldownMs ?? 60_000,
       },
+      now,
+      needs: [...runtime.needs.values()],
       revision: `${s.taskEpoch}.${s.interaction.interactionEpoch}.${s.interaction.communicationRevision}.${s.window?.utteranceId ?? '-'}.${rep?.automatic ?? 0}.${rep?.requested ?? 0}`,
     };
   }
@@ -440,11 +445,14 @@ export class Sessions {
     enc.planned = '';
     if (plan && plan.id !== enc.fired) {
       enc.planned = plan.id;
-      enc.timer = this.clock.after(plan.dueMs, () => {
+      const handle = this.clock.after(plan.dueMs, () => {
+        // A replaced programme can never act late: only the one still in the slot runs.
+        if (enc.timer !== handle) return;
         enc.timer = null;
         enc.fired = plan.id;
         void this.runFollowUp(runtime, plan);
       });
+      enc.timer = handle;
     } else if (wake) {
       // The granted wait ending is not an event by itself: the planner wakes up to decide again.
       enc.planned = wake;
@@ -462,6 +470,15 @@ export class Sessions {
     const current = facts ? planFollowUp(facts) : null;
     if (!c || !current || current.id !== plan.id) return void this.replanFollowUp(runtime);
     this.store.audit('system', `protocol.followup.${plan.kind}.${plan.reason}`, runtime.evaluation.id);
+    if (plan.need) {
+      // Rule repetition or clinician notice: the engine decides what it means; the need is consumed once.
+      runtime.needs.delete(plan.need.kind);
+      c.dispatch(
+        { type: 'timer.elapsed', promptId: plan.need.promptId, utteranceId: plan.need.utteranceId, kind: plan.need.kind },
+        { visitId: c.state.visitId, taskEpoch: c.state.taskEpoch },
+      );
+      return;
+    }
     if (plan.kind === 'recovery') {
       this.recoverIfOrphaned(runtime);
       return;
@@ -601,6 +618,9 @@ export class Sessions {
     const s = c.state;
     if (s.status !== 'waiting_answer' || s.window || s.pendingUtterances.length) return;
     if (c.loaded.node(c.focusNodeId()).type === 'motor') return;
+    // A granted wait is an explicit expiry: the recovery is planned for after it, never immediately.
+    const g = runtime.grant;
+    if (g && g.key === `${s.visitId}:${c.focusNodeId()}` && g.until > this.clock.now().getTime()) return void this.replanFollowUp(runtime);
     runtime.unpresented = null;
     c.dispatch({ type: 'assistant.recovery', promptId: c.focusNodeId(), ...(lead ? { lead } : {}) });
   }
@@ -661,6 +681,8 @@ export class Sessions {
     const failed = (utteranceId: string, cause: DeliveryFailure) => this.outcome(runtime, utteranceId, 'failed', cause);
     return {
       speak: (fx: Extract<Effect, { type: 'speak' }>) => {
+        // A new presentation supersedes any granted wait.
+        if (fx.opensWindow) runtime.grant = null;
         // Questions and instructions outrank a supportive phrase that may still be playing.
         if (runtime.encourage.speaking) {
           runtime.encourage.speaking = null;
@@ -775,6 +797,15 @@ export class Sessions {
         runtime.inputNonce++;
         runtime.unpresented = null;
       },
+      arm: (fx: Extract<Effect, { type: 'arm' }>) => {
+        const now = this.clock.now().getTime();
+        const c = runtime.protocol;
+        const key = c ? `${c.state.visitId}:${fx.promptId}` : '';
+        // A granted wait is an explicit expiry: nothing the engine asks for can be due before it.
+        const floor = runtime.grant && runtime.grant.key === key ? runtime.grant.until : 0;
+        runtime.needs.set(fx.kind, { kind: fx.kind, utteranceId: fx.utteranceId, promptId: fx.promptId, dueAt: Math.max(now + fx.ms, floor) });
+      },
+      cancelFollowUps: () => runtime.needs.clear(),
       cancelSpeech: () => {
         runtime.gap?.abort();
         this.cutPlayback(runtime);
@@ -861,6 +892,7 @@ export class Sessions {
                 // The extra wait counts from here, the delivery of the acknowledgement; it is no repetition or mark.
                 if (ms) runtime.grant = { until: this.clock.now().getTime() + ms, key: `${controller.state.visitId}:${controller.focusNodeId()}` };
                 this.resumeWaiting(runtime, controller, target, ms);
+                this.replanFollowUp(runtime);
               },
             });
           }

@@ -13,7 +13,7 @@ import {
   type ReduceResult,
   type Target,
 } from '../../shared/protocol';
-import type { Clock, TimerHandle } from './clock';
+import type { Clock } from './clock';
 import type { LoadedDefinition } from './definition';
 import { publicState } from './public';
 import { createExecution, reduce } from './reducer';
@@ -22,6 +22,10 @@ export type ControllerHooks = {
   /** Scripted speech; the host must later report `presentation.delivered` or `presentation.failed`. */
   speak(effect: Extract<Effect, { type: 'speak' }>): void;
   cancelSpeech(): void;
+  /** A follow-up need (repetition or notice) after `ms`: the host's single planner decides if and when it runs. */
+  arm(effect: Extract<Effect, { type: 'arm' }>): void;
+  /** The engine withdrew every follow-up need it had expressed. */
+  cancelFollowUps(): void;
   /** Pending interpretations, turn closings and narrations of the previous interaction state are void. */
   invalidateInput(): void;
   notify(code: string): void;
@@ -33,7 +37,6 @@ const REQUEST_MEMORY = 50;
 /** Serializes every event of one execution and executes its effects. The reducer stays pure. */
 export class ProtocolController {
   state: ProtocolExecution;
-  private timers: TimerHandle[] = [];
   private requests = new Map<string, { hash: string; response: ProtocolPublicState }>();
   private busy = false;
   /** While > 0 the state is applied without publishing, so a compound command exposes only its final state. */
@@ -91,36 +94,23 @@ export class ProtocolController {
       case 'cancelSpeech':
         return this.hooks.cancelSpeech();
       case 'cancelTimers':
-        return this.cancelTimers();
+        return this.hooks.cancelFollowUps();
       case 'invalidateInput':
         return this.hooks.invalidateInput();
-      case 'arm': {
-        this.timers.push(
-          this.clock.after(fx.ms, () =>
-            this.dispatch(
-              { type: 'timer.elapsed', promptId: fx.promptId, utteranceId: fx.utteranceId, kind: fx.kind },
-              { visitId: this.state.visitId, taskEpoch: this.state.taskEpoch },
-            ),
-          ),
-        );
-        return;
-      }
+      case 'arm':
+        return this.hooks.arm(fx);
       case 'stop_activity':
         return this.hooks.stopActivity();
       case 'notify':
         return this.hooks.notify(fx.code);
     }
   }
-  cancelTimers() {
-    for (const t of this.timers) t.cancel();
-    this.timers = [];
-  }
   snapshotResult(outcome: ProtocolResult['outcome'], at: string) {
     const finished = this.state.status === 'finished';
     return buildProtocolResult(this.loaded, this.state, outcome === 'completed' && !finished ? 'partial' : outcome, at);
   }
   dispose() {
-    this.cancelTimers();
+    this.hooks.cancelFollowUps();
   }
   /** Clinician switch for «Problemas de comunicación»; idempotent by requestId and a level, not a toggle. */
   knowsRequest(requestId: string) {
