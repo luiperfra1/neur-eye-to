@@ -115,7 +115,7 @@ export function ProtocolTaskPanel({
         </p>
       ) : null}
       {execution.attention === 'recovery_exhausted' ? (
-        <p role="alert" className="protocol-attention">
+        <p role="alert" className="protocol-alert" data-kind="clinical">
           El asistente no ha conseguido retomar la espera tras varios intentos. Atienda a la persona y use «Repetir» o «Siguiente».
         </p>
       ) : null}

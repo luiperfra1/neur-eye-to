@@ -6,7 +6,7 @@ Demostración técnica de un recorrido guiado. No es validación clínica ni pro
 - Node es la única autoridad del recorrido (`server/protocol/`). El LLM nunca devuelve navegación.
 - El paciente puede pedir repetición; no puede avanzar, retroceder ni terminar.
 - Python (`services/conversation`) solo locuta (`/speak`) y propone una clasificación (`/classify`); Node valida el código contra el enum del nodo.
-- Visión: manual desde el panel del terapeuta. **MQTT no es operativo**: `server/protocol/mqtt.ts` es un stub sin topics ni payloads definidos; las marcas por esa vía quedarían `unknown`.
+- Visión: manual desde el panel del terapeuta. **MQTT es solo transporte**: `server/protocol/mqtt.ts` (dependencia `mqtt`) se conecta si `MQTT_ENABLED=true` (`MQTT_URL`, `MQTT_TOPICS` explícitos), con reconexión acotada y una única instancia cerrada al apagar; solo cuenta mensajes y marca la hora de recepción, sin conservar ni interpretar el payload. `MQTT_PROCESS_EVENTS` se rechaza al arrancar con `true`. El estado saneado (`disabled|connecting|connected|error`) aparece en `/api/config`; un broker caído no bloquea nada. Los botones de simulación se mantienen.
 - Clasificación: primero determinista (`classifier.ts`: números, días, negaciones, autocorrecciones, resultados verbales de pasos motores); el LLM solo es respaldo y su resultado se descarta si el paso, la visita, la época o la pausa cambiaron.
 - Marcas condicionales (`guards.ts`): solo se marcan `observed` si la condición aplica; si no aplica → `not_observed`; si no es evaluable → `unknown`.
 - Identidad STT: Python no conoce el paso; Node ata cada transcripción al paso vigente cuando empezó el habla (`patient.speech_started`). Limitación: un habla nueva en otro paso puede sobrescribir el sello de una transcripción tardía.
@@ -91,3 +91,13 @@ Crear la evaluación con la escala «urjc-actividad01» y adaptador de voz `pipe
 - Las respuestas se guardan en `ProtocolExecution.answers` (límite 2000), independientes del registro de eventos (límite 400).
 - No se inventan puntuaciones: sin reglas configuradas, `score` es nulo.
 - Las evaluaciones cerradas sin resumen se reconstruyen en lectura (sin persistir) solo si el hash de la definición coincide, y se marcan como reconstruidas.
+
+## Cierre de implementación (sin validar)
+
+- **Turnos**: un turno sustituido no recupera la palabra; los avisos de acompañamiento son por locución y solo se ejecutan sin turno abierto.
+- **Proactividad**: frases del catálogo versionado `urjc-support-1` (`server/protocol/support-catalog.ts`), auditadas solo si se emitieron; nunca afirman que una ejecución física sea correcta.
+- **Cierre**: estados pendiente / fallido / confirmado; el candidato se conserva al reintentar y una acción de cierre distinta durante uno pendiente responde 409.
+- **Resultados**: se derivan de respuestas estructuradas por visita; sin tope de respuestas.
+- **Mensajes**: tabla `messages` (migración transaccional con `PRAGMA user_version`=2); la ventana en memoria es de ~300 y el resto se pagina con `GET /api/evaluations/:id/messages?before=<id>`.
+- **Siguiente con resultado**: `next` acepta `code`; el servidor registra el resultado y avanza en una sola operación idempotente, validada antes de aplicar.
+- Todo lo anterior está pendiente de validación; no se han ejecutado pruebas.

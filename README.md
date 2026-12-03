@@ -1,6 +1,6 @@
 # NEUR-EYE TOS
 
-Aplicación independiente de terapia ocupacional del ecosistema NEUR-EYE. **Prototipo de investigación pendiente de validación clínica y de seguridad.** Solo datos ficticios. El asistente es un simulador técnico por texto: no utiliza un modelo de IA, no captura audio y no administra ni puntúa una escala clínica.
+Aplicación independiente de terapia ocupacional del ecosistema NEUR-EYE. **Prototipo de investigación pendiente de validación clínica y de seguridad.** Solo datos ficticios. Por defecto el asistente es un simulador técnico por texto; con `CONVERSATION_MODE=pipecat` se usa el servicio de voz privado (ver `docs/conversation-integration.md`). En ningún caso se administra ni puntúa una escala clínica validada.
 
 El nombre visible es **NEUR-EYE TOS**. La carpeta y el repositorio conservan el identificador `neur-eye-to`.
 

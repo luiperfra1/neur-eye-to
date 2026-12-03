@@ -4202,3 +4202,25 @@ tbody tr:hover {
 .protocol-panel select { width: 100%; max-width: 100%; min-width: 0; white-space: normal; }
 .protocol-panel label, .protocol-panel p { overflow-wrap: anywhere; }
 .protocol-panel .protocol-buttons > button { flex: 1 1 160px; }
+
+/* Result detail, closure and recovery notices: static responsive rules, pending visual validation at 375/768/1024 px. */
+.protocol-result, .protocol-result * { min-width: 0; overflow-wrap: anywhere; }
+.protocol-result details { max-width: 100%; }
+.protocol-result details ul { padding-left: 1rem; margin: 0.4rem 0; }
+.protocol-result summary { cursor: pointer; white-space: normal; }
+.protocol-result .muted { opacity: 0.7; }
+.session-center .error-box { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; max-width: 100%; overflow-wrap: anywhere; }
+.session-controls .control-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; min-width: 0; }
+.session-controls .control-buttons > * { min-width: 0; max-width: 100%; }
+.conversation > button.text-link { align-self: center; }
+.protocol-alert { margin: 0; padding: 0.6rem 0.8rem; border-radius: 8px; border: 1px solid currentColor; overflow-wrap: anywhere; }
+.protocol-alert[data-kind='clinical'] { border-width: 2px; font-weight: 600; }
+.protocol-alert[data-kind='technical'] { border-style: dashed; }
+@media (max-width: 768px) {
+  .protocol-panel .protocol-buttons > button { flex: 1 1 100%; }
+  .session-controls { flex-wrap: wrap; }
+}
+@media (max-width: 375px) {
+  .protocol-panel { padding: 0.75rem; }
+  .protocol-instruction { font-size: 1rem; }
+}

@@ -5,12 +5,15 @@ import express from 'express';
 import { Store } from './database';
 import { createApp } from './app';
 import { attachMediaGateway } from './conversation/media-gateway';
+import { MqttTransport, readMqttConfig } from './protocol/mqtt';
 
 if (existsSync('.env')) loadEnvFile('.env');
 const dev = process.argv.includes('--dev');
+const mqttTransport = new MqttTransport(readMqttConfig());
 const store = new Store(resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite'));
 const { app, sessions, errors, auth, leases } = createApp(store, {
   dev,
+  mqtt: mqttTransport,
   secure: process.env.COOKIE_SECURE === 'true',
   publicOrigin: process.env.PUBLIC_ORIGIN || undefined,
   basePath: process.env.PUBLIC_BASE_PATH || undefined,
@@ -34,6 +37,7 @@ const server = app.listen(Number(process.env.PORT ?? 4310), '127.0.0.1', () =>
     `NEUR-EYE TOS · http://127.0.0.1:${process.env.PORT ?? 4310} · Prototipo de investigación / simulador`,
   ),
 );
+mqttTransport.start();
 const gateway = attachMediaGateway(server, {
   sessions,
   auth,
@@ -47,6 +51,7 @@ async function shutdown() {
   closing = true;
   clearInterval(retention);
   gateway.close();
+  await mqttTransport.close();
   await sessions.shutdown();
   server.closeAllConnections();
   server.close(() => {

@@ -16,6 +16,7 @@ import type { AdapterFactory } from './conversation/adapter';
 export type AppOptions = {
   secure?: boolean;
   dev?: boolean;
+  mqtt?: import('./protocol/mqtt').MqttTransport;
   conversation?: ConversationConfig;
   /** Test seam: replaces the adapter built from the conversation mode. */
   adapterFactory?: AdapterFactory;
@@ -131,7 +132,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
       inputRate: PCM.inputRate,
       outputRate: PCM.outputRate,
       protocolResearchEnabled: false,
-      mqtt: { enabled: false, status: 'disabled', processingEnabled: false },
+      mqtt: options.mqtt?.status() ?? { enabled: false, status: 'disabled', processingEnabled: false },
     }),
   );
   app.get('/api/scales', (_req, res) => res.json(loadScales()));

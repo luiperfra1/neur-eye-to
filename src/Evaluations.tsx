@@ -248,7 +248,7 @@ export function EvaluationDetail({
                 {evaluation.messages.length ? (
                   [...olderSaved, ...evaluation.messages].map((m) => (
                     <div className={`saved-message ${m.role}`} key={m.id}>
-                      <strong>{m.role === 'assistant' ? 'Asistente simulado' : 'Paciente'}</strong>
+                      <strong>{m.role === 'assistant' ? (evaluation.conversationMode === 'pipecat' ? 'Asistente conversacional' : 'Asistente simulado') : 'Paciente'}</strong>
                       <p>{m.text}</p>
                       <small>{formatDate(m.at, true)}</small>
                     </div>
@@ -695,7 +695,7 @@ export function ActiveEvaluation({
           </form>
           <p className="conversation-footnote">
             {voiceMode
-              ? 'Prototipo de investigación sin protocolo clínico ni puntuación. El micrófono solo funciona mientras la voz está activada y puedes escribir en cualquier momento.'
+              ? `${evaluation.protocolExecution ? 'Recorrido guiado de investigación, pendiente de validación clínica; puntuación no configurada.' : 'Prototipo de investigación sin protocolo clínico ni puntuación.'} El micrófono solo funciona mientras la voz está activada y puedes escribir en cualquier momento.`
               : 'Sin micrófono ni grabación. «Escuchando» y «Hablando» representan estados simulados.'}
           </p>
         </section>
