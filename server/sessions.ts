@@ -31,7 +31,7 @@ import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
-import { ambiguousNumber, classifyAnswer, otherWordAnswer, type Proposal } from './protocol/classifier';
+import { ambiguousNumber, candidateFormat, classifyAnswer, hasOtherAct, otherWordAnswer, type Proposal } from './protocol/classifier';
 import { dayAck, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
@@ -72,6 +72,8 @@ type Runtime = {
   output: Promise<boolean>;
   /** What to do once the supportive phrase being played has drained. */
   supportDone: Map<string, (result: SupportResult) => void>;
+  /** The reply currently held with its answer: while it is open the original question is not waited on. */
+  heldReply: HeldReply | null;
   /** Clock time (ms) of the last boundary the next question is paced from: turn end or last drain. */
   paceAnchor: number;
   /** The utterance waiting out its pause, and how to cut that wait. */
@@ -113,6 +115,20 @@ type SupportResult = { kind: 'delivered' | 'failed' | 'interrupted' | 'dropped';
 const recoveryOnly = (fn: () => void) => (r: SupportResult) => {
   if ((r.kind === 'delivered' && !r.floor) || r.kind === 'failed') fn();
 };
+/** A reply held back with its normalized answer: retried within a bound while the answer window stays closed. */
+type HeldReply = {
+  id: string;
+  /** `speak`: the reply is still to be delivered. `apply`: it was delivered and only the held answer is left. */
+  phase: 'speak' | 'apply';
+  attempts: number;
+  inflight: boolean;
+  timer: { cancel(): void } | null;
+  go(): void;
+  open(): boolean;
+  end(): void;
+};
+/** Delivery attempts of a held reply before the clinician is called. */
+const MAX_REPLY_ATTEMPTS = 3;
 type Ref = { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number };
 type Stamp = { state?: 'open' | 'superseded'; visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
 // Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
@@ -323,6 +339,7 @@ export class Sessions {
       closedTurns: new Set(),
       output: Promise.resolve(true),
       supportDone: new Map(),
+      heldReply: null,
       paceAnchor: 0,
       gap: null,
       unpresented: null,
@@ -387,6 +404,7 @@ export class Sessions {
   dispose() {
     for (const runtime of this.running.values()) {
       runtime.protocol?.dispose();
+      runtime.heldReply?.timer?.cancel();
       runtime.encourage.timer?.cancel();
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
@@ -423,7 +441,7 @@ export class Sessions {
       autoReprompt: !!p.autoReprompt,
       pending: s.pendingUtterances.length,
       openTurn: this.openTurns(runtime) > 0,
-      interpreting: runtime.sttWait.size > 0 || runtime.classifying > 0,
+      interpreting: runtime.sttWait.size > 0 || runtime.classifying > 0 || !!runtime.heldReply?.open(),
       gap: !!runtime.gap,
       audioPending: runtime.audioPending.size > 0,
       speaking: !!enc.speaking,
@@ -625,7 +643,8 @@ export class Sessions {
     lead: string,
     run: (continuationId: string) => unknown,
   ) {
-    const valid = this.guard(runtime, controller, target);
+    // The context of the held answer: speaking-over by the person does not invalidate it, a real change does.
+    const context = this.guard(runtime, controller, target, false);
     const state = controller.state;
     const id = randomUUID();
     const prepared = controller.dispatch(
@@ -648,40 +667,100 @@ export class Sessions {
     // Not prepared (stale context): there is nothing held, so the answer follows the ordinary path.
     if (prepared.outcome !== 'applied') return void run('');
     controller.dispatch({ type: 'patient.input_received', promptId: controller.focusNodeId() }, { ...target });
-    let used = false;
-    const settle = (r: SupportResult) => {
-      if (used) return;
-      used = true;
-      const open = runtime.protocol === controller && controller.state.continuation?.id === id;
-      this.store.audit('system', `protocol.continuation.${r.kind}${r.kind === 'delivered' && r.floor ? '_floor_taken' : ''}`, runtime.evaluation.id);
-      if (!open) return;
-      if (r.kind === 'delivered' && !r.floor && valid()) {
-        controller.dispatch({ type: 'continuation.settled', id, state: 'delivered' });
+    runtime.heldReply?.timer?.cancel();
+    const held: HeldReply = {
+      id,
+      phase: 'speak',
+      attempts: 0,
+      inflight: false,
+      timer: null,
+      go: () => undefined,
+      open: () => {
+        const c = controller.state.continuation;
+        return runtime.heldReply === held && runtime.protocol === controller && !!c && c.id === id && !['applied', 'superseded'].includes(c.state);
+      },
+      end: () => {
+        held.timer?.cancel();
+        held.timer = null;
+        if (runtime.heldReply === held) runtime.heldReply = null;
+        this.replanFollowUp(runtime);
+      },
+    };
+    runtime.heldReply = held;
+    const settle = (state: 'delivered' | 'failed' | 'interrupted' | 'dropped', extra: { cause?: string; final?: boolean } = {}) =>
+      controller.dispatch({ type: 'continuation.settled', id, state, ...extra });
+    // A retry is never immediate: the person may be about to speak, and a failing channel needs a moment.
+    const later = () => {
+      held.timer?.cancel();
+      held.timer = this.clock.after(controller.state.interaction.profile.assistBudgetMs ?? 2000, () => {
+        held.timer = null;
+        held.go();
+      });
+    };
+    held.go = () => {
+      held.timer?.cancel();
+      held.timer = null;
+      if (held.inflight) return;
+      if (!held.open()) return void held.end();
+      if (!context()) {
+        // A real change of context: the held answer belongs to a situation that no longer exists.
+        settle('dropped', { cause: 'context_changed' });
+        return void held.end();
+      }
+      // The person has the floor: nothing is said or applied over them; the candidate stays.
+      if (this.openTurns(runtime) > 0) return later();
+      if (held.phase === 'apply') {
+        held.end();
         return void run(id);
       }
-      // The context was invalidated: the held answer belongs to a situation that no longer exists.
-      if (!valid()) return void controller.dispatch({ type: 'continuation.settled', id, state: 'dropped', cause: 'context_changed' });
-      controller.dispatch({
-        type: 'continuation.settled',
-        id,
-        state: r.kind === 'delivered' ? 'interrupted' : r.kind,
-        ...(r.cause ? { cause: r.cause } : r.kind === 'delivered' ? { cause: 'floor_taken' } : {}),
+      if (held.attempts >= MAX_REPLY_ATTEMPTS) {
+        // Bounded: the clinician is asked for something concrete; the candidate is kept and nothing advances.
+        this.store.audit('system', 'protocol.continuation.exhausted', runtime.evaluation.id);
+        settle('failed', { cause: 'reply_undeliverable', final: true });
+        return void held.end();
+      }
+      held.attempts++;
+      held.inflight = true;
+      let once = false;
+      void this.speakSupport(runtime, lead, false, {
+        guard: this.guard(runtime, controller, target),
+        settled: (r) => {
+          if (once) return;
+          once = true;
+          held.inflight = false;
+          this.store.audit('system', `protocol.continuation.${r.kind}${r.kind === 'delivered' && r.floor ? '_floor_taken' : ''}`, runtime.evaluation.id);
+          if (!held.open()) return void held.end();
+          if (r.kind === 'delivered') {
+            settle('delivered');
+            held.phase = 'apply';
+            return held.go();
+          }
+          // A gate that merely declined (the person speaking, a pause) is not a failed attempt.
+          if (r.kind === 'dropped') held.attempts--;
+          settle(r.kind === 'dropped' ? 'interrupted' : r.kind, r.cause ? { cause: r.cause } : r.kind === 'dropped' ? { cause: 'declined' } : {});
+          later();
+        },
       });
-      // The candidate stays; the person has the floor or the audio failed: bounded recovery, never an invented delivery.
-      if (r.kind === 'dropped') return void this.recoverIfOrphaned(runtime);
-      this.resumeWaiting(runtime, controller, target);
     };
-    void this.speakSupport(runtime, lead, false, { guard: valid, settled: settle });
+    held.go();
+  }
+  /** Whether a held reply is still open (and drops the record when it no longer is). */
+  private heldOpen(runtime: Runtime) {
+    const h = runtime.heldReply;
+    if (!h) return false;
+    if (h.open()) return true;
+    h.end();
+    return false;
   }
   /** Context a deferred reply must still match when it is about to be used: nothing about the person's turn changed. */
-  private guard(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref) {
+  private guard(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref, strict = true) {
     const focusId = controller.focusNodeId();
     const nonce = runtime.inputNonce;
     const assistNonce = runtime.assistNonce;
     return () =>
       runtime.protocol === controller &&
       runtime.inputNonce === nonce &&
-      runtime.assistNonce === assistNonce &&
+      (!strict || runtime.assistNonce === assistNonce) &&
       runtime.evaluation.status === 'active' &&
       !terminal(runtime.evaluation.status) &&
       runtime.evaluation.assistantState !== 'error' &&
@@ -695,6 +774,8 @@ export class Sessions {
   }
   /** The wait for an answer resumes from now (or from the acknowledgement's delivery); an orphan question is re-asked. */
   private resumeWaiting(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref, windowMs?: number) {
+    // The person already answered: the held reply is resolved instead of waiting again for the original answer.
+    if (this.heldOpen(runtime)) return void runtime.heldReply!.go();
     controller.dispatch(
       { type: 'patient.input_released', promptId: controller.focusNodeId(), ...(windowMs ? { windowMs } : {}) },
       { ...ref },
@@ -705,6 +786,7 @@ export class Sessions {
   private recoverIfOrphaned(runtime: Runtime, lead?: string) {
     const c = runtime.protocol;
     if (!c || runtime.evaluation.status !== 'active' || runtime.holder || runtime.gap) return;
+    if (this.heldOpen(runtime)) return void runtime.heldReply!.go();
     const s = c.state;
     if (s.status !== 'waiting_answer' || s.window || s.pendingUtterances.length) return;
     if (c.loaded.node(c.focusNodeId()).type === 'motor') return;
@@ -777,15 +859,23 @@ export class Sessions {
     answer: Extract<Proposal, { intent: 'answer' }>,
     text: string,
     act: string,
+    skipModel = false,
   ) {
     const focusId = controller.focusNodeId();
     const fresh = this.guard(runtime, controller, ref);
     const adapter = runtime.adapter;
     const profile = controller.state.interaction.profile;
-    const candidate = { answerCode: answer.answerCode, ...(answer.numericValue !== undefined ? { numericValue: answer.numericValue } : {}) };
+    // The same pure format check as everywhere else, before anything is held or acknowledged.
+    if (controller.state.interaction.profile.dialoguePolicyVersion !== undefined && candidateFormat(controller.loaded.node(focusId), answer) === 'invalid_format')
+      return void controller.dispatch({ type: 'patient.invalid_answer', promptId: focusId, reason: 'invalid_format', inputTurnId: transcriptId }, { ...ref });
+    const candidate = {
+      answerCode: answer.answerCode,
+      ...(answer.numericValue !== undefined ? { numericValue: answer.numericValue } : {}),
+      ...(answer.facts ? { facts: answer.facts } : {}),
+    };
     const give = (continuationId = '') =>
       controller.dispatch(
-        { type: 'patient.answer', promptId: focusId, answerCode: answer.answerCode, ...(answer.numericValue !== undefined ? { numericValue: answer.numericValue } : {}), ...(continuationId ? { continuationId } : {}), inputTurnId: transcriptId },
+        { type: 'patient.answer', promptId: focusId, ...candidate, ...(continuationId ? { continuationId } : {}), inputTurnId: transcriptId },
         { ...ref },
       );
     // Nothing is promised: where the model has nothing to say, a short fallback never invents data or policies.
@@ -805,7 +895,7 @@ export class Sessions {
       this.store.audit('system', reply ? 'protocol.aside.answered' : 'protocol.aside.fallback', runtime.evaluation.id);
       this.continueAfter(runtime, controller, ref, transcriptId, candidate, reply ?? fallback, give);
     };
-    if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return queueMicrotask(() => finish(null));
+    if (skipModel || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return queueMicrotask(() => finish(null));
     budget = this.clock.after(profile.assistBudgetMs ?? 2000, () => finish(null));
     adapter
       .assistProtocolTurn({
@@ -1002,10 +1092,13 @@ export class Sessions {
       return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
     }
     // `technical`: the interpretation failed, nothing is known about the person. `invalid`: a determined attempt that is no valid answer.
+    const policyOn = controller.state.interaction.profile.dialoguePolicyVersion !== undefined;
     const apply = (p: Proposal | { intent: 'unclear'; technical?: true; invalid?: 'invalid_format' | 'ambiguous' }) => {
       const target = { ...ref };
       switch (p.intent) {
         case 'answer': {
+          // Format is checked before any acknowledgement or held continuation; the reducer still defends the same rule.
+          if (policyOn && candidateFormat(focus, p) === 'invalid_format') return apply({ intent: 'unclear', invalid: 'invalid_format' });
           const give = (quiet: boolean, continuationId = '') =>
             controller.dispatch(
               {
@@ -1096,8 +1189,15 @@ export class Sessions {
         .filter((b) => ['answer', 'clarify'].includes(b.trigger) && b.evidence !== 'vision' && !b.placeholder)
         .map((b) => [b.id, b.description]),
     );
-    if (first.intent === 'unclear' && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
-    if (first.intent !== 'unclear' || !hasProtocolVoice(adapter) || !Object.keys(allowed).length) return void apply(first);
+    const otherAct = hasOtherAct(focus, text);
+    // Several numbers are an ambiguous attempt only when nothing suggests they belong to a question («¿entre tres y cuatro?»).
+    if (first.intent === 'unclear' && !otherAct && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
+    // A candidate with another act pending is held while that act is interpreted; a pure answer keeps the fast path.
+    const held =
+      first.intent === 'answer' && !first.lateral && otherAct && (!policyOn || candidateFormat(focus, first) === 'ok') ? first : null;
+    const voiced = hasProtocolVoice(adapter) && Object.keys(allowed).length > 0;
+    if (held && !voiced) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, text, 'question', true);
+    if (!held && (first.intent !== 'unclear' || !voiced)) return void apply(first);
     const fresh = this.guard(runtime, controller, ref);
     // The model may use what is expected to judge a sound-alike, since the transcription can be wrong.
     const words = focus.branches.flatMap((b) => (b.match?.startsWith('word:') ? [b.match.slice(5)] : []));
@@ -1119,9 +1219,10 @@ export class Sessions {
       budget.cancel();
       if (fresh()) fn();
     };
-    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 3000, () =>
-      decide(() => apply({ intent: 'unclear', technical: true })),
-    );
+    // A failed interpretation never discards a held candidate: its aside gets the short fallback and the answer goes on.
+    const fail = () =>
+      held ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, text, 'question', true) : apply({ intent: 'unclear', technical: true });
+    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 3000, () => decide(fail));
     void adapter
       .classifyProtocolAnswer({
         executionId: controller.state.id,
@@ -1140,12 +1241,18 @@ export class Sessions {
       .then((out) =>
         decide(() => {
           if (out.taskId !== focusId || out.visitId !== ref.visitId || out.taskEpoch !== ref.taskEpoch)
-            return void apply({ intent: 'unclear', technical: true });
+            return void fail();
           // A model that broke its contract says nothing about the person: technical recovery, no attempt.
           const status = out.status ?? (out.intent === 'unclear' ? 'unresolved' : 'ok');
-          if (status === 'technical_error') return void apply({ intent: 'unclear', technical: true });
           const act = out.act ?? 'none';
           const aside = ['question', 'clarification', 'identity', 'courtesy', 'greeting'].includes(act);
+          if (held) {
+            if (out.intent === 'withdrawal' || out.intent === 'control_attempt') return void apply({ intent: out.intent } as Proposal);
+            // The local candidate is already valid: only the aside was uncertain, never the answer.
+            if (status !== 'ok' || aside) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, text, aside ? act : 'question', status !== 'ok');
+            return void apply(held);
+          }
+          if (status === 'technical_error') return void apply({ intent: 'unclear', technical: true });
           // The model never completes a physical step: an ambiguous «ya está» is left to the clinician.
           if (out.needsReview || out.intent === 'unclear' || out.intent === 'completion_claimed') {
             // A remark or question alone is answered and the question resumes; it is neither an answer nor an attempt.
@@ -1160,7 +1267,8 @@ export class Sessions {
           }
           if (out.intent === 'answer') {
             if (!out.answerCode || !(out.answerCode in allowed)) return void apply({ intent: 'unclear', technical: true });
-            const answer: Proposal = { intent: 'answer', answerCode: out.answerCode, ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}) };
+            const answer: Extract<Proposal, { intent: 'answer' }> = { intent: 'answer', answerCode: out.answerCode, ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}) };
+            if (policyOn && candidateFormat(focus, answer) === 'invalid_format') return void apply({ intent: 'unclear', invalid: 'invalid_format' });
             // A valid answer plus a remark: reply to the remark first, then apply the answer once.
             if (aside) return void this.answerWithAside(runtime, controller, ref, transcriptId, answer, text, act);
             return void apply(answer);
@@ -1169,7 +1277,7 @@ export class Sessions {
         }),
       )
       // A provider failure is never evidence about the patient.
-      .catch(() => decide(() => apply({ intent: 'unclear', technical: true })));
+      .catch(() => decide(fail));
   }
   /** Therapist control of the walkthrough; Node stays the only authority on navigation. */
   protocolControl(id: string, body: unknown): ProtocolPublicState {

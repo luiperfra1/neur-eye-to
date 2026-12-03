@@ -355,7 +355,7 @@ export type ProtocolEvent =
   | { type: 'settings.communication_changed'; enabled: boolean; actor: string }
   | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts; inputTurnId?: string; quiet?: boolean; continuationId?: string }
   | { type: 'continuation.prepared'; continuation: Omit<Continuation, 'state' | 'version' | 'cause'> }
-  | { type: 'continuation.settled'; id: string; state: 'delivered' | 'failed' | 'interrupted' | 'dropped'; cause?: string }
+  | { type: 'continuation.settled'; id: string; state: 'delivered' | 'failed' | 'interrupted' | 'dropped'; cause?: string; final?: boolean }
   /** A greeting, courtesy question or hint request: answered with a local lead and the pending question again. No attempt, no mark. */
   | { type: 'patient.lateral'; promptId: string; lead: string }
   /** A final turn that is interpretable but not a valid answer in the requested format. Consumes one attempt. */

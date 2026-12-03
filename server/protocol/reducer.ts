@@ -892,6 +892,14 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       if (!c || c.id !== event.id || ['applied', 'superseded'].includes(c.state)) return reject('continuation_closed');
       c.state = event.state;
       if (event.cause) c.cause = event.cause;
+      if (event.final) {
+        // The reply could not be delivered within its bound: the held answer stays, the clinician is told, nothing advances.
+        live();
+        s.attention = 'recovery_exhausted';
+        s.status = 'needs_therapist';
+        s.window = null;
+        m.fx.push({ type: 'cancelTimers' }, { type: 'notify', code: 'reply_undeliverable_candidate_kept' });
+      }
       return;
     }
     case 'patient.lateral': {

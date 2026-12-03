@@ -116,7 +116,7 @@ export function confirmsTask(node: ProtocolNode, text: string): boolean {
 /** Thanks, requests for help, acknowledgements and comments are not a substantive answer (a real «no sé» still is). */
 const NON_ANSWER = /^(?:(?:vale|ok|bien|si|claro|perdon|disculpe|gracias|muchas gracias|de acuerdo|muy bien)\b[ ,.]*)+$|\b(?:gracias|ayuda(?:me|rme)?|ayudeme|no (?:te |le )?(?:he )?(?:oido|entendido|entiendo)|que (?:tengo|debo|quiere que)|espere|un momento)\b/;
 export function otherWordAnswer(focus: ProtocolNode, text: string): Proposal | null {
-  if (focus.type !== 'question' || /[?¿]/.test(text) || TIME_REQUEST.test(norm(text))) return null;
+  if (focus.type !== 'question' || asksSomething(text) || TIME_REQUEST.test(norm(text))) return null;
   if (NON_ANSWER.test(norm(text))) return null;
   const other = focus.branches.find((b) => b.trigger === 'answer' && b.match === 'unknown' && b.evidence !== 'vision');
   const t = norm(text);
@@ -129,6 +129,26 @@ export function otherWordAnswer(focus: ProtocolNode, text: string): Proposal | n
  * A pain answer that is an attempt but cannot be one answer: several numbers or a retracted one. Determined locally from the
  * text itself, so it needs no model; anything else that merely fails to be a number stays an interpretation question.
  */
+const INTERROGATIVE =
+  /\b(quien(?:es)?|cual(?:es)?|cuando|donde|cuanto[sa]?|por que|para que|que (?:es|son|significa|van|hacen|hace|pasa|pasara)|como (?:se|es|son|funciona|puedo|puede)|(?:puede|puedes|podria|podrias) (?:decir|explicar|contar)\w*|quiero saber|me gustaria saber|digame|dime)\b/;
+/**
+ * Whether the turn seems to hold another act besides a candidate answer: a question, a request, an aside. It is judged by
+ * words as well as punctuation (a transcription may carry none); a question about the scale itself and tag questions
+ * («¿no?») do not count. A hint, not a verdict: it only decides that the turn deserves a closer look before it is applied.
+ */
+export function asksSomething(text: string, pain = false): boolean {
+  let t = text;
+  if (pain) t = t.replace(/¿[^?]*\b(?:del?|entre)\s+(?:cero|0)\s+(?:a|al|y)\s+(?:cinco|5)\b[^?]*\?/gi, ' ').replace(RANGE_MENTION, ' ');
+  t = t.replace(/¿\s*(?:no|verdad|cierto|vale|eh|si|sí)\s*\?/gi, ' ');
+  return /[?¿]/.test(t) || INTERROGATIVE.test(norm(t));
+}
+export const hasOtherAct = (focus: ProtocolNode, text: string) => asksSomething(text, focus.type === 'pain');
+/** Pure format check of a candidate; navigation and clinical correctness stay with the engine. */
+export function candidateFormat(focus: ProtocolNode, p: { numericValue?: number }): 'ok' | 'invalid_format' {
+  if (focus.type !== 'pain') return 'ok';
+  const n = p.numericValue;
+  return n !== undefined && Number.isInteger(n) && n >= 0 && n <= 5 ? 'ok' : 'invalid_format';
+}
 export function ambiguousNumber(focus: ProtocolNode, text: string): boolean {
   if (focus.type !== 'pain') return false;
   const numbers = numbersIn(text.replace(RANGE_MENTION, ' '));
@@ -208,6 +228,8 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
   const best = Math.min(...hits.map((b) => rank(b.match!)));
   const top = hits.filter((b) => rank(b.match!) === best);
   if (top.length !== 1) return { intent: 'unclear' };
+  // A generic branch (other/any) proves no semantic answer: a question put to the assistant is interpreted first.
+  if (['no_or_other', 'other', 'any'].includes(top[0]!.match!) && asksSomething(text)) return { intent: 'unclear' };
   const facts: AnswerFacts = { ...(days.length === 1 ? { day: days[0]! } : {}), ...(moodOf(t) ? { mood: moodOf(t)! } : {}) };
   return {
     intent: 'answer',
