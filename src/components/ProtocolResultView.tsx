@@ -1,4 +1,4 @@
-import type { ProtocolResult, TaskResultStatus } from '../../shared/protocol';
+import type { ProtocolResult, TaskResultStatus, VisitDetail } from '../../shared/protocol';
 
 const STATUS: Record<TaskResultStatus, string> = {
   completed: 'Completada',
@@ -10,6 +10,37 @@ const STATUS: Record<TaskResultStatus, string> = {
   withdrawn: 'Retirada del paciente',
   not_reached: 'No alcanzada',
 };
+const REASON: Record<NonNullable<VisitDetail['reason']>, string> = {
+  communication_support: 'Omitida por la adaptación de comunicación',
+  branch_jump: 'Omitida por un salto del recorrido',
+  manual_skip: 'Omitida por la terapeuta',
+};
+const ORIGIN: Record<string, string> = {
+  patient_reported: 'declarado por la persona',
+  manual_simulation: 'simulación manual',
+  vision_observed: 'visión',
+  patient: 'persona',
+  therapist: 'terapeuta',
+  vision: 'visión',
+};
+function Visit({ v }: { v: VisitDetail }) {
+  return (
+    <li>
+      Visita {v.ordinal}
+      {v.presenting ? ' · se está presentando ahora' : ''} — {STATUS[v.status]}
+      {v.reason ? <div>{REASON[v.reason]}</div> : null}
+      {v.variant === 'supported' ? <div>Presentada con adaptación de comunicación</div> : null}
+      {v.response ? <div>{v.response.description}</div> : null}
+      {v.answers.map((a) => (
+        <div key={a.id}>
+          Respuesta registrada: {a.branchId}
+          {a.numericValue !== null ? ` · valor ${a.numericValue}` : ''} · origen {ORIGIN[a.source] ?? a.source}
+        </div>
+      ))}
+      {v.resolution ? <div>Origen de la evidencia: {ORIGIN[v.resolution] ?? v.resolution}</div> : null}
+    </li>
+  );
+}
 const OUTCOME = { completed: 'Recorrido completo', partial: 'Recorrido parcial', cancelled: 'Cancelada', interrupted: 'Interrumpida' };
 
 /** Structured summary of the guided walkthrough. It is not an instrument score: no scoring rule is configured. */
@@ -20,6 +51,11 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
       <p>
         <strong>{OUTCOME[result.outcome]}</strong>
         {result.reconstructed ? ' · Resumen reconstruido' : ''}
+      </p>
+      {result.reconstructionNote ? <p>{result.reconstructionNote}</p> : null}
+      <p>
+        Cada tarea muestra una fila principal (la visita más concluyente; la más reciente si hay empate). Es un criterio
+        de presentación, no clínico: abra «Visitas» para ver todas.
       </p>
       <p>
         {result.protocol.title} · v{result.protocol.definitionVersion} · Interacción{' '}
@@ -51,6 +87,18 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
                     </div>
                   ) : null}
                   {t.scoreNote === 'no_observation' ? <div>Sin observación disponible</div> : null}
+                  {t.visitDetails && t.visitDetails.length > 1 ? (
+                    <details>
+                      <summary>Visitas ({t.visitDetails.length}) · principal: visita {t.visitDetails.find((v) => v.visitId === t.selection?.selectedVisitId)?.ordinal ?? '?'}</summary>
+                      <ul>
+                        {t.visitDetails.map((v) => (
+                          <Visit key={v.visitId} v={v} />
+                        ))}
+                      </ul>
+                    </details>
+                  ) : t.visitDetails?.[0]?.reason ? (
+                    <div>{REASON[t.visitDetails[0].reason]}</div>
+                  ) : null}
                 </li>
               ))}
           </ul>

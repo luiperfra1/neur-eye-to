@@ -1,4 +1,4 @@
-import type { ProtocolExecution, ProtocolResult, TaskResult, TaskResultStatus } from '../../shared/protocol';
+import type { ProtocolExecution, ProtocolResult, TaskResult, TaskResultStatus, VisitDetail } from '../../shared/protocol';
 import type { LoadedDefinition } from './definition';
 
 // Log kinds equal the branch trigger. Repetitions, silences and stops are not outcomes.
@@ -84,13 +84,38 @@ export function buildProtocolResult(
     not_reached: 0,
   };
   const best = new Map<string, TaskResult>();
-  const visits = new Map<string, number>();
+  const byNode = new Map<string, TaskResult[]>();
   for (const t of perVisit) {
-    visits.set(t.nodeId, (visits.get(t.nodeId) ?? 0) + 1);
+    byNode.set(t.nodeId, [...(byNode.get(t.nodeId) ?? []), t]);
     const old = best.get(t.nodeId);
     if (!old || rank[t.status] >= rank[old.status]) best.set(t.nodeId, t);
   }
-  const tasks = [...best.values()].map((t) => ({ ...t, visits: visits.get(t.nodeId) ?? 1 }));
+  const answers = ex.answers ?? [];
+  const presentingVisit = ex.status === 'finished' ? null : ex.visitId;
+  const detail = (t: TaskResult, ordinal: number): VisitDetail => {
+    const skipped = ex.skipped.find((s) => s.nodeId === t.nodeId && s.visitId === t.visitId);
+    const exposure = ex.exposures.find((x) => x.nodeId === t.nodeId && x.visitId === t.visitId);
+    const { visits: _v, visitDetails: _d, selection: _s, ...base } = t;
+    return {
+      ...base,
+      ordinal,
+      variant: exposure?.variant ?? null,
+      reason:
+        t.status === 'omitted_communication'
+          ? 'communication_support'
+          : t.status === 'skipped_manual'
+            ? 'manual_skip'
+            : t.status === 'skipped_branch' || skipped?.cause.startsWith('branch_jump')
+              ? 'branch_jump'
+              : null,
+      presenting: presentingVisit === t.visitId && ex.mainTaskId === t.nodeId,
+      answers: answers.filter((a) => a.nodeId === t.nodeId && a.visitId === t.visitId),
+    };
+  };
+  const tasks = [...best.values()].map((t) => {
+    const all = byNode.get(t.nodeId) ?? [t];
+    return { ...t, visits: all.length, visitDetails: all.map((v, i) => detail(v, i + 1)), selection: { policy: 'most_conclusive_latest' as const, selectedVisitId: t.visitId } };
+  });
   const seen = new Set(ex.visitedMainTasks.map((v) => v.taskId));
   const notReached = loaded.definition.nodes
     .filter((n) => n.lane === 'main' && !seen.has(n.id))
@@ -114,6 +139,7 @@ export function buildProtocolResult(
     pain: ex.pain,
     evidence: ex.evidence,
     omissions: ex.omissions,
+    answers,
     scoring: { status: 'not_configured', rulesVersion: null },
   };
 }

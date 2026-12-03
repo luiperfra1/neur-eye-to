@@ -255,7 +255,7 @@ export function EvaluationDetail({
             {evaluation.result ? (
               <ProtocolResultView result={evaluation.result} />
             ) : evaluation.protocolExecution ? (
-              <p>Dato no disponible: esta evaluación se guardó sin resumen de resultado.</p>
+              <p>Dato no disponible: esta evaluación se guardó sin resumen de resultado y no se pudo reconstruir. La ausencia de datos no es un resultado negativo.</p>
             ) : (
               <p>La demostración no administra una escala ni genera puntuaciones.</p>
             )}

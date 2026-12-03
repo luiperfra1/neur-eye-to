@@ -84,3 +84,10 @@ Crear la evaluación con la escala «urjc-actividad01» y adaptador de voz `pipe
   `PROTOCOL_ENCOURAGEMENT_MAX_PER_PROMPT` por pregunta, separadas `PROTOCOL_ENCOURAGEMENT_COOLDOWN_MS`). No se emiten con habla, locución, pausa, error
   o control en curso; no abren ventana de respuesta, no cuentan como repetición y ceden ante preguntas. Son ajustes técnicos, no límites clínicos.
 - **Narrador:** el validador rechaza identidad, números, pistas, peticiones y valoraciones; el chat guarda el enlace realmente emitido.
+
+## Resultados por visita
+- Cada tarea tiene una fila principal y, si hubo varias visitas, un detalle «Visitas (n)» con todas ellas (estado, variante, motivo de omisión, origen de la evidencia y respuestas estructuradas).
+- La fila principal usa «la más conclusiva, la más reciente en empate» (`selection.policy`); es un criterio de presentación, no clínico.
+- Las respuestas se guardan en `ProtocolExecution.answers` (límite 2000), independientes del registro de eventos (límite 400).
+- No se inventan puntuaciones: sin reglas configuradas, `score` es nulo.
+- Las evaluaciones cerradas sin resumen se reconstruyen en lectura (sin persistir) solo si el hash de la definición coincide, y se marcan como reconstruidas.

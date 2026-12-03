@@ -24,6 +24,7 @@ import { MockAdapter } from './conversation/mock';
 import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
 import { loadDefinition } from './protocol/definition';
+import { buildProtocolResult } from './protocol/result';
 import { interactionSettingsSchema, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
 import { historicalState } from './protocol/public';
@@ -116,11 +117,30 @@ export class Sessions {
       });
     }
   }
+  /** An old closed evaluation without a summary is rebuilt only from a checkpoint whose definition still verifies. */
+  private reconstructResult(e: Evaluation) {
+    const ex = e.protocolExecution;
+    if (e.result || !ex || !terminal(e.status) || ex.status === 'ready') return null;
+    try {
+      const loaded = loadDefinition(ex.protocolId);
+      if (loaded.hash !== ex.definitionHash) return null;
+      const outcome = e.status === 'completed' ? (ex.status === 'finished' ? 'completed' : 'partial') : e.status === 'cancelled' ? 'cancelled' : 'interrupted';
+      return {
+        ...buildProtocolResult(loaded, ex, outcome, e.endedAt ?? e.startedAt, true),
+        reconstructionNote:
+          'Reconstruido desde el punto de control guardado. El registro de eventos puede estar recortado y no incluye respuestas estructuradas por visita si se guardó antes de existir.',
+      };
+    } catch {
+      return null;
+    }
+  }
   get(id: string): Evaluation {
     const runtime = this.running.get(id);
     const e = runtime?.evaluation ?? this.store.evaluation(id);
+    const rebuilt = !runtime ? this.reconstructResult(e) : null;
     return structuredClone({
       ...e,
+      ...(rebuilt ? { result: rebuilt } : {}),
       durationSeconds:
         e.durationSeconds +
         (runtime?.tick ? Math.max(0, Math.floor((Date.now() - runtime.tick) / 1000)) : 0),

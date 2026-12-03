@@ -63,3 +63,48 @@ test('result: an observation that keeps the node open is kept next to the final 
   assert.equal(row.status, 'completed');
   assert.deepEqual(row.observed?.map((o) => o.branchId), ['5.2.b02']);
 });
+
+test('result: every visit stays inspectable, the selection policy is explicit and answers are kept per visit', () => {
+  const s = run([{ type: 'start' }, { type: 'therapist.next' }, { type: 'therapist.next' }, { type: 'therapist.previous' }, { type: 'therapist.previous' }]);
+  const dia = L.node('F0.3.dia');
+  const visits = [{ taskId: 'F0.3.dia', visitId: 'va' }, { taskId: 'F0.3.dia', visitId: 'vb' }];
+  s.visitedMainTasks.push(...visits);
+  const b = dia.branches.find((x) => x.trigger === 'answer')!;
+  s.answers = [
+    { id: 'a1', nodeId: 'F0.3.dia', visitId: 'va', branchId: b.id, trigger: 'answer', numericValue: null, source: 'patient', at: 't' },
+  ];
+  s.log.push({ id: 'l1', at: 't', nodeId: 'F0.3.dia', visitId: 'va', taskEpoch: 0, kind: 'answer', code: b.id, source: 'patient', revision: 1 });
+  const r = buildProtocolResult(L, s, 'partial', 't');
+  const row = r.tasks.find((t) => t.nodeId === 'F0.3.dia')!;
+  assert.equal(row.visitDetails?.length, 2);
+  assert.equal(row.selection?.policy, 'most_conclusive_latest');
+  assert.equal(row.selection?.selectedVisitId, 'va', 'the answered visit is selected, the other one is not hidden');
+  assert.equal(row.visitDetails?.find((v) => v.visitId === 'va')?.answers.length, 1);
+  assert.equal(row.visitDetails?.find((v) => v.visitId === 'vb')?.answers.length, 0);
+  assert.equal(r.answers?.length, 1);
+  assert.ok(r.tasks.every((t) => t.score === null), 'no score is invented');
+});
+
+test('result: the reducer records structured answers independently of the event log', () => {
+  let n = 0;
+  const ctx = () => ({ at: 't', id: () => `id${++n}` });
+  let s = createExecution(L, { id: 'e', referenceDate: '2025-01-06', profile: ADAPTED_PROFILE }, ctx());
+  const feed = (ev: ProtocolEvent) => {
+    const r = reduce(L, s, ev, ctx());
+    s = r.state;
+    for (const e of r.effects) if (e.type === 'speak') s = reduce(L, s, { type: 'presentation.delivered', utteranceId: e.utteranceId }, ctx()).state;
+  };
+  feed({ type: 'start' });
+  for (let g = 0; s.mainTaskId !== 'F0.3.dia' && g < 100; g++) {
+    if (s.dialogueStatus === 'active') {
+      const q = L.node(s.dialogueTaskId!);
+      feed({ type: 'patient.answer', promptId: q.id, answerCode: q.branches.find((x) => x.trigger === 'answer')!.id });
+    } else feed({ type: 'therapist.next' });
+  }
+  assert.equal(s.mainTaskId, 'F0.3.dia');
+  const node = L.node(s.dialogueTaskId ?? s.mainTaskId);
+  const b = node.branches.find((x) => x.trigger === 'answer' && x.evidence !== 'vision')!;
+  s.log = [];
+  const r = reduce(L, s, { type: 'patient.answer', promptId: node.id, answerCode: b.id }, ctx());
+  assert.equal(r.state.answers?.at(-1)?.branchId, b.id);
+});

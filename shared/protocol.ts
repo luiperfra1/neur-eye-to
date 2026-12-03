@@ -219,6 +219,17 @@ export type Omission = {
   at: string;
   communicationRevision: number;
 };
+/** Structured answer to a question or step, kept per visit and independent of the (bounded) event log. No free text. */
+export type AnswerRecord = {
+  id: string;
+  nodeId: string;
+  visitId: string;
+  branchId: string;
+  trigger: string;
+  numericValue: number | null;
+  source: EventSource;
+  at: string;
+};
 export type Exposure = { nodeId: string; visitId: string; variant: 'standard' | 'supported' };
 export type ProtocolExecution = {
   id: string;
@@ -271,6 +282,8 @@ export type ProtocolExecution = {
   completions: CompletionResolution[];
   omissions: Omission[];
   exposures: Exposure[];
+  /** Absent in executions saved before this field existed. */
+  answers?: AnswerRecord[];
 };
 
 // ---------- Events and effects ----------
@@ -372,6 +385,16 @@ export type TaskResultStatus =
   | 'skipped_branch'
   | 'withdrawn'
   | 'not_reached';
+/** One entry per time a node was entered; the row of the task shows the selected one, the rest stay inspectable. */
+export type VisitDetail = Omit<TaskResult, 'visits' | 'visitDetails' | 'selection'> & {
+  ordinal: number;
+  variant: 'standard' | 'supported' | null;
+  /** Why the step was not asked or not evaluated, when it was not. */
+  reason: 'communication_support' | 'branch_jump' | 'manual_skip' | null;
+  /** True while this visit is the one being presented. */
+  presenting: boolean;
+  answers: AnswerRecord[];
+};
 export type TaskResult = {
   nodeId: string;
   visitId: string;
@@ -389,6 +412,9 @@ export type TaskResult = {
   current: boolean;
   /** Number of times this node was entered; the row shows the most conclusive visit. */
   visits?: number;
+  /** Every visit in order. The policy that picked the main row is visible, not clinical. */
+  visitDetails?: VisitDetail[];
+  selection?: { policy: 'most_conclusive_latest'; selectedVisitId: string };
   /** Null when the item cannot be evaluated; never zero. */
   score: null;
   scoreNote: 'not_configured' | 'not_evaluable_communication_support' | 'no_observation';
@@ -406,6 +432,10 @@ export type ProtocolResult = {
   pain: PainMeasure[];
   evidence: Evidence[];
   omissions: Omission[];
+  /** Structured answers by question and visit; absent in results frozen before it existed. */
+  answers?: AnswerRecord[];
+  /** Set on a rebuilt summary: what could not be recovered from an old checkpoint. */
+  reconstructionNote?: string;
   scoring: { status: 'not_configured'; rulesVersion: null };
 };
 
