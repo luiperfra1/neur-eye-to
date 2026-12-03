@@ -106,6 +106,10 @@ export type Evaluation = {
     /** True when the service could not prove the voice pipeline stopped: only a service restart clears it. */
     requiresRestart: boolean;
     message: string;
+    /** Why it failed, so the instruction matches the cause: the network, the service, or a restart of this process. */
+    cause?: 'network' | 'service_cancel' | 'service_state' | 'process_restart';
+    /** Frozen candidate summary kept for diagnosis; it is never a confirmed result. */
+    candidate?: ProtocolResult | null;
   };
 };
 export type Settings = { storeTranscripts: boolean; retentionDays: number; transcriptPolicy?: number };

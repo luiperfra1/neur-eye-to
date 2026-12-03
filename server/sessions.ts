@@ -39,7 +39,7 @@ type Runtime = {
   /** In-flight control operation; closing waits for it instead of failing with 409. */
   control: Promise<unknown> | null;
   /** Close in progress or failed: the moment is kept so a retry freezes the same date and result. */
-  closing: { action: 'complete' | 'cancel' | 'interrupt'; endedAt: string } | null;
+  closing: { action: 'complete' | 'cancel' | 'interrupt'; endedAt: string; key: string; frozen: Evaluation['result'] | undefined } | null;
   /** Evaluation revision when the communication setting last changed. */
   settingsRevision: number;
   subscribers: Set<(e: Evaluation) => void>;
@@ -101,6 +101,15 @@ export class Sessions {
   ) {
     // An adapter cannot survive process restart. Never silently resume an assessment.
     for (const e of store.evaluations().filter((e) => !terminal(e.status))) {
+      // An unconfirmed close is never presented as a finished one: it stays interrupted with its diagnosis.
+      if (e.closure)
+        e.closure = {
+          ...e.closure,
+          state: 'failed',
+          cause: 'process_restart',
+          requiresRestart: false,
+          message: 'La aplicación se reinició antes de confirmar el cierre con el servicio de voz. No hay resultado confirmado; compruebe con el administrador que la conversación de voz está detenida.',
+        };
       e.status = 'interrupted';
       for (const m of e.messages) if (m.status === 'streaming') m.status = 'interrupted';
       e.assistantState = 'ended';
@@ -1252,6 +1261,9 @@ export class Sessions {
       throw new AppError(409, 'La sesión no está pausada.');
     if ((action === 'reconnect' || action === 'resume') && e.closure)
       throw new AppError(409, 'El cierre está pendiente: reintente el cierre de la evaluación.');
+    // A pending close keeps its intent: switching it is not something a generic button may do by accident.
+    if (runtime.closing && ['complete', 'cancel', 'interrupt'].includes(action) && runtime.closing.action !== action)
+      throw new AppError(409, `Hay un cierre pendiente de tipo «${runtime.closing.action}»: reinténtelo con «Reintentar cierre».`);
     if (action === 'reconnect' && !['error', 'paused'].includes(e.status))
       throw new AppError(409, 'No se necesita reconexión.');
     runtime.blocked = true;
@@ -1275,15 +1287,16 @@ export class Sessions {
         runtime.tick = Date.now();
       } else {
         const target = action === 'complete' ? 'completed' : action === 'cancel' ? 'cancelled' : 'interrupted';
-        // A retry keeps the first closing moment, so the result is frozen once and never duplicated.
-        runtime.closing ??= { action, endedAt: new Date().toISOString() };
+        // A retry keeps the first closing moment, key and candidate: the result is frozen once and never duplicated.
+        runtime.closing ??= { action, endedAt: new Date().toISOString(), key: randomUUID(), frozen: undefined };
         const endedAt = runtime.closing.endedAt;
         e.closure = { state: 'pending', action, at: endedAt, requiresRestart: false, message: 'Cerrando la sesión; esperando la confirmación del servicio de voz.' };
         this.captureTime(runtime);
         runtime.protocol?.dispose();
         this.closeMedia(runtime, 'stopped');
         runtime.activeTurnId = null;
-        const frozen = runtime.protocol?.snapshotResult(target, endedAt);
+        runtime.closing.frozen ??= runtime.protocol?.snapshotResult(target, endedAt);
+        const frozen = runtime.closing.frozen;
         this.publish(runtime);
         await runtime.adapter.stop();
         // Only the remote acknowledgement makes the state terminal and stores the result.
@@ -1304,15 +1317,26 @@ export class Sessions {
       e.endedAt = null;
       e.assistantState = 'error';
       if (runtime.closing) {
-        const requiresRestart = error instanceof ConversationError && error.code === 'CANCEL_FAILED';
+        const code = error instanceof ConversationError ? error.code : '';
+        const requiresRestart = code === 'CANCEL_FAILED';
+        const cause = requiresRestart
+          ? 'service_cancel'
+          : code === 'SERVICE_TIMEOUT' || code === 'SERVICE_UNAVAILABLE'
+            ? 'network'
+            : 'service_state';
         e.closure = {
           state: 'failed',
           action: runtime.closing.action,
           at: runtime.closing.endedAt,
           requiresRestart,
-          message: requiresRestart
-            ? 'El servicio de voz no pudo confirmar que se detuvo. Reintente el cierre; si vuelve a fallar, reinicie el servicio de voz.'
-            : 'El cierre no se pudo confirmar. La evaluación sigue abierta: reintente el cierre.',
+          cause,
+          candidate: runtime.closing.frozen ?? null,
+          message:
+            cause === 'service_cancel'
+              ? 'El servicio de voz no pudo confirmar que detuvo la conversación. Reintente el cierre; si vuelve a fallar, el administrador debe reiniciar el servicio privado de voz (no hace falta reiniciar la aplicación).'
+              : cause === 'network'
+                ? 'No hubo respuesta del servicio de voz (red o tiempo agotado). Reintente el cierre en unos segundos.'
+                : 'El servicio de voz no reconoce el estado de la sesión. Reintente el cierre; si persiste, avise al administrador.',
         };
       }
       this.captureTime(runtime);

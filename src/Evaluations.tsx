@@ -718,7 +718,14 @@ export function ActiveEvaluation({
         <p role="alert" className="error-box">
           {evaluation.closure.state === 'pending' ? 'Cierre pendiente: ' : 'Cierre no confirmado: '}
           {evaluation.closure.message}
-          {evaluation.closure.state === 'failed' ? ' Pulse de nuevo «Finalizar prueba» y confirme para reintentarlo; no se ha guardado ningún resultado todavía.' : ''}
+          {evaluation.closure.state === 'failed' && evaluation.closure.cause !== 'process_restart'
+            ? ' No se ha guardado ningún resultado confirmado todavía.'
+            : ''}
+          {evaluation.closure.state === 'failed' && evaluation.status !== 'interrupted' ? (
+            <Button variant="secondary" busy={busy} disabled={busy} onClick={() => void control(evaluation.closure!.action)}>
+              Reintentar cierre
+            </Button>
+          ) : null}
         </p>
       ) : null}
       <div className="session-controls">
