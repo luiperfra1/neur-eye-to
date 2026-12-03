@@ -143,6 +143,17 @@ export function asksSomething(text: string, pain = false): boolean {
   return /[?¿]/.test(t) || INTERROGATIVE.test(norm(t));
 }
 export const hasOtherAct = (focus: ProtocolNode, text: string) => asksSomething(text, focus.type === 'pain');
+/**
+ * What remains to be attended once the acts a local rule already resolves (greeting, «¿es correcto?», tentative «¿no?»)
+ * are taken out. Empty when nothing else was asked; the remainder is kept in memory only, to interpret the aside.
+ */
+export function residualAct(focus: ProtocolNode, text: string, assistantName?: string): string | null {
+  let rest = text;
+  const social = socialAct(text, assistantName);
+  if (social) rest = social.rest;
+  if (hasConfirmationRequest(rest)) rest = stripConfirmation(rest);
+  return rest.trim() && asksSomething(rest, focus.type === 'pain') ? rest : null;
+}
 /** Pure format check of a candidate; navigation and clinical correctness stay with the engine. */
 export function candidateFormat(focus: ProtocolNode, p: { numericValue?: number }): 'ok' | 'invalid_format' {
   if (focus.type !== 'pain') return 'ok';

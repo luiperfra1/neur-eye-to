@@ -31,7 +31,7 @@ import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
-import { ambiguousNumber, candidateFormat, classifyAnswer, hasOtherAct, otherWordAnswer, type Proposal } from './protocol/classifier';
+import { ambiguousNumber, candidateFormat, classifyAnswer, hasOtherAct, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
 import { dayAck, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
@@ -125,6 +125,8 @@ type HeldReply = {
   timer: { cancel(): void } | null;
   go(): void;
   open(): boolean;
+  /** The context it was prepared in still holds (the person speaking over it does not change that). */
+  valid(): boolean;
   end(): void;
 };
 /** Delivery attempts of a held reply before the clinician is called. */
@@ -405,6 +407,7 @@ export class Sessions {
     for (const runtime of this.running.values()) {
       runtime.protocol?.dispose();
       runtime.heldReply?.timer?.cancel();
+      runtime.heldReply = null;
       runtime.encourage.timer?.cancel();
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
@@ -441,7 +444,7 @@ export class Sessions {
       autoReprompt: !!p.autoReprompt,
       pending: s.pendingUtterances.length,
       openTurn: this.openTurns(runtime) > 0,
-      interpreting: runtime.sttWait.size > 0 || runtime.classifying > 0 || !!runtime.heldReply?.open(),
+      interpreting: runtime.sttWait.size > 0 || runtime.classifying > 0 || !!(runtime.heldReply?.open() && runtime.heldReply.valid()),
       gap: !!runtime.gap,
       audioPending: runtime.audioPending.size > 0,
       speaking: !!enc.speaking,
@@ -675,6 +678,7 @@ export class Sessions {
       inflight: false,
       timer: null,
       go: () => undefined,
+      valid: () => context(),
       open: () => {
         const c = controller.state.continuation;
         return runtime.heldReply === held && runtime.protocol === controller && !!c && c.id === id && !['applied', 'superseded'].includes(c.state);
@@ -682,7 +686,9 @@ export class Sessions {
       end: () => {
         held.timer?.cancel();
         held.timer = null;
-        if (runtime.heldReply === held) runtime.heldReply = null;
+        // A record already released (dispose, replacement) must not re-arm anything.
+        if (runtime.heldReply !== held) return;
+        runtime.heldReply = null;
         this.replanFollowUp(runtime);
       },
     };
@@ -700,15 +706,15 @@ export class Sessions {
     held.go = () => {
       held.timer?.cancel();
       held.timer = null;
-      if (held.inflight) return;
       if (!held.open()) return void held.end();
       if (!context()) {
-        // A real change of context: the held answer belongs to a situation that no longer exists.
+        // A real change of context, checked even while a phrase is in flight: its late outcome is ignored.
         settle('dropped', { cause: 'context_changed' });
         return void held.end();
       }
-      // The person has the floor: nothing is said or applied over them; the candidate stays.
-      if (this.openTurns(runtime) > 0) return later();
+      if (held.inflight) return;
+      // The person has the floor, or a new intervention is being interpreted: the retry waits behind it.
+      if (this.openTurns(runtime) > 0 || runtime.sttWait.size > 0 || runtime.classifying > 0) return later();
       if (held.phase === 'apply') {
         held.end();
         return void run(id);
@@ -730,6 +736,10 @@ export class Sessions {
           held.inflight = false;
           this.store.audit('system', `protocol.continuation.${r.kind}${r.kind === 'delivered' && r.floor ? '_floor_taken' : ''}`, runtime.evaluation.id);
           if (!held.open()) return void held.end();
+          if (!context()) {
+            settle('dropped', { cause: 'context_changed' });
+            return void held.end();
+          }
           if (r.kind === 'delivered') {
             settle('delivered');
             held.phase = 'apply';
@@ -748,8 +758,10 @@ export class Sessions {
   private heldOpen(runtime: Runtime) {
     const h = runtime.heldReply;
     if (!h) return false;
-    if (h.open()) return true;
-    h.end();
+    if (h.open() && h.valid()) return true;
+    // Stale (another node, task, adaptation, pause): it is settled explicitly so it cannot count as interpretation.
+    if (h.open()) h.go();
+    else h.end();
     return false;
   }
   /** Context a deferred reply must still match when it is about to be used: nothing about the person's turn changed. */
@@ -1193,10 +1205,14 @@ export class Sessions {
     // Several numbers are an ambiguous attempt only when nothing suggests they belong to a question («¿entre tres y cuatro?»).
     if (first.intent === 'unclear' && !otherAct && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
     // A candidate with another act pending is held while that act is interpreted; a pure answer keeps the fast path.
+    // A recognized local act (greeting, «¿es correcto?») does not cover a further question in the same turn.
+    const residual = first.intent === 'answer' && first.lateral && first.lateral !== 'tentative_day' ? residualAct(focus, text, controller.state.assistantName) : null;
     const held =
-      first.intent === 'answer' && !first.lateral && otherAct && (!policyOn || candidateFormat(focus, first) === 'ok') ? first : null;
+      first.intent === 'answer' && ((!first.lateral && otherAct) || residual !== null) && (!policyOn || candidateFormat(focus, first) === 'ok') ? first : null;
+    // The aside is interpreted from what the local act left over, so it is not answered twice.
+    const asideText = residual ?? text;
     const voiced = hasProtocolVoice(adapter) && Object.keys(allowed).length > 0;
-    if (held && !voiced) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, text, 'question', true);
+    if (held && !voiced) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, 'question', true);
     if (!held && (first.intent !== 'unclear' || !voiced)) return void apply(first);
     const fresh = this.guard(runtime, controller, ref);
     // The model may use what is expected to judge a sound-alike, since the transcription can be wrong.
@@ -1221,7 +1237,7 @@ export class Sessions {
     };
     // A failed interpretation never discards a held candidate: its aside gets the short fallback and the answer goes on.
     const fail = () =>
-      held ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, text, 'question', true) : apply({ intent: 'unclear', technical: true });
+      held ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, 'question', true) : apply({ intent: 'unclear', technical: true });
     const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 3000, () => decide(fail));
     void adapter
       .classifyProtocolAnswer({
@@ -1249,7 +1265,7 @@ export class Sessions {
           if (held) {
             if (out.intent === 'withdrawal' || out.intent === 'control_attempt') return void apply({ intent: out.intent } as Proposal);
             // The local candidate is already valid: only the aside was uncertain, never the answer.
-            if (status !== 'ok' || aside) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, text, aside ? act : 'question', status !== 'ok');
+            if (status !== 'ok' || aside || residual !== null) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, aside ? act : 'question', status !== 'ok');
             return void apply(held);
           }
           if (status === 'technical_error') return void apply({ intent: 'unclear', technical: true });
@@ -1521,12 +1537,21 @@ export class Sessions {
       }
     }
     runtime.audioPending.clear();
-    for (const d of runtime.deliveries.values()) {
+    const notify: Array<(r: SupportResult) => void> = [];
+    for (const [id, d] of runtime.deliveries) {
       if (SETTLED.includes(d.state)) continue;
       d.timer?.cancel();
       d.timer = null;
       d.state = 'interrupted';
+      if (d.kind !== 'support') continue;
+      if (runtime.encourage.speaking === id) runtime.encourage.speaking = null;
+      const settled = runtime.supportDone.get(id);
+      if (!settled) continue;
+      runtime.supportDone.delete(id);
+      notify.push(settled);
     }
+    // Each waiter hears its single outcome, but after the caller has invalidated its context and outside this walk.
+    if (notify.length) queueMicrotask(() => notify.forEach((fn) => fn({ kind: 'interrupted', floor: false })));
     return changed;
   }
   private assistantMessage(runtime: Runtime, turnId: string) {
