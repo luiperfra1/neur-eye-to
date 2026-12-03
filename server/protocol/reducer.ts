@@ -110,6 +110,9 @@ class Machine {
     r.recoveries = (r.recoveries ?? 0) + 1;
     return r;
   }
+  resetRecoveries(nodeId: string) {
+    this.rep(nodeId).recoveries = 0;
+  }
   private rep(nodeId: string) {
     return (this.s.repetitionByPrompt[`${this.s.visitId}:${nodeId}`] ??= { automatic: 0, requested: 0 });
   }
@@ -709,6 +712,9 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
     case 'therapist.repeat': {
       live();
       const node = focus();
+      // A manual repeat is an explicit decision: it gives the automatic recovery a fresh, still bounded, budget.
+      m.resetRecoveries(node.id);
+      if (s.attention === 'recovery_exhausted') s.attention = null;
       m.cancelOutput();
       m.speak(m.text(node), node.id, 'repeat', true);
       return;

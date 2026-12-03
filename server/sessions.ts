@@ -63,7 +63,7 @@ type Runtime = {
   /** Single ordered output chain shared by instructions, replies, recoveries and supportive phrases. */
   output: Promise<boolean>;
   /** What to do once the supportive phrase being played has drained. */
-  supportDone: { id: string; fn: () => void } | null;
+  supportDone: Map<string, () => void>;
   /** Clock time (ms) of the last boundary the next question is paced from: turn end or last drain. */
   paceAnchor: number;
   /** The utterance waiting out its pause, and how to cut that wait. */
@@ -89,7 +89,7 @@ function effectiveUtterance(c: { state: { interaction: { communicationSupport: b
   return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
 }
 type Ref = { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number };
-type Stamp = { visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
+type Stamp = { state?: 'open' | 'superseded'; visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
 // Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
 const STREAM_PUBLISH_MS = 40;
 const MAX_MESSAGE_CHARS = 8000;
@@ -241,7 +241,7 @@ export class Sessions {
       holder: null,
       closedTurns: new Set(),
       output: Promise.resolve(true),
-      supportDone: null,
+      supportDone: new Map(),
       paceAnchor: 0,
       gap: null,
       unpresented: null,
@@ -311,7 +311,7 @@ export class Sessions {
     const s = c.state;
     if (!['waiting_answer', 'waiting_observation', 'waiting_motor_and_dialogue'].includes(s.status)) return false;
     if (s.attention && !['waiting_response', 'prolonged_wait'].includes(s.attention)) return false;
-    if (s.pendingUtterances.length || s.window?.held || runtime.turns.size) return false;
+    if (s.pendingUtterances.length || s.window?.held || this.openTurns(runtime)) return false;
     // A question with its own silence timer is followed up by the repetition, never by a competing phrase.
     if (s.window && s.interaction.profile.autoReprompt && c.loaded.node(c.focusNodeId()).type !== 'motor') return false;
     return !runtime.gap && !runtime.audioPending.size && !runtime.encourage.speaking;
@@ -327,7 +327,7 @@ export class Sessions {
       enc.key = key;
       enc.count = 0;
     }
-    const sig = `${key}|${c.state.status}|${c.state.window?.utteranceId}|${c.state.window?.held}|${c.state.pendingUtterances.length}|${runtime.turns.size}|${runtime.evaluation.status}`;
+    const sig = `${key}|${c.state.status}|${c.state.window?.utteranceId}|${c.state.window?.held}|${c.state.pendingUtterances.length}|${this.openTurns(runtime)}|${runtime.evaluation.status}`;
     if (!afterSpoken && enc.timer && enc.sig === sig) return;
     enc.timer?.cancel();
     enc.timer = null;
@@ -401,7 +401,7 @@ export class Sessions {
       }
       enc.speaking = utteranceId;
       runtime.audioPending.add(utteranceId);
-      if (opts.done) runtime.supportDone = { id: utteranceId, fn: opts.done };
+      if (opts.done) runtime.supportDone.set(utteranceId, opts.done);
       try {
         await (adapter as ProtocolVoice).speakProtocolUtterance({
           executionId: live.state.id,
@@ -414,7 +414,7 @@ export class Sessions {
       } catch {
         enc.speaking = null;
         runtime.audioPending.delete(utteranceId);
-        if (runtime.supportDone?.id === utteranceId) runtime.supportDone = null;
+        runtime.supportDone.delete(utteranceId);
         opts.done?.();
       }
       return ok;
@@ -919,9 +919,10 @@ export class Sessions {
     if (runtime && runtime.encourage.speaking === turnId) {
       // The drain of a supportive phrase confirms nothing about any question.
       runtime.encourage.speaking = null;
-      const done = runtime.supportDone?.id === turnId ? runtime.supportDone.fn : null;
-      runtime.supportDone = null;
-      done?.();
+      const done = runtime.supportDone.get(turnId);
+      runtime.supportDone.delete(turnId);
+      // The callback belongs to this phrase only; it is revalidated against the current floor before it runs.
+      if (done && !this.openTurns(runtime)) done();
       this.rearmEncouragement(runtime);
       return;
     }
@@ -978,7 +979,7 @@ export class Sessions {
     if (this.stale(runtime, event.generation)) return false;
     if (runtime.encourage.speaking === event.turnId) {
       runtime.encourage.speaking = null;
-      runtime.supportDone = null;
+      runtime.supportDone.delete(event.turnId);
       this.rearmEncouragement(runtime);
     }
     // A cut protocol utterance never drains; the engine must not wait for it.
@@ -1013,8 +1014,15 @@ export class Sessions {
     runtime.turns.delete(inputTurnId);
     runtime.closedTurns.add(inputTurnId);
     if (runtime.closedTurns.size > 64) runtime.closedTurns.delete(runtime.closedTurns.values().next().value!);
-    if (runtime.holder === inputTurnId) runtime.holder = [...runtime.turns.keys()].at(-1) ?? null;
+    // A superseded identity is kept only to judge its late result: it never gets the floor back.
+    if (runtime.holder === inputTurnId) runtime.holder = null;
     return true;
+  }
+  /** Number of turns that really hold the floor (superseded identities do not). */
+  private openTurns(runtime: Runtime) {
+    let n = 0;
+    for (const t of runtime.turns.values()) if (t.state !== 'superseded') n++;
+    return n;
   }
   private firstSeen(runtime: Runtime, key: string) {
     if (runtime.seen.has(key)) return false;
@@ -1065,9 +1073,12 @@ export class Sessions {
         // Restarts inside one logical turn share its identity and keep the step where it began.
         if (runtime.closedTurns.has(event.inputTurnId)) return;
         if (!runtime.turns.has(event.inputTurnId)) {
-          runtime.turns.set(event.inputTurnId, now);
-          if (runtime.turns.size > 16) runtime.turns.delete(runtime.turns.keys().next().value!);
+          for (const t of runtime.turns.values()) t.state = 'superseded';
+          runtime.turns.set(event.inputTurnId, { ...now, state: 'open' });
+          if (this.openTurns(runtime) > 16) runtime.turns.delete(runtime.turns.keys().next().value!);
         }
+        // A repeated start of an older identity keeps its original step and never takes the floor from a newer turn.
+        if (runtime.turns.get(event.inputTurnId)?.state === 'superseded') return;
         runtime.holder = event.inputTurnId;
         // The patient takes the floor: a next question still waiting out its pause is never presented over them.
         const waiting = runtime.gap;
