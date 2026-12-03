@@ -139,7 +139,7 @@ const INTERROGATIVE =
 export function asksSomething(text: string, pain = false): boolean {
   let t = text;
   if (pain) t = t.replace(/¿[^?]*\b(?:del?|entre)\s+(?:cero|0)\s+(?:a|al|y)\s+(?:cinco|5)\b[^?]*\?/gi, ' ').replace(RANGE_MENTION, ' ');
-  t = t.replace(/¿\s*(?:no|verdad|cierto|vale|eh|si|sí)\s*\?/gi, ' ');
+  t = t.replace(/¿\s*(?:no|verdad|cierto|vale|eh|si|sí|puede ser|te parece|le parece)\s*\?/gi, ' ');
   return /[?¿]/.test(t) || INTERROGATIVE.test(norm(t));
 }
 export const hasOtherAct = (focus: ProtocolNode, text: string) => asksSomething(text, focus.type === 'pain');

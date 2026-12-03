@@ -1206,7 +1206,7 @@ export class Sessions {
     if (first.intent === 'unclear' && !otherAct && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
     // A candidate with another act pending is held while that act is interpreted; a pure answer keeps the fast path.
     // A recognized local act (greeting, «¿es correcto?») does not cover a further question in the same turn.
-    const residual = first.intent === 'answer' && first.lateral && first.lateral !== 'tentative_day' ? residualAct(focus, text, controller.state.assistantName) : null;
+    const residual = first.intent === 'answer' && first.lateral ? residualAct(focus, text, controller.state.assistantName) : null;
     const held =
       first.intent === 'answer' && ((!first.lateral && otherAct) || residual !== null) && (!policyOn || candidateFormat(focus, first) === 'ok') ? first : null;
     // The aside is interpreted from what the local act left over, so it is not answered twice.
