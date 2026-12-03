@@ -29,12 +29,18 @@ function Visit({ v }: { v: VisitDetail }) {
       Visita {v.ordinal}
       {v.presenting ? ' · se está presentando ahora' : ''} — {STATUS[v.status]}
       {v.reason ? <div>{REASON[v.reason]}</div> : null}
-      {v.variant === 'supported' ? <div>Presentada con adaptación de comunicación</div> : null}
+      {v.variants && v.variants.length > 1 ? (
+        <div>La adaptación de comunicación cambió durante esta visita: {v.variants.map((x) => (x === 'supported' ? 'adaptada' : 'estándar')).join(' → ')}</div>
+      ) : v.variant === 'supported' ? (
+        <div>Presentada con adaptación de comunicación</div>
+      ) : null}
       {v.response ? <div>{v.response.description}</div> : null}
       {v.answers.map((a) => (
         <div key={a.id}>
-          Respuesta registrada: {a.branchId}
-          {a.numericValue !== null ? ` · valor ${a.numericValue}` : ''} · origen {ORIGIN[a.source] ?? a.source}
+          Respuesta registrada: {a.description ?? a.branchId}
+          {a.numericValue !== null ? ` · valor ${a.numericValue}` : ''}
+          {a.facts?.day ? ` · día ${a.facts.day}` : ''} · origen {ORIGIN[a.source] ?? a.source}
+          <small className="muted"> ({a.branchId})</small>
         </div>
       ))}
       {v.resolution ? <div>Origen de la evidencia: {ORIGIN[v.resolution] ?? v.resolution}</div> : null}
@@ -96,8 +102,13 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
                         ))}
                       </ul>
                     </details>
-                  ) : t.visitDetails?.[0]?.reason ? (
-                    <div>{REASON[t.visitDetails[0].reason]}</div>
+                  ) : t.visitDetails?.[0] && (t.visitDetails[0].reason || t.visitDetails[0].answers.length || t.visitDetails[0].variants) ? (
+                    <details open>
+                      <summary>Detalle de la visita</summary>
+                      <ul>
+                        <Visit v={t.visitDetails[0]} />
+                      </ul>
+                    </details>
                   ) : null}
                 </li>
               ))}

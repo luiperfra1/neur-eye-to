@@ -229,6 +229,8 @@ export type AnswerRecord = {
   branchId: string;
   trigger: string;
   numericValue: number | null;
+  /** Normalized facts the rules used (never the patient's words). */
+  facts?: AnswerFacts;
   source: EventSource;
   at: string;
 };
@@ -391,11 +393,13 @@ export type TaskResultStatus =
 export type VisitDetail = Omit<TaskResult, 'visits' | 'visitDetails' | 'selection'> & {
   ordinal: number;
   variant: 'standard' | 'supported' | null;
+  /** Every variant presented inside this visit, in order, when the adaptation changed during it. */
+  variants?: Array<'standard' | 'supported'>;
   /** Why the step was not asked or not evaluated, when it was not. */
   reason: 'communication_support' | 'branch_jump' | 'manual_skip' | null;
   /** True while this visit is the one being presented. */
   presenting: boolean;
-  answers: AnswerRecord[];
+  answers: Array<AnswerRecord & { description: string | null }>;
 };
 export type TaskResult = {
   nodeId: string;

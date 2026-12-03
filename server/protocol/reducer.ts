@@ -23,7 +23,6 @@ export type Ctx = { at: string; id: () => string };
 const LOG_LIMIT = 400;
 const SEEN_LIMIT = 200;
 const MAX_RECOVERIES = 3;
-const ANSWER_LIMIT = 2000;
 /** A reply that asks the patient to speak back; adapted variants must never contain one. */
 const ORAL_REQUEST = /d[ií]game|d[ií]ga |av[ií]se|listo|ya est[aá]|resp[oó]nd|cu[eé]nte|[¿?]/i;
 
@@ -409,15 +408,15 @@ class Machine {
   }
 
   /** Applies one branch of the focused node. Replies are spoken before the next prompt, in order. */
-  private recordAnswer(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number) {
+  private recordAnswer(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number, facts?: AnswerFacts) {
+    // Never discarded: the structured record is the source of truth for the result, whatever the event log keeps.
     const list = (this.s.answers ??= []);
-    if (list.length >= ANSWER_LIMIT) return;
-    list.push({ id: this.ctx.id(), nodeId: node.id, visitId: this.s.visitId, branchId: b.id, trigger: b.trigger, numericValue: numericValue ?? null, source, at: this.at });
+    list.push({ id: this.ctx.id(), nodeId: node.id, visitId: this.s.visitId, branchId: b.id, trigger: b.trigger, numericValue: numericValue ?? null, ...(facts ? { facts } : {}), source, at: this.at });
   }
   takeBranch(node: ProtocolNode, b: Branch, source: EventSource, numericValue?: number, facts?: AnswerFacts, turnId: string | null = null) {
     const s = this.s;
     this.log(b.trigger, b.id, source);
-    if (['answer', 'complete', 'clarify'].includes(b.trigger)) this.recordAnswer(node, b, source, numericValue);
+    if (['answer', 'complete', 'clarify', 'observation', 'stop'].includes(b.trigger)) this.recordAnswer(node, b, source, numericValue, facts);
     this.applyMarks(node, b, source, facts);
     if (node.type === 'pain' && b.match === 'number') this.recordPain(node, numericValue, source);
     if (node.type === 'motor' && b.trigger === 'complete') this.recordCompletion(node, source, turnId);

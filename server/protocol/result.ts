@@ -22,6 +22,7 @@ export function buildProtocolResult(
     rows.set(key(nodeId, visitId), { nodeId, visitId });
   };
   for (const v of ex.visitedMainTasks) touch(v.taskId, v.visitId);
+  for (const a of ex.answers ?? []) touch(a.nodeId, a.visitId);
   for (const l of ex.log) touch(l.nodeId, l.visitId);
   for (const o of ex.omissions) touch(o.questionId, o.visitId);
   // A skip is recorded under the visit that jumped over the node. It only shows as its own row when the
@@ -36,15 +37,24 @@ export function buildProtocolResult(
     const omitted = ex.omissions.some((o) => o.questionId === nodeId && o.visitId === visitId);
     const skipped = ex.skipped.find((s) => s.nodeId === nodeId && s.visitId === visitId);
     const done = [...ex.completions].reverse().find((c) => c.taskId === nodeId && c.visitId === visitId);
-    const taken = [...logs].reverse().find((l) => l.code && OUTCOME_LOGS.has(l.kind) && node.branches.some((b) => b.id === l.code));
+    // The structured record decides; the capped event log is only a fallback for checkpoints written before it existed.
+    const mine = (ex.answers ?? []).filter((a) => a.nodeId === nodeId && a.visitId === visitId);
+    const resolving = [...mine].reverse().find((a) => ['answer', 'complete'].includes(a.trigger) && node.branches.some((b) => b.id === a.branchId));
+    const taken = resolving
+      ? { code: resolving.branchId }
+      : mine.length
+        ? undefined
+        : [...logs].reverse().find((l) => l.code && OUTCOME_LOGS.has(l.kind) && node.branches.some((b) => b.id === l.code));
     const branch = taken ? node.branches.find((b) => b.id === taken.code) : undefined;
     const observed: { branchId: string; description: string }[] = [];
-    for (const l of logs) {
-      const b = l.code ? node.branches.find((x) => x.id === l.code) : undefined;
-      if (b && b.to === null && ['observation', 'clarify', 'answer'].includes(l.kind) && !observed.some((o) => o.branchId === b.id))
+    // Observations that leave the node open are kept apart from the branch that resolves it; a clarification is neither.
+    const open: Array<string | null> = [...mine.map((a) => a.branchId), ...(mine.length ? [] : logs.map((l) => (['observation', 'answer'].includes(l.kind) ? l.code : null)))];
+    for (const code of open) {
+      const b = code ? node.branches.find((x) => x.id === code) : undefined;
+      if (b && b.to === null && b.trigger !== 'clarify' && b.trigger !== 'stop' && !observed.some((o) => o.branchId === b.id))
         observed.push({ branchId: b.id, description: b.description });
     }
-    const withdrawn = logs.some((l) => l.kind === 'withdrawal');
+    const withdrawn = mine.some((a) => a.trigger === 'stop') || logs.some((l) => l.kind === 'withdrawal');
     let status: TaskResultStatus;
     if (omitted) status = 'omitted_communication';
     else if (done) status = 'completed';
@@ -94,12 +104,15 @@ export function buildProtocolResult(
   const presentingVisit = ex.status === 'finished' ? null : ex.visitId;
   const detail = (t: TaskResult, ordinal: number): VisitDetail => {
     const skipped = ex.skipped.find((s) => s.nodeId === t.nodeId && s.visitId === t.visitId);
-    const exposure = ex.exposures.find((x) => x.nodeId === t.nodeId && x.visitId === t.visitId);
+    const exposures = ex.exposures.filter((x) => x.nodeId === t.nodeId && x.visitId === t.visitId);
+    const variants = exposures.map((x) => x.variant).filter((v, i, a) => a.indexOf(v) === i);
+    const node = loaded.node(t.nodeId);
     const { visits: _v, visitDetails: _d, selection: _s, ...base } = t;
     return {
       ...base,
       ordinal,
-      variant: exposure?.variant ?? null,
+      variant: variants[0] ?? null,
+      ...(variants.length > 1 ? { variants } : {}),
       reason:
         t.status === 'omitted_communication'
           ? 'communication_support'
@@ -109,7 +122,9 @@ export function buildProtocolResult(
               ? 'branch_jump'
               : null,
       presenting: presentingVisit === t.visitId && ex.mainTaskId === t.nodeId,
-      answers: answers.filter((a) => a.nodeId === t.nodeId && a.visitId === t.visitId),
+      answers: answers
+        .filter((a) => a.nodeId === t.nodeId && a.visitId === t.visitId)
+        .map((a) => ({ ...a, description: node.branches.find((b) => b.id === a.branchId)?.description ?? null })),
     };
   };
   const tasks = [...best.values()].map((t) => {
