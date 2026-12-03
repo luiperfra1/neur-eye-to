@@ -146,7 +146,7 @@ CONVERSATION_INIT_TIMEOUT_MS=180000
 CONVERSATION_TURN_TIMEOUT_MS=45000
 CONVERSATION_INTERNAL_TOKEN=TOKEN_GENERADO
 LLM_BASE_URL=http://127.0.0.1:11435/v1
-LLM_MODEL=gemma3:4b
+LLM_MODEL=gemma3:12b
 LLM_MAX_TOKENS=220
 WHISPER_DEVICE=cuda
 WHISPER_MODEL=large-v3-turbo
@@ -166,7 +166,7 @@ print('Configuración creada; el secreto no se muestra.')
 PY
 ```
 
-Se propone `gemma3:4b` para la primera comprobación. Puedes elegir otro modelo cambiando `LLM_MODEL` y descargando exactamente ese nombre en Ollama. Reinicia Python tras cambiarlo. Node y Python reciben el mismo secreto desde este archivo.
+Se propone `gemma3:12b` para la primera comprobación. Puedes elegir otro modelo cambiando `LLM_MODEL` y descargando exactamente ese nombre en Ollama. Reinicia Python tras cambiarlo. Node y Python reciben el mismo secreto desde este archivo.
 
 `PUBLIC_ORIGIN` lleva sólo esquema y dominio, sin `/ocupacional`. `PUBLIC_BASE_PATH` sí incluye `/ocupacional/`. La cookie segura se usará mediante HTTPS; no intentes iniciar sesión directamente en el puerto HTTP 18081.
 
@@ -193,7 +193,7 @@ sudo docker run -d \
 Se usa el digest de la imagen descargada para identificar la versión del contenedor. Si ya existe `neur-eye-to-ollama`, inspecciónalo y arráncalo con `sudo docker start neur-eye-to-ollama`; no ejecutes otra creación con el mismo nombre.
 
 ```bash
-sudo docker exec neur-eye-to-ollama ollama pull gemma3:4b
+sudo docker exec neur-eye-to-ollama ollama pull gemma3:12b
 curl --fail-with-body http://127.0.0.1:11435/api/tags
 ```
 
@@ -203,7 +203,7 @@ Prueba el endpoint que utilizará Python:
 curl --fail-with-body --max-time 120 \
   http://127.0.0.1:11435/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"gemma3:4b","messages":[{"role":"user","content":"Responde únicamente LISTO."}],"max_tokens":20,"stream":false,"reasoning_effort":"none"}'
+  -d '{"model":"gemma3:12b","messages":[{"role":"user","content":"Responde únicamente LISTO."}],"max_tokens":20,"stream":false,"reasoning_effort":"none"}'
 ```
 
 Debe devolver un JSON con `choices` y una respuesta. Si da error HTTP, resuelve ese error antes de probar la voz. La primera carga puede tardar más que las siguientes.
