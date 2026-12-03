@@ -3,6 +3,7 @@ import type { ProtocolResult, TaskResultStatus, VisitDetail } from '../../shared
 const STATUS: Record<TaskResultStatus, string> = {
   completed: 'Completada',
   answered: 'Respondida',
+  invalid_exhausted: 'Sin respuesta válida · intentos agotados',
   presented: 'Presentada, sin respuesta',
   omitted_communication: 'No evaluable · Adaptación de comunicación',
   skipped_manual: 'Omitida por la terapeuta',

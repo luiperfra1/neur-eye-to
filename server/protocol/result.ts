@@ -60,6 +60,7 @@ export function buildProtocolResult(
     else if (done) status = 'completed';
     else if (branch?.trigger === 'complete') status = 'completed';
     else if (branch) status = 'answered';
+    else if ((ex.invalidAttempts ?? []).some((a) => a.nodeId === nodeId && a.visitId === visitId && a.resolution === 'exhausted')) status = 'invalid_exhausted';
     else if (skipped) status = skipped.cause === 'manual_skip' ? 'skipped_manual' : 'skipped_branch';
     else if (withdrawn) status = 'withdrawn';
     else status = 'presented';
@@ -86,6 +87,7 @@ export function buildProtocolResult(
   const rank: Record<TaskResultStatus, number> = {
     completed: 4,
     answered: 4,
+    invalid_exhausted: 2,
     withdrawn: 3,
     omitted_communication: 2,
     skipped_branch: 2,
@@ -111,6 +113,9 @@ export function buildProtocolResult(
     return {
       ...base,
       ordinal,
+      ...((ex.invalidAttempts ?? []).some((a) => a.nodeId === t.nodeId && a.visitId === t.visitId)
+        ? { invalidAttempts: (ex.invalidAttempts ?? []).filter((a) => a.nodeId === t.nodeId && a.visitId === t.visitId) }
+        : {}),
       variant: variants[0] ?? null,
       ...(variants.length > 1 ? { variants } : {}),
       reason:
