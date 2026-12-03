@@ -25,7 +25,7 @@ import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
 import { loadDefinition } from './protocol/definition';
 import { buildProtocolResult } from './protocol/result';
-import { interactionSettingsSchema, type DeliveryFailure, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
+import { interactionSettingsSchema, type AnswerFacts, type DeliveryFailure, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
 import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
@@ -71,7 +71,7 @@ type Runtime = {
   /** Single ordered output chain shared by instructions, replies, recoveries and supportive phrases. */
   output: Promise<boolean>;
   /** What to do once the supportive phrase being played has drained. */
-  supportDone: Map<string, () => void>;
+  supportDone: Map<string, (result: SupportResult) => void>;
   /** Clock time (ms) of the last boundary the next question is paced from: turn end or last drain. */
   paceAnchor: number;
   /** The utterance waiting out its pause, and how to cut that wait. */
@@ -84,7 +84,6 @@ type Runtime = {
    * A valid answer held back while a brief reply to a lateral remark is delivered. It lives in memory only and holds
    * normalized identity, never the patient's words: after a restart the existing interruption mechanism applies.
    */
-  continuation: { id: string; inputTurnId: string; visitId: string; nodeId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number; action: 'apply_answer' } | null;
   settingsRequests: Map<string, { hash: string; enabled: boolean }>;
   /** Supportive phrases during long waits: own identity, never an answer window or a repetition. */
   encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; planned: string; fired: string; speaking: string | null; delivered: string[] };
@@ -108,6 +107,12 @@ const SETTLED: DeliveryState[] = ['delivered', 'interrupted', 'failed'];
 function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
   return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
 }
+/** How a supportive phrase ended. `floor`: someone else held the floor when it ended, so nothing may act on the patient. */
+type SupportResult = { kind: 'delivered' | 'failed' | 'interrupted' | 'dropped'; cause?: DeliveryFailure; floor: boolean };
+/** What the former callback did: act on a delivery that left the floor free, or on a failure so no wait stays half open. */
+const recoveryOnly = (fn: () => void) => (r: SupportResult) => {
+  if ((r.kind === 'delivered' && !r.floor) || r.kind === 'failed') fn();
+};
 type Ref = { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number };
 type Stamp = { state?: 'open' | 'superseded'; visitId: string; taskEpoch: number; focus: string; interactionEpoch: number; communicationRevision: number };
 // Real deltas are coalesced for the SSE snapshot only; nothing is revealed on a timer.
@@ -322,7 +327,6 @@ export class Sessions {
       gap: null,
       unpresented: null,
       lastWasReply: false,
-      continuation: null,
       settingsRequests: new Map(),
     };
     if (loadedProtocol) {
@@ -508,7 +512,7 @@ export class Sessions {
     await this.speakCatalog(runtime, motor ? 'motor_wait' : 'answer_wait', true);
   }
   /** A phrase from the versioned catalog; the reason and catalog id (never free text) are audited. */
-  private speakCatalog(runtime: Runtime, reason: SupportReason, capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
+  private speakCatalog(runtime: Runtime, reason: SupportReason, capped = false, opts: { guard?: () => boolean; settled?: (result: SupportResult) => void } = {}) {
     const c = runtime.protocol;
     if (!c) return Promise.resolve();
     const pick = selectSupport({ loaded: c.loaded, nodeId: c.focusNodeId(), reason, delivered: runtime.encourage.delivered });
@@ -516,11 +520,13 @@ export class Sessions {
     return this.speakSupport(runtime, pick.text, capped, {
       ...opts,
       guard: inner,
-      done: () => {
-        // Only a phrase that was really emitted consumes the catalog; a discarded one is retried from the same place.
-        if (!runtime.encourage.delivered.includes(pick.id)) runtime.encourage.delivered.push(pick.id);
-        this.store.audit('system', `protocol.support.${pick.reason}.${pick.id}.${SUPPORT_CATALOG_VERSION}`, runtime.evaluation.id);
-        opts.done?.();
+      settled: (r) => {
+        // Only a phrase that was really delivered consumes the catalog; any other outcome is retried from the same place.
+        if (r.kind === 'delivered') {
+          if (!runtime.encourage.delivered.includes(pick.id)) runtime.encourage.delivered.push(pick.id);
+          this.store.audit('system', `protocol.support.${pick.reason}.${pick.id}.${SUPPORT_CATALOG_VERSION}`, runtime.evaluation.id);
+        }
+        opts.settled?.(r);
       },
     });
   }
@@ -539,7 +545,7 @@ export class Sessions {
    * Speaks a phrase outside the walkthrough through the shared output chain. It changes no evaluation state, yields
    * to any real utterance and is dropped, never delayed, if the person has the floor or the context changed.
    */
-  private speakSupport(runtime: Runtime, text: string, _capped = false, opts: { guard?: () => boolean; done?: () => void; dropped?: () => void } = {}) {
+  private speakSupport(runtime: Runtime, text: string, _capped = false, opts: { guard?: () => boolean; settled?: (result: SupportResult) => void } = {}) {
     const c = runtime.protocol;
     if (!c) return Promise.resolve();
     const revision = c.state.interaction.communicationRevision;
@@ -558,7 +564,7 @@ export class Sessions {
         (opts.guard && !opts.guard())
       ) {
         // Dropped, never delayed: whoever waits on this phrase decides what to do without it.
-        opts.dropped?.();
+        opts.settled?.({ kind: 'dropped', floor: !!runtime.holder });
         return ok;
       }
       const enc = runtime.encourage;
@@ -579,10 +585,11 @@ export class Sessions {
         });
       this.publish(runtime);
       if (!voiced) {
-        queueMicrotask(() => opts.done?.());
+        // Text is the whole delivery when there is no voice channel.
+        queueMicrotask(() => opts.settled?.({ kind: 'delivered', floor: false }));
         return ok;
       }
-      if (opts.done) runtime.supportDone.set(utteranceId, opts.done);
+      if (opts.settled) runtime.supportDone.set(utteranceId, opts.settled);
       try {
         await (adapter as ProtocolVoice).speakProtocolUtterance({
           executionId: live.state.id,
@@ -603,42 +610,67 @@ export class Sessions {
     return runtime.output.then(() => undefined);
   }
   /**
-   * Delivers a brief reply to a remark and then runs the held answer exactly once, if the context is unchanged. The
-   * answer window stays closed meanwhile: replying is not silence. A reply that cannot be played still lets the answer
-   * through (the candidate is never lost); a changed context drops it.
+   * Delivers a brief reply to a remark and applies the held answer exactly once, only after that reply was really
+   * delivered and the context is unchanged. The candidate lives in the checkpoint (normalized, no words). A failed,
+   * interrupted or displaced reply keeps it pending and gives the floor back: the existing bounded recovery re-asks and
+   * an explicit new answer from the person replaces it. The answer window stays closed meanwhile: replying is not silence.
    */
   private continueAfter(
     runtime: Runtime,
     controller: NonNullable<Runtime['protocol']>,
     target: Ref,
     inputTurnId: string,
+    candidate: { answerCode: string; numericValue?: number; facts?: AnswerFacts },
     lead: string,
-    run: () => unknown,
+    run: (continuationId: string) => unknown,
   ) {
     const valid = this.guard(runtime, controller, target);
     const state = controller.state;
     const id = randomUUID();
-    runtime.continuation = {
-      id,
-      inputTurnId,
-      visitId: state.visitId,
-      nodeId: controller.focusNodeId(),
-      taskEpoch: state.taskEpoch,
-      interactionEpoch: state.interaction.interactionEpoch,
-      communicationRevision: state.interaction.communicationRevision,
-      action: 'apply_answer',
-    };
+    const prepared = controller.dispatch(
+      {
+        type: 'continuation.prepared',
+        continuation: {
+          id,
+          inputTurnId,
+          visitId: state.visitId,
+          nodeId: controller.focusNodeId(),
+          taskEpoch: state.taskEpoch,
+          interactionEpoch: state.interaction.interactionEpoch,
+          communicationRevision: state.interaction.communicationRevision,
+          candidate,
+          action: 'apply_answer',
+        },
+      },
+      { ...target },
+    );
+    // Not prepared (stale context): there is nothing held, so the answer follows the ordinary path.
+    if (prepared.outcome !== 'applied') return void run('');
     controller.dispatch({ type: 'patient.input_received', promptId: controller.focusNodeId() }, { ...target });
     let used = false;
-    const finish = (delivered: boolean) => {
+    const settle = (r: SupportResult) => {
       if (used) return;
       used = true;
-      const mine = runtime.continuation?.id === id;
-      if (mine) runtime.continuation = null;
-      this.store.audit('system', `protocol.continuation.${mine && valid() ? (delivered ? 'applied' : 'applied_undelivered') : 'dropped'}`, runtime.evaluation.id);
-      if (mine && valid()) run();
+      const open = runtime.protocol === controller && controller.state.continuation?.id === id;
+      this.store.audit('system', `protocol.continuation.${r.kind}${r.kind === 'delivered' && r.floor ? '_floor_taken' : ''}`, runtime.evaluation.id);
+      if (!open) return;
+      if (r.kind === 'delivered' && !r.floor && valid()) {
+        controller.dispatch({ type: 'continuation.settled', id, state: 'delivered' });
+        return void run(id);
+      }
+      // The context was invalidated: the held answer belongs to a situation that no longer exists.
+      if (!valid()) return void controller.dispatch({ type: 'continuation.settled', id, state: 'dropped', cause: 'context_changed' });
+      controller.dispatch({
+        type: 'continuation.settled',
+        id,
+        state: r.kind === 'delivered' ? 'interrupted' : r.kind,
+        ...(r.cause ? { cause: r.cause } : r.kind === 'delivered' ? { cause: 'floor_taken' } : {}),
+      });
+      // The candidate stays; the person has the floor or the audio failed: bounded recovery, never an invented delivery.
+      if (r.kind === 'dropped') return void this.recoverIfOrphaned(runtime);
+      this.resumeWaiting(runtime, controller, target);
     };
-    void this.speakSupport(runtime, lead, false, { guard: valid, done: () => finish(true), dropped: () => finish(false) });
+    void this.speakSupport(runtime, lead, false, { guard: valid, settled: settle });
   }
   /** Context a deferred reply must still match when it is about to be used: nothing about the person's turn changed. */
   private guard(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref) {
@@ -705,10 +737,10 @@ export class Sessions {
       runtime.classifying--;
       budget?.cancel();
       if (!fresh()) return;
-      const done = () => this.resumeWaiting(runtime, controller, ref);
+      const done = recoveryOnly(() => this.resumeWaiting(runtime, controller, ref));
       // With communication support nothing may ask the person to speak or confirm: only a neutral phrase.
       if (controller.state.interaction.communicationSupport)
-        return void this.speakCatalog(runtime, 'technical_recovery', false, { guard: fresh, done });
+        return void this.speakCatalog(runtime, 'technical_recovery', false, { guard: fresh, settled: done });
       if (!reply || !controller.state.window) {
         // Local fallback: the assistant re-asks without counting a repetition the person never requested.
         runtime.unpresented = null;
@@ -717,7 +749,7 @@ export class Sessions {
           { ...ref },
         );
       }
-      void this.speakSupport(runtime, reply, false, { guard: fresh, done });
+      void this.speakSupport(runtime, reply, false, { guard: fresh, settled: done });
     };
     if (controller.state.interaction.communicationSupport || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
       return queueMicrotask(() => settle(null));
@@ -919,7 +951,7 @@ export class Sessions {
       const target = { ...ref };
       switch (p.intent) {
         case 'answer': {
-          const give = (quiet: boolean) =>
+          const give = (quiet: boolean, continuationId = '') =>
             controller.dispatch(
               {
                 type: 'patient.answer',
@@ -928,6 +960,7 @@ export class Sessions {
                 ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}),
                 ...(p.facts ? { facts: p.facts } : {}),
                 ...(quiet ? { quiet: true } : {}),
+                ...(continuationId ? { continuationId } : {}),
                 inputTurnId: transcriptId,
               },
               target,
@@ -936,7 +969,8 @@ export class Sessions {
           const ack = p.lateral === 'tentative_day' && p.facts?.day ? dayAck(p.facts.day) : null;
           const lead = ack ?? (p.lateral === 'social' ? socialLead(socialAct(text) ?? { kind: 'ask', greeted: false, rest: '' }) : null);
           if (!lead) return give(false);
-          return void this.continueAfter(runtime, controller, target, transcriptId, lead, () => give(!!ack));
+          const candidate = { answerCode: p.answerCode, ...(p.numericValue !== undefined ? { numericValue: p.numericValue } : {}), ...(p.facts ? { facts: p.facts } : {}) };
+          return void this.continueAfter(runtime, controller, target, transcriptId, candidate, lead, (cid) => give(!!ack, cid));
         }
         case 'social':
         case 'hint_request': {
@@ -958,8 +992,10 @@ export class Sessions {
             // The extra wait is counted from the delivery of the acknowledgement, not from its request.
             void this.speakCatalog(runtime, 'time_grant', false, {
               guard: ok,
-              done: () => {
+              settled: (r) => {
+                // Only a delivered acknowledgement starts the extra wait; otherwise the existing recovery takes over.
                 if (!ok()) return;
+                if (r.kind !== 'delivered' || r.floor) return void (r.floor ? undefined : this.recoverIfOrphaned(runtime));
                 const ms = controller.state.interaction.profile.timeGrantMs;
                 // The extra wait counts from here, the delivery of the acknowledgement; it is no repetition or mark.
                 if (ms) runtime.grant = { until: this.clock.now().getTime() + ms, key: `${controller.state.visitId}:${controller.focusNodeId()}` };
@@ -1191,6 +1227,10 @@ export class Sessions {
   private clearDeliveries(runtime: Runtime) {
     for (const d of runtime.deliveries.values()) d.timer?.cancel();
     runtime.deliveries.clear();
+    // Nothing will ever report these phrases: each waiter learns it was dropped instead of waiting forever.
+    const waiting = [...runtime.supportDone.values()];
+    runtime.supportDone.clear();
+    for (const settled of waiting) settled({ kind: 'dropped', floor: false });
   }
   private deliveryTimer(runtime: Runtime, id: string, ms: number) {
     const d = runtime.deliveries.get(id);
@@ -1270,10 +1310,10 @@ export class Sessions {
     const enc = runtime.encourage;
     if (d.kind === 'support') {
       if (enc.speaking === id) enc.speaking = null;
-      const done = runtime.supportDone.get(id);
+      const settled = runtime.supportDone.get(id);
       runtime.supportDone.delete(id);
-      // Delivered: the callback is revalidated against the floor. Failed: it still runs so no wait stays half open.
-      if (done && (result === 'failed' || (result === 'delivered' && !this.openTurns(runtime)))) done();
+      // The real outcome, once; each consumer decides what it may do with it.
+      settled?.({ kind: result, ...(cause ? { cause } : {}), floor: this.openTurns(runtime) > 0 });
     } else if (runtime.protocol) {
       if (result === 'delivered') runtime.paceAnchor = this.clock.now().getTime();
       runtime.protocol.dispatch(
@@ -1418,9 +1458,9 @@ export class Sessions {
     c.dispatch({ type: 'patient.input_received', promptId: c.focusNodeId() }, { ...ref });
     void this.speakCatalog(runtime, 'technical_recovery', false, {
       guard: ok,
-      done: () => {
+      settled: recoveryOnly(() => {
         if (ok()) this.resumeWaiting(runtime, c, ref);
-      },
+      }),
     });
   }
   /** Number of turns that really hold the floor (superseded identities do not). */

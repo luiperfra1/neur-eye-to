@@ -864,8 +864,35 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       if (policy && m.painInvalid(node, b, event.numericValue))
         return m.invalidAttempt(node, 'out_of_range', event.numericValue ?? null, event.inputTurnId ?? null);
       if (policy && (s.invalidAttempts ?? []).some((a) => a.inputTurnId && a.inputTurnId === event.inputTurnId)) return reject('duplicate_turn');
+      const held = s.continuation;
+      if (event.continuationId) {
+        // A held answer is applied once, only after its reply was delivered, and only where it was prepared.
+        if (!held || held.id !== event.continuationId || held.state !== 'delivered' || held.nodeId !== node.id || held.visitId !== s.visitId)
+          return reject('continuation_closed');
+        held.state = 'applied';
+        m.linked = true; // The reply already delivered links to what follows: no narrator on top of it.
+      } else if (held && !['applied', 'superseded'].includes(held.state)) {
+        // An explicit new answer replaces the held one; a late packet never reaches this point.
+        held.state = 'superseded';
+      }
       m.resolveAttempts(node.id, 'clarified');
       return m.takeBranch(node, b, 'patient', event.numericValue, event.facts, null, { quiet: event.quiet === true });
+    }
+    case 'continuation.prepared': {
+      live();
+      const node = focus();
+      const c = event.continuation;
+      if (c.nodeId !== node.id || c.visitId !== s.visitId) return reject('stale_prompt');
+      if (s.continuation && !['applied', 'superseded'].includes(s.continuation.state)) s.continuation.state = 'superseded';
+      s.continuation = { ...c, version: 1, state: 'pending' };
+      return;
+    }
+    case 'continuation.settled': {
+      const c = s.continuation;
+      if (!c || c.id !== event.id || ['applied', 'superseded'].includes(c.state)) return reject('continuation_closed');
+      c.state = event.state;
+      if (event.cause) c.cause = event.cause;
+      return;
     }
     case 'patient.lateral': {
       live();

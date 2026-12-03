@@ -157,6 +157,25 @@ export type PainMeasure = {
   source: EventSource;
   at: string;
 };
+/**
+ * A valid answer held back while a reply to a remark in the same turn is delivered. It carries identities and the
+ * normalized candidate only (never the patient's words) and is part of the checkpoint, so a restart can tell a pending
+ * candidate from a final answer without confirming its branch.
+ */
+export type Continuation = {
+  version: 1;
+  id: string;
+  inputTurnId: string;
+  visitId: string;
+  nodeId: string;
+  taskEpoch: number;
+  interactionEpoch: number;
+  communicationRevision: number;
+  candidate: { answerCode: string; numericValue?: number; facts?: AnswerFacts };
+  action: 'apply_answer';
+  state: 'pending' | 'delivered' | 'applied' | 'failed' | 'interrupted' | 'dropped' | 'superseded';
+  cause?: string;
+};
 /** A final patient turn that could not be recorded as the requested answer. Out-of-range candidates live here, never as measures. */
 export type InvalidAttempt = {
   id: string;
@@ -315,6 +334,8 @@ export type ProtocolExecution = {
   answers?: AnswerRecord[];
   /** Absent in executions saved before the dialogue policy: nothing is attributed to them. */
   invalidAttempts?: InvalidAttempt[];
+  /** The last held answer (absent in older checkpoints). */
+  continuation?: Continuation;
 };
 
 // ---------- Events and effects ----------
@@ -332,7 +353,9 @@ export type ProtocolEvent =
   | { type: 'patient.input_released'; promptId: string; windowMs?: number }
   | { type: 'patient.task_confirmed'; inputTurnId: string }
   | { type: 'settings.communication_changed'; enabled: boolean; actor: string }
-  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts; inputTurnId?: string; quiet?: boolean }
+  | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts; inputTurnId?: string; quiet?: boolean; continuationId?: string }
+  | { type: 'continuation.prepared'; continuation: Omit<Continuation, 'state' | 'version' | 'cause'> }
+  | { type: 'continuation.settled'; id: string; state: 'delivered' | 'failed' | 'interrupted' | 'dropped'; cause?: string }
   /** A greeting, courtesy question or hint request: answered with a local lead and the pending question again. No attempt, no mark. */
   | { type: 'patient.lateral'; promptId: string; lead: string }
   /** A final turn that is interpretable but not a valid answer in the requested format. Consumes one attempt. */
