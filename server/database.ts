@@ -8,11 +8,14 @@ import {
   type Patient,
   type PatientInput,
   type Evaluation,
+  type Message,
   type Settings,
   type Audit,
   type User,
 } from '../shared/domain';
 
+/** Messages loaded or published at once; the full history stays in the messages table. */
+export const MESSAGE_PAGE = 200;
 // Historic documents predate the voice fields: read them as mock evaluations without rewriting.
 const normalize = (e: Evaluation): Evaluation => ({
   ...e,
@@ -34,11 +37,78 @@ export class Store {
       CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, name TEXT NOT NULL, hash TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS auth_sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS audit (id TEXT PRIMARY KEY, at TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, entity_id TEXT NOT NULL);
-      PRAGMA user_version=1;`);
+      CREATE TABLE IF NOT EXISTS messages (
+        evaluation_id TEXT NOT NULL REFERENCES evaluations(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        id TEXT NOT NULL,
+        document TEXT NOT NULL,
+        PRIMARY KEY (evaluation_id, id),
+        UNIQUE (evaluation_id, seq)
+      );`);
     this.db
       .prepare('INSERT OR IGNORE INTO settings VALUES (1, ?)')
       .run(JSON.stringify({ storeTranscripts: true, retentionDays: 30, transcriptPolicy: 1 }));
     this.migrateTranscriptDefault();
+    this.migrateMessages();
+  }
+  /** Idempotent: authorized transcripts embedded in old evaluation documents move to the messages table, once. */
+  private migrateMessages() {
+    const version = Number(this.db.prepare('PRAGMA user_version').get()!.user_version);
+    if (version >= 2) return;
+    this.transaction(() => {
+      for (const row of this.db.prepare('SELECT id, document FROM evaluations').all()) {
+        const e = JSON.parse(String(row.document)) as Evaluation;
+        if (!e.storeTranscript || !Array.isArray(e.messages) || !e.messages.length) continue;
+        this.upsertMessages(String(row.id), e.messages);
+        this.db.prepare('UPDATE evaluations SET document=? WHERE id=?').run(JSON.stringify({ ...e, messages: [] }), String(row.id));
+      }
+      this.db.exec('PRAGMA user_version=2');
+    });
+  }
+  /** Stable order by first insertion; an existing message (same id) is updated in place, never duplicated. */
+  private upsertMessages(evaluationId: string, messages: Message[]) {
+    const next = this.db.prepare('SELECT COALESCE(MAX(seq),0)+1 AS n FROM messages WHERE evaluation_id=?');
+    const insert = this.db.prepare(
+      'INSERT INTO messages (evaluation_id, seq, id, document) VALUES (?,?,?,?) ON CONFLICT(evaluation_id,id) DO UPDATE SET document=excluded.document',
+    );
+    for (const m of messages) insert.run(evaluationId, Number(next.get(evaluationId)!.n), m.id, JSON.stringify(m));
+  }
+  /** Most recent messages in order, plus whether older ones exist. */
+  recentMessages(evaluationId: string, limit = MESSAGE_PAGE): Message[] {
+    return this.db
+      .prepare('SELECT document FROM (SELECT seq, document FROM messages WHERE evaluation_id=? ORDER BY seq DESC LIMIT ?) ORDER BY seq')
+      .all(evaluationId, limit)
+      .map((r) => JSON.parse(String(r.document)) as Message);
+  }
+  messagesBefore(evaluationId: string, beforeId: string, limit = MESSAGE_PAGE): { messages: Message[]; hasMore: boolean } {
+    const at = this.db.prepare('SELECT seq FROM messages WHERE evaluation_id=? AND id=?').get(evaluationId, beforeId);
+    if (!at) return { messages: [], hasMore: false };
+    const rows = this.db
+      .prepare('SELECT seq, document FROM messages WHERE evaluation_id=? AND seq<? ORDER BY seq DESC LIMIT ?')
+      .all(evaluationId, Number(at.seq), limit + 1);
+    const page = rows.slice(0, limit).reverse().map((r) => JSON.parse(String(r.document)) as Message);
+    return { messages: page, hasMore: rows.length > limit };
+  }
+  hasEarlierMessages(evaluationId: string, firstId: string | undefined): boolean {
+    const first = firstId ? this.db.prepare('SELECT seq FROM messages WHERE evaluation_id=? AND id=?').get(evaluationId, firstId) : undefined;
+    const row = first
+      ? this.db.prepare('SELECT 1 AS x FROM messages WHERE evaluation_id=? AND seq<? LIMIT 1').get(evaluationId, Number(first.seq))
+      : undefined;
+    return !!row;
+  }
+  /** A streaming reply cut by a restart is marked, not erased. */
+  interruptStreamingMessages(evaluationId: string) {
+    for (const r of this.db.prepare("SELECT id, document FROM messages WHERE evaluation_id=? AND document LIKE '%\"streaming\"%'").all(evaluationId)) {
+      const m = JSON.parse(String(r.document)) as Message;
+      if (m.status !== 'streaming') continue;
+      m.status = 'interrupted';
+      this.db.prepare('UPDATE messages SET document=? WHERE evaluation_id=? AND id=?').run(JSON.stringify(m), evaluationId, String(r.id));
+    }
+  }
+  private hydrate(e: Evaluation): Evaluation {
+    if (!e.storeTranscript) return e;
+    const recent = this.recentMessages(e.id);
+    return recent.length ? { ...e, messages: recent } : e;
   }
   /** One-time: the legacy initial default (false) becomes true unless an explicit settings change exists. */
   private migrateTranscriptDefault() {
@@ -119,7 +189,7 @@ export class Store {
   evaluation(id: string): Evaluation {
     const row = this.db.prepare('SELECT document FROM evaluations WHERE id=?').get(id);
     if (!row) throw new AppError(404, 'Evaluación no encontrada.');
-    return normalize(JSON.parse(String(row.document)) as Evaluation);
+    return this.hydrate(normalize(JSON.parse(String(row.document)) as Evaluation));
   }
   insertEvaluation(evaluation: Evaluation, actor: string) {
     this.transaction(() => {
@@ -136,13 +206,20 @@ export class Store {
   }
   saveEvaluation(evaluation: Evaluation) {
     // Transcriptions are volatile unless explicitly authorized at session creation.
-    const stored = {
-      ...evaluation,
-      messages: evaluation.storeTranscript ? evaluation.messages : [],
-    };
-    this.db
-      .prepare('UPDATE evaluations SET status=?, document=? WHERE id=?')
-      .run(stored.status, JSON.stringify(stored), stored.id);
+    // The document never embeds messages: they live in their own table and only when authorized.
+    const stored = { ...evaluation, messages: [] };
+    // A savepoint nests inside the caller's transaction and is atomic on its own: no document without its messages.
+    this.db.exec('SAVEPOINT save_evaluation');
+    try {
+      this.db
+        .prepare('UPDATE evaluations SET status=?, document=? WHERE id=?')
+        .run(stored.status, JSON.stringify(stored), stored.id);
+      if (evaluation.storeTranscript) this.upsertMessages(stored.id, evaluation.messages);
+      this.db.exec('RELEASE save_evaluation');
+    } catch (error) {
+      this.db.exec('ROLLBACK TO save_evaluation; RELEASE save_evaluation');
+      throw error;
+    }
   }
   settings(): Settings {
     return JSON.parse(

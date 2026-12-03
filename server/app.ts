@@ -165,6 +165,10 @@ export function createApp(store: Store, options: AppOptions = {}) {
       );
   });
   app.get('/api/evaluations/:id', (req, res) => res.json(sessions.get(req.params.id!)));
+  app.get('/api/evaluations/:id/messages', (req, res) => {
+    const { before } = z.object({ before: z.string().uuid() }).strict().parse(req.query);
+    res.json(sessions.messagesBefore(req.params.id!, before));
+  });
   app.post('/api/evaluations/:id/messages', async (req, res) => {
     const data = z
       .object({ text: z.string().trim().min(1).max(4000) })

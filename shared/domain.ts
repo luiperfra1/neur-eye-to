@@ -89,6 +89,8 @@ export type Evaluation = {
   notes: string;
   storeTranscript: boolean;
   messages: Message[];
+  /** Messages older than the published window: «stored» can be paged in, «discarded» were never persisted (transcripts not authorized). */
+  earlierMessages?: 'stored' | 'discarded' | null;
   promptVersion: string;
   result: ProtocolResult | null;
   revision: number;

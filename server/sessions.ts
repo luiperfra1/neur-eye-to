@@ -8,7 +8,7 @@ import {
   type Message,
   type PlaybackState,
 } from '../shared/domain';
-import { Store } from './database';
+import { MESSAGE_PAGE, Store } from './database';
 import { composePrompt, loadScales, promptVersion } from './prompts';
 import {
   ConversationError,
@@ -39,6 +39,10 @@ type Runtime = {
   /** In-flight control operation; closing waits for it instead of failing with 409. */
   control: Promise<unknown> | null;
   /** Close in progress or failed: the moment is kept so a retry freezes the same date and result. */
+  /** True once the volatile window dropped older messages of an evaluation whose transcript is not kept. */
+  trimmed: boolean;
+  /** A persistence failure was already handled: no further saves until the clinician recovers. */
+  persistFailed: boolean;
   closing: { action: 'complete' | 'cancel' | 'interrupt'; endedAt: string; key: string; frozen: Evaluation['result'] | undefined } | null;
   /** Evaluation revision when the communication setting last changed. */
   settingsRevision: number;
@@ -77,8 +81,6 @@ type Runtime = {
   /** Supportive phrases during long waits: own identity, never an answer window or a repetition. */
   encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; sig: string; speaking: string | null; delivered: string[] };
 };
-// Auxiliary phrases never consume the room a complete walkthrough needs inside the message limit.
-const ENCOURAGEMENT_MESSAGE_CEILING = 150;
 /** The instruction the person actually heard: the adapted variant while communication support is on. */
 function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
   return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
@@ -112,6 +114,7 @@ export class Sessions {
         };
       e.status = 'interrupted';
       for (const m of e.messages) if (m.status === 'streaming') m.status = 'interrupted';
+      store.interruptStreamingMessages(e.id);
       e.assistantState = 'ended';
       e.endedAt = new Date().toISOString();
       e.revision++;
@@ -145,6 +148,13 @@ export class Sessions {
     return structuredClone({
       ...e,
       ...(rebuilt ? { result: rebuilt } : {}),
+      earlierMessages: e.storeTranscript
+        ? this.store.hasEarlierMessages(id, e.messages[0]?.id)
+          ? ('stored' as const)
+          : null
+        : runtime?.trimmed
+          ? ('discarded' as const)
+          : null,
       durationSeconds:
         e.durationSeconds +
         (runtime?.tick ? Math.max(0, Math.floor((Date.now() - runtime.tick) / 1000)) : 0),
@@ -154,12 +164,42 @@ export class Sessions {
     if (runtime.streamTimer) clearTimeout(runtime.streamTimer);
     runtime.streamTimer = null;
     runtime.evaluation.revision++;
-    if (persist)
-      this.store.saveEvaluation({
-        ...runtime.evaluation,
-        durationSeconds: this.get(runtime.evaluation.id).durationSeconds,
-      });
+    if (persist && !runtime.persistFailed) {
+      try {
+        this.store.saveEvaluation({
+          ...runtime.evaluation,
+          durationSeconds: this.get(runtime.evaluation.id).durationSeconds,
+        });
+        this.trimWindow(runtime);
+      } catch {
+        // Never a silent loss or a false «saved»: the session pauses in an error state the clinician can recover.
+        runtime.persistFailed = true;
+        runtime.evaluation.status = 'error';
+        runtime.evaluation.assistantState = 'error';
+        this.closeMedia(runtime, 'error', 'error');
+        void runtime.adapter.pause().catch(() => {});
+        try {
+          this.store.audit('system', 'persistence.error', runtime.evaluation.id);
+        } catch {
+          // The audit store is the one failing: nothing else can be written.
+        }
+      }
+    }
     for (const fn of runtime.subscribers) fn(this.get(runtime.evaluation.id));
+  }
+  /** The published and in-memory window is bounded; persisted history stays in the messages table. */
+  private trimWindow(runtime: Runtime) {
+    const list = runtime.evaluation.messages;
+    while (list.length > MESSAGE_PAGE + 100 && list[0]!.status !== 'streaming') {
+      list.shift();
+      if (!runtime.evaluation.storeTranscript) runtime.trimmed = true;
+    }
+  }
+  /** Older messages by cursor; only what the evaluation was authorized to keep exists. */
+  messagesBefore(id: string, beforeId: string) {
+    const e = this.store.evaluation(id);
+    if (!e.storeTranscript) return { messages: [], hasMore: false, available: false };
+    return { ...this.store.messagesBefore(id, beforeId), available: true };
   }
   private captureTime(runtime: Runtime) {
     runtime.evaluation.durationSeconds = this.get(runtime.evaluation.id).durationSeconds;
@@ -227,6 +267,8 @@ export class Sessions {
       evaluation,
       tick: Date.now(),
       blocked: false,
+      trimmed: false,
+      persistFailed: false,
       closing: null,
       control: null,
       settingsRevision: 0,
@@ -409,8 +451,7 @@ export class Sessions {
         return ok;
       const enc = runtime.encourage;
       const utteranceId = randomUUID();
-      if (!capped || runtime.evaluation.messages.length < ENCOURAGEMENT_MESSAGE_CEILING)
-        runtime.evaluation.messages.push({
+      runtime.evaluation.messages.push({
           id: randomUUID(),
           role: 'assistant',
           text,
@@ -548,8 +589,7 @@ export class Sessions {
           if (isVoiceAdapter(a) && hasProtocolVoice(a) && runtime.mediaCloser)
             runtime.output = runtime.output.then(() => a.interruptOutput().then(() => true, () => false));
         }
-        if (runtime.evaluation.messages.length < 200)
-          runtime.evaluation.messages.push({
+        runtime.evaluation.messages.push({
             id: randomUUID(),
             role: 'assistant',
             text: fx.text,
@@ -984,7 +1024,6 @@ export class Sessions {
     if ((current?.text.length ?? 0) + event.text.length > MAX_MESSAGE_CHARS) return;
     if (current) current.text += event.text;
     else {
-      if (runtime.evaluation.messages.length >= 200) return;
       runtime.evaluation.messages.push({
         id: randomUUID(),
         role: 'assistant',
@@ -1157,9 +1196,6 @@ export class Sessions {
         existing.text = event.text;
         existing.status = 'complete';
       } else {
-        // The limit applies to inserting a message, never to completing one that already exists.
-        if (runtime.evaluation.messages.length >= 200)
-          return this.onEvent(id, { type: 'error', code: 'MESSAGE_LIMIT' });
         runtime.evaluation.messages.push({
           id: randomUUID(),
           role: patient ? 'patient' : 'assistant',
@@ -1192,11 +1228,6 @@ export class Sessions {
       runtime.evaluation.assistantState !== 'listening'
     )
       throw new AppError(409, 'El asistente no está disponible para recibir mensajes.');
-    if (runtime.evaluation.messages.length >= 199)
-      throw new AppError(
-        409,
-        'Se ha alcanzado el límite de la demostración. Finaliza esta sesión antes de continuar.',
-      );
     const turnId = randomUUID();
     const message: Message = {
       id: randomUUID(),
@@ -1279,6 +1310,7 @@ export class Sessions {
         await runtime.adapter.pause();
       } else if (action === 'resume' || action === 'reconnect') {
         await (action === 'reconnect' ? runtime.adapter.reconnect() : runtime.adapter.resume());
+        runtime.persistFailed = false;
         e.status = 'active';
         e.assistantState = 'listening';
         // With voice the walkthrough resumes when the microphone channel is back; text resumes now.

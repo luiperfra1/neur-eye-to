@@ -127,6 +127,24 @@ export function EvaluationDetail({
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [olderSaved, setOlderSaved] = useState<import('../shared/domain').Message[]>([]);
+  const [olderMore, setOlderMore] = useState<boolean | null>(null);
+  async function loadOlderSaved() {
+    const first = olderSaved[0] ?? evaluation?.messages[0];
+    if (!first || busy) return;
+    setBusy(true);
+    try {
+      const page = await api<{ messages: import('../shared/domain').Message[]; hasMore: boolean }>(
+        `/evaluations/${id}/messages?before=${first.id}`,
+      );
+      setOlderSaved((old) => [...page.messages, ...old]);
+      setOlderMore(page.hasMore);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudieron cargar los mensajes anteriores.');
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     let alive = true;
     api<Evaluation>(`/evaluations/${id}`)
@@ -222,8 +240,13 @@ export function EvaluationDetail({
             <h2>Conversación de la sesión</h2>
             {evaluation.storeTranscript ? (
               <div className="saved-messages">
+                {evaluation.earlierMessages === 'stored' && olderMore !== false ? (
+                  <button className="text-link" disabled={busy} onClick={() => void loadOlderSaved()}>
+                    Cargar mensajes anteriores
+                  </button>
+                ) : null}
                 {evaluation.messages.length ? (
-                  evaluation.messages.map((m) => (
+                  [...olderSaved, ...evaluation.messages].map((m) => (
                     <div className={`saved-message ${m.role}`} key={m.id}>
                       <strong>{m.role === 'assistant' ? 'Asistente simulado' : 'Paciente'}</strong>
                       <p>{m.text}</p>
@@ -317,6 +340,8 @@ export function ActiveEvaluation({
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [earlier, setEarlier] = useState<import('../shared/domain').Message[]>([]);
+  const [earlierMore, setEarlierMore] = useState<boolean | null>(null);
   const [confirmation, setConfirmation] = useState<'complete' | 'cancel' | 'interrupt' | null>(
     null,
   );
@@ -392,6 +417,22 @@ export function ActiveEvaluation({
     observer.observe(container);
     return () => observer.disconnect();
   }, [evaluation?.id]);
+  async function loadEarlier() {
+    const first = earlier[0] ?? evaluation?.messages[0];
+    if (!first || busy) return;
+    setBusy(true);
+    try {
+      const page = await api<{ messages: import('../shared/domain').Message[]; hasMore: boolean }>(
+        `/evaluations/${id}/messages?before=${first.id}`,
+      );
+      setEarlier((old) => [...page.messages, ...old]);
+      setEarlierMore(page.hasMore);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudieron cargar los mensajes anteriores.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function control(action: string) {
     voice.stopLocal();
     setBusy(true);
@@ -534,8 +575,19 @@ export function ActiveEvaluation({
             aria-label="Conversación de la sesión"
             role="log"
             aria-live="polite"
+            aria-relevant="additions"
           >
-            {evaluation.messages.map((m) => (
+            {evaluation.earlierMessages === 'stored' && earlierMore !== false ? (
+              <button className="text-link" disabled={busy} onClick={() => void loadEarlier()}>
+                Cargar mensajes anteriores
+              </button>
+            ) : null}
+            {evaluation.earlierMessages === 'discarded' ? (
+              <p className="muted">
+                Los mensajes anteriores ya no están disponibles: esta evaluación no conserva la transcripción y solo mantiene una ventana temporal.
+              </p>
+            ) : null}
+            {[...earlier, ...evaluation.messages].map((m) => (
               <div key={m.id} className={`message ${m.role}`}>
                 <span className="message-avatar">
                   {m.role === 'assistant' ? (
