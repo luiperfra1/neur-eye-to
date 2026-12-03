@@ -103,8 +103,11 @@ export function confirmsTask(node: ProtocolNode, text: string): boolean {
  * Free-word questions have a branch for «another word or unintelligible»: any short reply that is not a question
  * is that answer. It is a record of what was said, never right or wrong.
  */
+/** Thanks, requests for help, acknowledgements and comments are not a substantive answer (a real «no sé» still is). */
+const NON_ANSWER = /^(?:(?:vale|ok|bien|si|claro|perdon|disculpe|gracias|muchas gracias|de acuerdo|muy bien)\b[ ,.]*)+$|\b(?:gracias|ayuda(?:me|rme)?|ayudeme|no (?:te |le )?(?:he )?(?:oido|entendido|entiendo)|que (?:tengo|debo|quiere que)|espere|un momento)\b/;
 export function otherWordAnswer(focus: ProtocolNode, text: string): Proposal | null {
   if (focus.type !== 'question' || /[?¿]/.test(text) || TIME_REQUEST.test(norm(text))) return null;
+  if (NON_ANSWER.test(norm(text))) return null;
   const other = focus.branches.find((b) => b.trigger === 'answer' && b.match === 'unknown' && b.evidence !== 'vision');
   const t = norm(text);
   const words = t.split(' ').filter(Boolean);

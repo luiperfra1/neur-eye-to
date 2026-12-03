@@ -1,6 +1,7 @@
 import type { InteractionProfile } from '../../shared/protocol';
+import { SUPPORT_CATALOG_VERSION } from './support-catalog';
 
-export const PROFILE_VERSION = 'urjc-interaction-adapted-3';
+export const PROFILE_VERSION = 'urjc-interaction-adapted-4';
 
 /** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
 export const ADAPTED_PROFILE: InteractionProfile = {
@@ -20,6 +21,7 @@ export const ADAPTED_PROFILE: InteractionProfile = {
   classifyBudgetMs: 3000,
   assistBudgetMs: 2000,
   timeGrantMs: 30_000,
+  supportCatalogVersion: SUPPORT_CATALOG_VERSION,
 };
 /** The windows of the Word source: three automatic prompts after 10 s of silence. Reference only. */
 export const SOURCE_PROFILE: InteractionProfile = {
@@ -50,6 +52,7 @@ export function readInteractionProfile(env: NodeJS.ProcessEnv = process.env): In
   const d = ADAPTED_PROFILE;
   const profile: InteractionProfile = {
     version: d.version,
+    supportCatalogVersion: d.supportCatalogVersion,
     turnGraceMs: int(env, 'PROTOCOL_USER_TURN_GRACE_MS', d.turnGraceMs, 0, 30_000),
     reminderMs: int(env, 'PROTOCOL_RESPONSE_REMINDER_MS', d.reminderMs, 1000, 600_000),
     attentionMs: int(env, 'PROTOCOL_RESPONSE_ATTENTION_MS', d.attentionMs, 1000, 1_200_000),

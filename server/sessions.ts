@@ -28,6 +28,7 @@ import { buildProtocolResult } from './protocol/result';
 import { interactionSettingsSchema, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
 import { historicalState } from './protocol/public';
+import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
 import { classifyAnswer, otherWordAnswer, type Proposal } from './protocol/classifier';
 
 type Runtime = {
@@ -74,14 +75,8 @@ type Runtime = {
   lastWasReply: boolean;
   settingsRequests: Map<string, { hash: string; enabled: boolean }>;
   /** Supportive phrases during long waits: own identity, never an answer window or a repetition. */
-  encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; sig: string; speaking: string | null };
+  encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; sig: string; speaking: string | null; delivered: string[] };
 };
-const ENCOURAGEMENT = [
-  'Tómese el tiempo que necesite. Estoy aquí con usted.',
-  'Puede continuar a su ritmo.',
-  'Vamos poco a poco.',
-  'Seguimos con calma.',
-];
 // Auxiliary phrases never consume the room a complete walkthrough needs inside the message limit.
 const ENCOURAGEMENT_MESSAGE_CEILING = 150;
 /** The instruction the person actually heard: the adapted variant while communication support is on. */
@@ -226,7 +221,7 @@ export class Sessions {
       closing: null,
       control: null,
       settingsRevision: 0,
-      encourage: { timer: null, key: '', count: 0, total: 0, sig: '', speaking: null },
+      encourage: { timer: null, key: '', count: 0, total: 0, sig: '', speaking: null, delivered: [] },
       subscribers: new Set(),
       disconnectTimer: null,
       activeTurnId: null,
@@ -310,7 +305,7 @@ export class Sessions {
     if (e.assistantState === 'error' || e.assistantState === 'disconnected' || e.playbackState === 'playing') return false;
     const s = c.state;
     if (!['waiting_answer', 'waiting_observation', 'waiting_motor_and_dialogue'].includes(s.status)) return false;
-    if (s.attention && !['waiting_response', 'prolonged_wait'].includes(s.attention)) return false;
+    if (s.attention && !['waiting_response', 'prolonged_wait', 'unclear_answer', 'navigation_request'].includes(s.attention)) return false;
     if (s.pendingUtterances.length || s.window?.held || this.openTurns(runtime)) return false;
     // A question with its own silence timer is followed up by the repetition, never by a competing phrase.
     if (s.window && s.interaction.profile.autoReprompt && c.loaded.node(c.focusNodeId()).type !== 'motor') return false;
@@ -326,6 +321,7 @@ export class Sessions {
     if (key !== enc.key) {
       enc.key = key;
       enc.count = 0;
+      enc.delivered = [];
     }
     const sig = `${key}|${c.state.status}|${c.state.window?.utteranceId}|${c.state.window?.held}|${c.state.pendingUtterances.length}|${this.openTurns(runtime)}|${runtime.evaluation.status}`;
     if (!afterSpoken && enc.timer && enc.sig === sig) return;
@@ -339,6 +335,23 @@ export class Sessions {
       void this.encourageNow(runtime, key);
     });
   }
+  /** A phrase from the versioned catalog; the reason and catalog id (never free text) are audited. */
+  private speakCatalog(runtime: Runtime, reason: SupportReason, capped = false, opts: { guard?: () => boolean; done?: () => void } = {}) {
+    const c = runtime.protocol;
+    if (!c) return Promise.resolve();
+    const pick = selectSupport({ loaded: c.loaded, nodeId: c.focusNodeId(), reason, delivered: runtime.encourage.delivered });
+    const inner = opts.guard;
+    return this.speakSupport(runtime, pick.text, capped, {
+      ...opts,
+      guard: inner,
+      done: () => {
+        // Only a phrase that was really emitted consumes the catalog; a discarded one is retried from the same place.
+        if (!runtime.encourage.delivered.includes(pick.id)) runtime.encourage.delivered.push(pick.id);
+        this.store.audit('system', `protocol.support.${pick.reason}.${pick.id}.${SUPPORT_CATALOG_VERSION}`, runtime.evaluation.id);
+        opts.done?.();
+      },
+    });
+  }
   /** «Ya está» on a step only the clinician or vision can complete: it is acknowledged, never left unanswered. */
   private claimedWithoutConfirmation(
     runtime: Runtime,
@@ -346,7 +359,8 @@ export class Sessions {
     target: { visitId: string; taskEpoch: number; interactionEpoch: number; communicationRevision: number },
   ) {
     const out = controller.dispatch({ type: 'patient.completion_claimed' }, target);
-    void this.speakSupport(runtime, 'De acuerdo, gracias. Un momento, por favor, mientras lo comprobamos.');
+    // Nothing is acknowledged unless the engine accepted it; the phrase promises no automatic check.
+    if (out.outcome === 'applied') void this.speakCatalog(runtime, 'completion_needs_observation', false, { guard: this.guard(runtime, controller, target) });
     return out;
   }
   private async encourageNow(runtime: Runtime, key: string) {
@@ -356,9 +370,10 @@ export class Sessions {
     if (!c || runtime.encourage.key !== key || !this.mayEncourage(runtime)) return;
     if (!isVoiceAdapter(adapter) || !hasProtocolVoice(adapter)) return;
     const enc = runtime.encourage;
-    const text = ENCOURAGEMENT[enc.total++ % ENCOURAGEMENT.length]!;
+    enc.total++;
     enc.count++;
-    await this.speakSupport(runtime, text, true);
+    const motor = c.loaded.node(c.focusNodeId()).type === 'motor';
+    await this.speakCatalog(runtime, motor ? 'motor_wait' : 'answer_wait', true);
   }
   /**
    * Speaks a phrase outside the walkthrough through the shared output chain. It changes no evaluation state, yields
@@ -485,7 +500,7 @@ export class Sessions {
       const done = () => this.resumeWaiting(runtime, controller, ref);
       // With communication support nothing may ask the person to speak or confirm: only a neutral phrase.
       if (controller.state.interaction.communicationSupport)
-        return void this.speakSupport(runtime, 'Seguimos con esta tarea, con calma. La terapeuta está atenta por si necesita ayuda.', false, { guard: fresh, done });
+        return void this.speakCatalog(runtime, 'technical_recovery', false, { guard: fresh, done });
       if (!reply || !controller.state.window) {
         // Local fallback: the assistant re-asks without counting a repetition the person never requested.
         runtime.unpresented = null;
@@ -718,7 +733,7 @@ export class Sessions {
           {
             const ok = this.guard(runtime, controller, target);
             // The extra wait is counted from the delivery of the acknowledgement, not from its request.
-            void this.speakSupport(runtime, 'Claro, tómese el tiempo que necesite.', false, {
+            void this.speakCatalog(runtime, 'time_grant', false, {
               guard: ok,
               done: () => {
                 if (ok()) this.resumeWaiting(runtime, controller, target, controller.state.interaction.profile.timeGrantMs);
@@ -727,8 +742,12 @@ export class Sessions {
           }
           return;
         case 'control_attempt':
-          void this.speakSupport(runtime, 'Seguimos con esta tarea; la terapeuta puede ayudarnos si hace falta.');
-          return controller.dispatch({ type: 'patient.control_attempt' }, target);
+          {
+            const out = controller.dispatch({ type: 'patient.control_attempt' }, target);
+            // The reply exists only for an applicable event, and it navigates nothing.
+            if (out.outcome === 'applied') void this.speakCatalog(runtime, 'completion_ack', false, { guard: this.guard(runtime, controller, target) });
+            return out;
+          }
         case 'withdrawal':
           return controller.dispatch({ type: 'patient.withdrawal' }, target);
         default: {

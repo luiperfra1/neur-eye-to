@@ -170,6 +170,8 @@ export type LogEntry = {
 /** Technical timing profile of the interaction. It adapts the Word windows and is recorded with the execution. */
 export type InteractionProfile = {
   version: string;
+  /** Version of the supportive-phrase catalog in force when the evaluation started; absent in older checkpoints. */
+  supportCatalogVersion?: string;
   turnGraceMs: number;
   reminderMs: number;
   attentionMs: number;
