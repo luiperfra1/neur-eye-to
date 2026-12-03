@@ -76,21 +76,8 @@ export function ProtocolTaskPanel({
   /** Nothing advances on its own: a marked outcome is recorded when «Siguiente tarea» is pressed, and that same press moves on. */
   async function next() {
     const mine = picked?.visitId === execution.visitId ? picked.code : null;
-    if (!mine) return act('next');
-    setBusy(true);
-    onError('');
-    try {
-      let r = await post('simulate-outcome', execution, mine);
-      setState(r);
-      if (r.execution.visitId === execution.visitId && r.canNext) {
-        r = await post('next', r.execution);
-        setState(r);
-      }
-    } catch (e) {
-      onError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    // One request: the server records the selected outcome and advances atomically, idempotently and against the same revision.
+    return act('next', mine ?? undefined);
   }
   async function setSupport(enabled: boolean) {
     setBusy(true);

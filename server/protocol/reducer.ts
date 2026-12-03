@@ -785,7 +785,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
     case 'observation':
       return observation(L, m, event, live, reject);
     case 'therapist.next':
-      return next(L, m, reject);
+      return next(L, m, reject, event.keepOutput === true);
     case 'therapist.previous': {
       if (s.stopped) return reject('stopped');
       if (s.status === 'ready') return reject('not_started');
@@ -829,7 +829,7 @@ function observation(
   return m.takeBranch(node, b, event.source);
 }
 
-function next(L: LoadedDefinition, m: Machine, reject: (r: string) => never) {
+function next(L: LoadedDefinition, m: Machine, reject: (r: string) => never, keepOutput = false) {
   const s = m.s;
   if (s.status === 'ready') return reject('not_started');
   if (s.stopped) return reject('stopped');
@@ -839,7 +839,7 @@ function next(L: LoadedDefinition, m: Machine, reject: (r: string) => never) {
   if (node.type === 'motor') {
     if (s.motorStatus !== 'waiting') return reject('motor_already_completed');
     // An active dialogue question keeps playing and keeps its timers: only the join waits for it.
-    if (s.dialogueStatus !== 'active') m.cancelOutput();
+    if (s.dialogueStatus !== 'active' && !keepOutput) m.cancelOutput();
     return m.takeBranch(node, node.branches[0]!, 'manual_simulation');
   }
   // A pending main question: therapist navigation, never a fabricated answer.

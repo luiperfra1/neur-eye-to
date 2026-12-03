@@ -324,7 +324,8 @@ export type ProtocolEvent =
       observedAt?: string;
     }
   | { type: 'timer.elapsed'; promptId: string; utteranceId: string; kind?: 'silence' | 'reminder' | 'attention' }
-  | { type: 'therapist.next' }
+  /** `keepOutput`: a reply derived from the outcome applied in the same operation must finish before the next step. */
+  | { type: 'therapist.next'; keepOutput?: boolean }
   | { type: 'therapist.previous' }
   | { type: 'therapist.repeat' }
   | { type: 'session.suspended'; reason: string }

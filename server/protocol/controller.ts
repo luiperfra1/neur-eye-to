@@ -36,6 +36,8 @@ export class ProtocolController {
   private timers: TimerHandle[] = [];
   private requests = new Map<string, { hash: string; response: ProtocolPublicState }>();
   private busy = false;
+  /** While > 0 the state is applied without publishing, so a compound command exposes only its final state. */
+  private deferred = 0;
   private backlog: Array<{ event: ProtocolEvent; target?: Target }> = [];
   constructor(
     readonly loaded: LoadedDefinition,
@@ -79,7 +81,7 @@ export class ProtocolController {
     if (result.outcome !== 'applied') return result;
     this.state = result.state;
     for (const fx of result.effects) this.run(fx);
-    this.hooks.changed(this.state);
+    if (!this.deferred) this.hooks.changed(this.state);
     return result;
   }
   private run(fx: Effect) {
@@ -146,6 +148,47 @@ export class ProtocolController {
     if (this.requests.size > REQUEST_MEMORY) this.requests.delete(this.requests.keys().next().value!);
     return response;
   }
+  /**
+   * «Record the selected outcome and advance» as one operation: both steps are validated on candidate copies first, so
+   * a failing second step leaves nothing half applied, and the result is published once.
+   */
+  private nextWithOutcome(body: ReturnType<typeof protocolControlSchema.parse>, hash: string): ProtocolPublicState {
+    const s = this.state;
+    const target = { visitId: s.visitId, taskEpoch: s.taskEpoch };
+    const observation: ProtocolEvent = {
+      type: 'observation',
+      eventId: body.requestId,
+      kind: body.code === 'task_completed' || body.code === 'task_not_completed' ? body.code : 'observation',
+      code: body.code!,
+      source: 'manual_simulation',
+    };
+    const trial = (state: ProtocolExecution, event: ProtocolEvent, t?: Target) =>
+      reduce(this.loaded, structuredClone(state), event, this.ctx(), t);
+    const first = trial(s, observation, target);
+    if (first.outcome !== 'applied')
+      throw new AppError(409, 'El resultado seleccionado no es válido en este momento.', { protocol: this.view(), reason: first.reason });
+    // A branch that already changed the visit has done the advancing; an open node means the button completes it.
+    const follow = first.state.visitId === s.visitId && first.state.motorStatus === 'waiting' && first.state.status !== 'finished';
+    const speaks = first.effects.some((e) => e.type === 'speak');
+    const nextEvent: ProtocolEvent = { type: 'therapist.next', ...(speaks ? { keepOutput: true } : {}) };
+    if (follow) {
+      const second = trial(first.state, nextEvent, { visitId: first.state.visitId, taskEpoch: first.state.taskEpoch });
+      if (second.outcome !== 'applied')
+        throw new AppError(409, 'No se puede avanzar con ese resultado; no se ha aplicado nada.', { protocol: this.view(), reason: second.reason });
+    }
+    this.deferred++;
+    try {
+      this.dispatch(observation, target);
+      if (follow) this.dispatch(nextEvent, { visitId: this.state.visitId, taskEpoch: this.state.taskEpoch });
+    } finally {
+      this.deferred--;
+    }
+    this.hooks.changed(this.state);
+    const response = this.view();
+    this.requests.set(body.requestId, { hash, response });
+    if (this.requests.size > REQUEST_MEMORY) this.requests.delete(this.requests.keys().next().value!);
+    return response;
+  }
   /** Therapist control with optimistic concurrency and idempotent retries. */
   control(raw: unknown): ProtocolPublicState {
     const body = protocolControlSchema.parse(raw);
@@ -162,9 +205,13 @@ export class ProtocolController {
     const dual = this.loaded.dual(node.id);
     let event: ProtocolEvent;
     switch (body.action) {
-      case 'next':
-        event = { type: 'therapist.next' };
-        break;
+      case 'next': {
+        if (!body.code) {
+          event = { type: 'therapist.next' };
+          break;
+        }
+        return this.nextWithOutcome(body, hash);
+      }
       case 'previous':
         event = { type: 'therapist.previous' };
         break;
