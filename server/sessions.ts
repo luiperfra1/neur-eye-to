@@ -32,7 +32,7 @@ import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
 import { ambiguousNumber, candidateFormat, classifyAnswer, hasOtherAct, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
-import { asksWellbeing, dayAck, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
+import { asksWellbeing, dayAck, norm, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -104,6 +104,8 @@ type Runtime = {
 };
 type DeliveryState = 'queued' | 'accepted' | 'playing' | 'sent' | 'delivered' | 'interrupted' | 'failed';
 type Delivery = { kind: 'protocol' | 'support'; state: DeliveryState; chars: number; timer: { cancel(): void } | null };
+/** Questions about seeing or noticing something: the assistant has no confirmed vision to answer them. */
+const PERCEPTION = /\b(ve|ves|ha visto|observa|se fija|fijado|mira)\b/;
 const SETTLED: DeliveryState[] = ['delivered', 'interrupted', 'failed'];
 /** The instruction the person actually heard: the adapted variant while communication support is on. */
 function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
@@ -754,6 +756,15 @@ export class Sessions {
     };
     held.go();
   }
+  /** A new intervention retires the old reply: its continuation is closed explicitly, never left competing. */
+  private dropHeld(runtime: Runtime, cause: string) {
+    const h = runtime.heldReply;
+    const c = runtime.protocol;
+    if (!h || !c) return;
+    if (h.open()) c.dispatch({ type: 'continuation.settled', id: h.id, state: 'dropped', cause });
+    this.store.audit('system', `protocol.held.${cause}`, runtime.evaluation.id);
+    h.end();
+  }
   /** Whether a held reply is still open (and drops the record when it no longer is). */
   private heldOpen(runtime: Runtime) {
     const h = runtime.heldReply;
@@ -874,9 +885,15 @@ export class Sessions {
     skipModel = false,
   ) {
     const focusId = controller.focusNodeId();
-    const fresh = this.guard(runtime, controller, ref);
+    // The candidate outlives the person speaking again: only a real change of context discards it.
+    const fresh = this.guard(runtime, controller, ref, false);
     const adapter = runtime.adapter;
     const profile = controller.state.interaction.profile;
+    const instruction = effectiveUtterance(controller, controller.loaded.node(focusId));
+    const elliptical = answer.lateral === 'elliptical';
+    // No reliable visual capability exists: about something the person was asked to look at, the truthful reply is local.
+    const perceptual = elliptical && PERCEPTION.test(norm(instruction));
+    if (elliptical) act = 'elliptical';
     // The same pure format check as everywhere else, before anything is held or acknowledged.
     if (controller.state.interaction.profile.dialoguePolicyVersion !== undefined && candidateFormat(controller.loaded.node(focusId), answer) === 'invalid_format')
       return void controller.dispatch({ type: 'patient.invalid_answer', promptId: focusId, reason: 'invalid_format', inputTurnId: transcriptId }, { ...ref });
@@ -891,7 +908,9 @@ export class Sessions {
         { ...ref },
       );
     // Nothing is promised: where the model has nothing to say, a short fallback never invents data or policies.
-    const fallback = act === 'greeting' || act === 'courtesy' ? socialLead({ kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName) : 'Disculpe, ahora no puedo atender eso.';
+    const fallback = perceptual
+      ? 'Yo no puedo comprobarlo desde aquí.'
+      : act === 'greeting' || act === 'courtesy' ? socialLead({ kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName) : 'Disculpe, ahora no puedo atender eso.';
     controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
     let settled = false;
     let budget: { cancel(): void } | null = null;
@@ -907,14 +926,15 @@ export class Sessions {
       this.store.audit('system', reply ? 'protocol.aside.answered' : 'protocol.aside.fallback', runtime.evaluation.id);
       this.continueAfter(runtime, controller, ref, transcriptId, candidate, reply ?? fallback, give);
     };
-    if (skipModel || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return queueMicrotask(() => finish(null));
+    if (perceptual) this.store.audit('system', 'protocol.elliptical.local_reply', runtime.evaluation.id);
+    if (skipModel || perceptual || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return queueMicrotask(() => finish(null));
     budget = this.clock.after(profile.assistBudgetMs ?? 2000, () => finish(null));
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
         visitId: ref.visitId,
         taskEpoch: ref.taskEpoch,
-        instruction: effectiveUtterance(controller, controller.loaded.node(focusId)),
+        instruction,
         text,
         aside: true,
       })
@@ -961,7 +981,8 @@ export class Sessions {
         runtime.output = runtime.output.then(async (ok) => {
           // An instruction queued before a cut, a pause or a step change must never be spoken afterwards.
           const live = runtime.protocol?.state;
-          if (!live || !live.pendingUtterances.includes(fx.utteranceId) || !runtime.mediaCloser) {
+          const own = runtime.deliveries.get(fx.utteranceId);
+          if (!live || !live.pendingUtterances.includes(fx.utteranceId) || !runtime.mediaCloser || (own && own.state !== 'queued')) {
             runtime.audioPending.delete(fx.utteranceId);
             return ok;
           }
@@ -1195,6 +1216,19 @@ export class Sessions {
     };
     const first = classifyAnswer(focus, text, confirmable, controller.state.assistantName);
     const adapter = runtime.adapter;
+    // A reply with a candidate is still pending: the new turn resolves it explicitly, never leaving two competing.
+    const pending = controller.state.continuation;
+    if (this.heldOpen(runtime) && pending && !['applied', 'superseded'].includes(pending.state)) {
+      const carry = pending.candidate;
+      if (first.intent === 'answer' || first.intent === 'withdrawal' || first.intent === 'control_attempt' || first.intent === 'repeat_requested' || first.intent === 'time_requested' || first.intent === 'completion_claimed')
+        // A new answer (or a control) replaces the candidate on purpose; the explicit cause is audited.
+        this.dropHeld(runtime, first.intent === 'answer' ? 'replaced' : 'new_intervention');
+      else {
+        // A remark with no new answer: the candidate is kept and the new intervention is attended first.
+        this.dropHeld(runtime, 'carried');
+        return void this.answerWithAside(runtime, controller, ref, transcriptId, { intent: 'answer', ...carry }, text, 'question');
+      }
+    }
     // The model only proposes, and only among the verbal alternatives of this node.
     const allowed = Object.fromEntries(
       focus.branches
@@ -1214,7 +1248,8 @@ export class Sessions {
     const voiced = hasProtocolVoice(adapter) && Object.keys(allowed).length > 0;
     if (held && !voiced) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, 'question', true);
     if (!held && (first.intent !== 'unclear' || !voiced)) return void apply(first);
-    const fresh = this.guard(runtime, controller, ref);
+    // With a candidate in hand, the person speaking again does not discard it; a real context change does.
+    const fresh = this.guard(runtime, controller, ref, !held);
     // The model may use what is expected to judge a sound-alike, since the transcription can be wrong.
     const words = focus.branches.flatMap((b) => (b.match?.startsWith('word:') ? [b.match.slice(5)] : []));
     const expected =
@@ -1538,12 +1573,16 @@ export class Sessions {
     }
     runtime.audioPending.clear();
     const notify: Array<(r: SupportResult) => void> = [];
+    const orphaned: string[] = [];
     for (const [id, d] of runtime.deliveries) {
       if (SETTLED.includes(d.state)) continue;
       d.timer?.cancel();
       d.timer = null;
       d.state = 'interrupted';
-      if (d.kind !== 'support') continue;
+      if (d.kind !== 'support') {
+        orphaned.push(id);
+        continue;
+      }
       if (runtime.encourage.speaking === id) runtime.encourage.speaking = null;
       const settled = runtime.supportDone.get(id);
       if (!settled) continue;
@@ -1552,6 +1591,16 @@ export class Sessions {
     }
     // Each waiter hears its single outcome, but after the caller has invalidated its context and outside this walk.
     if (notify.length) queueMicrotask(() => notify.forEach((fn) => fn({ kind: 'interrupted', floor: false })));
+    // The engine hears once about each cut protocol utterance (the registry already closed it, so a late event is a duplicate).
+    // A caller that suspended or navigated has already cleared it: the engine rejects it as unknown, which is harmless.
+    if (orphaned.length)
+      queueMicrotask(() => {
+        for (const id of orphaned) {
+          if (!runtime.protocol?.state.pendingUtterances.includes(id)) continue;
+          this.store.audit('system', 'protocol.delivery_cut_reconciled', runtime.evaluation.id);
+          runtime.protocol.dispatch({ type: 'presentation.interrupted', utteranceId: id });
+        }
+      });
     return changed;
   }
   private assistantMessage(runtime: Runtime, turnId: string) {
