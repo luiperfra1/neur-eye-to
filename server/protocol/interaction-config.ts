@@ -8,7 +8,7 @@ export const PROFILE_VERSION = 'urjc-interaction-adapted-7';
 /** Technical starting point for testing the interaction; these are not clinically validated thresholds. */
 export const ADAPTED_PROFILE: InteractionProfile = {
   version: PROFILE_VERSION,
-  turnGraceMs: 2500,
+  turnGraceMs: 1000,
   reminderMs: 30_000,
   attentionMs: 60_000,
   interquestionPauseMs: 1200,

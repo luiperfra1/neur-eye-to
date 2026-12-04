@@ -26,7 +26,7 @@ class Settings:
     token: str
     llm_base_url: str = "http://127.0.0.1:11434/v1"
     llm_model: str = "qwen3.5:9b"
-    llm_max_tokens: int = 220
+    llm_max_tokens: int = 280
     whisper_device: str = "cuda"
     whisper_model: str = "large-v3"
     whisper_compute_type: str = "float16"
@@ -39,7 +39,7 @@ class Settings:
     vad_start_secs: float = 0.2
     vad_stop_secs: float = 1.4
     vad_min_volume: float = 0.35
-    user_turn_grace_secs: float = 2.5
+    user_turn_grace_secs: float = 1.0
     max_context_messages: int = 40
     tts_cancel_timeout_secs: float = 2.5
     cancel_timeout_secs: float = 4.0  # total budget of a control; Node waits 5 s
@@ -93,7 +93,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         token=token,
         llm_base_url=env.get("LLM_BASE_URL", Settings.llm_base_url),
         llm_model=env.get("LLM_MODEL", Settings.llm_model),
-        llm_max_tokens=_int(env, "LLM_MAX_TOKENS", 220, 16, 2048),
+        llm_max_tokens=_int(env, "LLM_MAX_TOKENS", Settings.llm_max_tokens, 16, 2048),
         whisper_device=device,
         whisper_model=env.get("WHISPER_MODEL", Settings.whisper_model),
         whisper_compute_type=compute,

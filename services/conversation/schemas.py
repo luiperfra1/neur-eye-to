@@ -70,6 +70,11 @@ class SpeakUtterance(Strict):
     text: str = Field(min_length=1, max_length=1200)
 
 
+class HistoryTurn(Strict):
+    role: Literal["assistant", "patient"]
+    text: str = Field(min_length=1, max_length=800)
+
+
 class ClassifyAnswer(Strict):
     requestId: str = Field(pattern=OPAQUE_ID)
     generation: int = Field(ge=0, le=1_000_000)
@@ -82,6 +87,14 @@ class ClassifyAnswer(Strict):
     allowedAnswers: dict[str, str] = Field(max_length=16)
     facts: dict[str, str] = Field(default_factory=dict, max_length=6)
     text: str = Field(min_length=1, max_length=2000)
+    # Unified natural mode (`strictMode: false`): classify AND propose a natural spoken reply in one LLM call.
+    natural: bool = False
+    assistantName: str | None = Field(default=None, max_length=80)
+    protocolTitle: str | None = Field(default=None, max_length=200)
+    stepTitle: str | None = Field(default=None, max_length=200)
+    stepType: Literal["motor", "question", "pain"] | None = None
+    memoryQuestion: bool = False
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=8)
 
 
 class BridgeRequest(Strict):
@@ -93,11 +106,6 @@ class BridgeRequest(Strict):
     previousQuestion: str | None = Field(default=None, max_length=1200)
     patientAnswer: str | None = Field(default=None, max_length=1000)
     memoryQuestion: bool = False
-
-
-class HistoryTurn(Strict):
-    role: Literal["assistant", "patient"]
-    text: str = Field(min_length=1, max_length=800)
 
 
 class AssistRequest(Strict):

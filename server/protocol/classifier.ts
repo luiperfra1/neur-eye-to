@@ -9,6 +9,8 @@ export type Proposal =
       facts?: AnswerFacts;
       /** What else the turn contained: a courtesy question to the assistant, or a day given tentatively. */
       lateral?: 'social' | 'tentative_day' | 'confirmation' | 'elliptical';
+      /** True when matched only via a catch-all branch (`other`/`any`/`no_or_other` without explicit «no»); in conversational mode the LLM verifies coherence. */
+      genericBranch?: boolean;
     }
   | { intent: 'repeat_requested' | 'social' | 'hint_request' | 'time_requested' | 'completion_claimed' | 'control_attempt' | 'withdrawal' | 'unclear' };
 
@@ -180,14 +182,28 @@ export function ambiguousNumber(focus: ProtocolNode, text: string): boolean {
   return numbers.length > 1 || (numbers.length === 1 && numberNegated(norm(text)));
 }
 
+/** Obvious Whisper subtitle hallucinations or extreme repetition loops that must never be accepted as protocol answers. */
+const WHISPER_ARTIFACT =
+  /\b(gracias por ver(?: el video)?|subtitulos(?: realizados)? por|amara org|suscribete|no olvides suscribirte|dale a like)\b/;
+const WORD_LOOP = /\b(\w{2,})(?:\s+\1){2,}\b/;
+export function isLikelyUnreadable(text: string): boolean {
+  const t = norm(text);
+  if (!t) return true;
+  if (WHISPER_ARTIFACT.test(t) || WORD_LOOP.test(t)) return true;
+  if (/^(?:(?:ah+|eh+|oh+|uh+|oleo|wow|yay)\s*)+$/.test(t)) return true;
+  return false;
+}
+
 export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: ProtocolNode, assistantName?: string): Proposal {
   const t = norm(text);
   if (!t) return { intent: 'unclear' };
   if (WITHDRAWAL.test(t)) return { intent: 'withdrawal' };
+  if (isLikelyUnreadable(text)) return { intent: 'unclear' };
   if (confirmable && confirmsTask(confirmable, text)) return { intent: 'completion_claimed' };
   // «¿Era del cero al cinco? Entonces, cuatro»: the clarification is part of the turn, the answer is still 4.
   const answeredAround = focus.type === 'pain' && numbersIn(text.replace(RANGE_MENTION, ' ')).length === 1;
-  if (REPEAT.test(t) && !answeredAround) return { intent: 'repeat_requested' };
+  // Restrict deterministic repeat matching to concise requests (<= 14 words) so garbled long monologues do not trigger R5.
+  if (REPEAT.test(t) && !answeredAround && t.split(' ').length <= 14) return { intent: 'repeat_requested' };
   if (TIME_REQUEST.test(t)) return { intent: 'time_requested' };
   if (CONTROL.test(t)) return { intent: 'control_attempt' };
   if (focus.type !== 'motor') {
@@ -264,11 +280,13 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
   const top = hits.filter((b) => rank(b.match!) === best);
   if (top.length !== 1) return { intent: 'unclear' };
   // A generic branch (other/any) proves no semantic answer: a question put to the assistant is interpreted first.
+  const generic = ['other', 'any'].includes(top[0]!.match!) || (top[0]!.match === 'no_or_other' && !no);
   if (['no_or_other', 'other', 'any'].includes(top[0]!.match!) && asksSomething(text)) return { intent: 'unclear' };
   const facts: AnswerFacts = { ...(days.length === 1 ? { day: days[0]! } : {}), ...(moodOf(t) ? { mood: moodOf(t)! } : {}) };
   return {
     intent: 'answer',
     answerCode: top[0]!.id,
+    ...(generic ? { genericBranch: true as const } : {}),
     ...(days.length === 1 && isTentative(text) ? { lateral: 'tentative_day' as const } : {}),
     ...(n !== undefined && !numberAmbiguous ? { numericValue: n } : {}),
     ...(Object.keys(facts).length ? { facts } : {}),

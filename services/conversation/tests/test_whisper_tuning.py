@@ -77,6 +77,8 @@ def test_accept_segment_keeps_soft_dysarthric_speech_and_drops_silence_hallucina
     assert accept_segment("mmm...", no_speech_prob=0.72, avg_logprob=-1.3) is None
     # Repetition hallucination loop is dropped:
     assert accept_segment("sí sí sí sí sí sí sí sí", no_speech_prob=0.1, compression_ratio=2.8) is None
-    # Known YouTube/subtitle silence artifacts are dropped when no_speech_prob >= 0.45:
-    assert accept_segment("Gracias por ver el vídeo.", no_speech_prob=0.52, avg_logprob=-0.7) is None
+    # Known YouTube/subtitle silence artifacts and exclamation loops are dropped even at low no_speech_prob:
+    assert accept_segment("Gracias por ver el vídeo.", no_speech_prob=0.15, avg_logprob=-0.7) is None
+    assert accept_segment("¡Suscríbete!", no_speech_prob=0.1, avg_logprob=-0.4) is None
+    assert accept_segment("¡Ah! ¡Ah! ¡Ah!", no_speech_prob=0.1, avg_logprob=-0.4) is None
     assert accept_segment("Subtítulos realizados por la comunidad de Amara.org", no_speech_prob=0.5) is None

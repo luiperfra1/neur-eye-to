@@ -409,7 +409,20 @@ class SessionManager:
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
         try:
-            proposal = await classify(self.engine.complete, body.question, body.allowedAnswers, body.text, body.facts)
+            proposal = await classify(
+                self.engine.complete,
+                body.question,
+                body.allowedAnswers,
+                body.text,
+                body.facts,
+                natural=body.natural,
+                assistant_name=body.assistantName,
+                protocol_title=body.protocolTitle,
+                step_title=body.stepTitle,
+                step_type=body.stepType,
+                memory_question=body.memoryQuestion,
+                history=body.history,
+            )
         except Exception as error:
             logger.error("classifier failed: {}", type(error).__name__)
             raise ServiceError(502, "LLM_FAILED") from None

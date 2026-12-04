@@ -32,7 +32,7 @@ import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
-import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, numbersIn, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
+import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, isLikelyUnreadable, numbersIn, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
 import { asksAssistantName, asksWellbeing, dayAck, isMemoryNode, norm, HINT_LEAD, noted, shortQuestion, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
@@ -961,6 +961,35 @@ export class Sessions {
     runtime.unpresented = null;
     c.dispatch({ type: 'assistant.recovery', promptId: c.focusNodeId(), ...(lead ? { lead } : {}) });
   }
+  /** Speaks an already-generated natural LLM reply directly (single-pass flow) and resumes waiting once delivered. */
+  private speakNaturalReply(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    ref: Ref,
+    reply: string,
+    allowOverFloor = false,
+  ) {
+    if (runtime.evaluation.status !== 'active') return;
+    const focusId = controller.focusNodeId();
+    const focus = controller.loaded.node(focusId);
+    const ok = this.guard(runtime, controller, ref, !allowOverFloor);
+    if (!ok()) return;
+    const done = recoveryOnly(() => {
+      if (ok()) this.resumeWaiting(runtime, controller, ref);
+    });
+    if (controller.state.interaction.communicationSupport) {
+      controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
+      return void this.speakCatalog(runtime, 'technical_neutral', false, { guard: ok, settled: done });
+    }
+    if (!controller.state.window) {
+      runtime.unpresented = null;
+      return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId, lead: reply }, { ...ref });
+    }
+    const instruction = effectiveUtterance(controller, focus);
+    const spoken = focus.type !== 'motor' && !/[?¿]/.test(reply) ? `${reply} ${shortQuestion(focus, instruction, false)}` : reply;
+    controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
+    void this.speakSupport(runtime, spoken, false, { guard: ok, allowOverFloor, settled: done });
+  }
   /** The person is never ignored: in conversational mode (`strictMode: false`) replies naturally and guides back to the step; in strict mode repeats verbatim. */
   private answerPatient(
     runtime: Runtime,
@@ -1420,20 +1449,22 @@ export class Sessions {
     );
     const otherAct = hasOtherAct(focus, text);
     const elaboration = !strict && hasElaboration(focus, text);
+    const unreadable = isLikelyUnreadable(text);
     // Several numbers are an ambiguous attempt only when nothing suggests they belong to a question («¿entre tres y cuatro?»).
-    if (first.intent === 'unclear' && !otherAct && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
+    if (first.intent === 'unclear' && !otherAct && !unreadable && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
     // Anti-starvation: if 2+ patient turns piled up without any assistant response (e.g., nonstop rambling or rapid VAD cuts),
     // redirect immediately without waiting for slow LLM round-trips that would get cancelled again.
-    if (first.intent === 'unclear' && rd.unansweredTurns >= 2) {
+    if ((first.intent === 'unclear' || unreadable) && rd.unansweredTurns >= 2) {
       rd.unclearStreak++;
       return void this.redirectPatient(runtime, controller, ref, 'starved');
     }
-    // Single-LLM fast path in conversational mode: a multi-word question on a pain node with zero numbers cannot be a numeric answer,
+    // Single-LLM fast path in conversational mode: a multi-word coherent question on a pain node with zero numbers cannot be a numeric answer,
     // so skip the redundant classifier LLM call and answer directly (halves response latency).
     const wordsCount = norm(text).split(' ').filter(Boolean).length;
     if (
       !strict &&
       first.intent === 'unclear' &&
+      !unreadable &&
       focus.type === 'pain' &&
       otherAct &&
       wordsCount >= 3 &&
@@ -1444,11 +1475,24 @@ export class Sessions {
     ) {
       return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
     }
+    // In conversational mode (`strictMode: false`), catch-all branches (other/any/no_or_other without explicit «no») and
+    // out-of-range pain answers with an aside («8 y tú?») go through the unified LLM pass so gibberish never advances the protocol.
+    const genericNeedsLlm = !strict && first.intent === 'answer' && first.genericBranch === true;
+    const invalidWithAside =
+      !strict &&
+      first.intent === 'answer' &&
+      policyOn &&
+      candidateFormat(focus, first) === 'invalid_format' &&
+      (otherAct || !!first.lateral);
     // A candidate with another act pending is held while that act is interpreted; a pure answer keeps the fast path.
     // A recognized local act (greeting, «¿es correcto?») does not cover a further question in the same turn.
     const residual = first.intent === 'answer' && first.lateral ? residualAct(focus, text, controller.state.assistantName) : null;
     const held =
-      !strict && first.intent === 'answer' && ((!first.lateral && (otherAct || elaboration)) || residual !== null) && (!policyOn || candidateFormat(focus, first) === 'ok')
+      !strict &&
+      !genericNeedsLlm &&
+      first.intent === 'answer' &&
+      ((!first.lateral && (otherAct || elaboration)) || residual !== null) &&
+      (!policyOn || candidateFormat(focus, first) === 'ok')
         ? first
         : null;
     // The aside is interpreted from what the local act left over, so it is not answered twice.
@@ -1457,9 +1501,9 @@ export class Sessions {
       if (held) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, elaboration ? 'comment' : 'question', true);
       return void apply(first);
     }
-    if (!held && first.intent !== 'unclear') return void apply(first);
-    // With a candidate in hand, the person speaking again does not discard it; a real context change does.
-    const fresh = this.guard(runtime, controller, ref, !held);
+    if (!held && !genericNeedsLlm && !invalidWithAside && first.intent !== 'unclear') return void apply(first);
+    // With a candidate in hand or unreadable speech that needs an immediate redirect, stray speech starts do not silently starve it.
+    const fresh = this.guard(runtime, controller, ref, !held && !unreadable);
     // The model may use what is expected to judge a sound-alike, since the transcription can be wrong.
     const words = focus.branches.flatMap((b) => (b.match?.startsWith('word:') ? [b.match.slice(5)] : []));
     const expected =
@@ -1480,9 +1524,15 @@ export class Sessions {
       budget.cancel();
       if (fresh()) fn();
     };
-    // A failed interpretation never discards a held candidate: its aside gets the short fallback and the answer goes on.
+    // A failed interpretation never discards a held candidate or a real open-ended answer (unless it looked unreadable).
     const fail = () =>
-      held ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, elaboration ? 'comment' : 'question', true) : apply({ intent: 'unclear', technical: true });
+      held
+        ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, elaboration ? 'comment' : 'question', true)
+        : genericNeedsLlm && !unreadable
+          ? void apply(first)
+          : invalidWithAside && first.intent === 'answer'
+            ? void apply(first)
+            : apply({ intent: 'unclear', technical: true });
     const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 5000, () => decide(fail));
     void adapter
       .classifyProtocolAnswer({
@@ -1498,6 +1548,7 @@ export class Sessions {
           ...(expected ? { respuestaEsperada: expected } : {}),
         },
         text,
+        ...(!strict ? this.assistContext(runtime, controller, focusId, text) : {}),
       })
       .then((out) =>
         decide(() => {
@@ -1506,9 +1557,24 @@ export class Sessions {
           // A model that broke its contract says nothing about the person: technical recovery, no attempt.
           const status = out.status ?? (out.intent === 'unclear' ? 'unresolved' : 'ok');
           const act = out.act ?? 'none';
+          const llmReply = !strict && typeof out.reply === 'string' && out.reply.trim() ? out.reply.trim() : null;
           const aside = ['question', 'clarification', 'comment', 'identity', 'courtesy', 'greeting'].includes(act);
           if (held) {
             if (out.intent === 'withdrawal' || out.intent === 'control_attempt') return void apply({ intent: out.intent } as Proposal);
+            if (llmReply && !controller.state.interaction.communicationSupport) {
+              const candidate = {
+                answerCode: held.answerCode,
+                ...(held.numericValue !== undefined ? { numericValue: held.numericValue } : {}),
+                ...(held.facts ? { facts: held.facts } : {}),
+              };
+              this.store.audit('system', 'protocol.aside.unified', runtime.evaluation.id);
+              return void this.continueAfter(runtime, controller, ref, transcriptId, candidate, llmReply, (cid) =>
+                controller.dispatch(
+                  { type: 'patient.answer', promptId: focusId, ...candidate, quiet: true, ...(cid ? { continuationId: cid } : {}), inputTurnId: transcriptId },
+                  { ...ref },
+                ),
+              );
+            }
             // The local candidate is already valid: only the aside was uncertain, never the answer.
             if (status !== 'ok' || aside || residual !== null || elaboration)
               return void this.answerWithAside(
@@ -1523,27 +1589,103 @@ export class Sessions {
               );
             return void apply(held);
           }
-          if (status === 'technical_error') return void apply({ intent: 'unclear', technical: true });
+          if (status === 'technical_error') {
+            if (genericNeedsLlm && !unreadable) return void apply(first);
+            if (invalidWithAside) return void apply(first);
+            return void apply({ intent: 'unclear', technical: true });
+          }
+          // Unreadable / incoherent speech: redirect immediately (may interrupt over floor) and track streak.
+          if (act === 'incoherent' || (unreadable && out.intent !== 'answer')) {
+            rd.unclearStreak++;
+            if (rd.unclearStreak >= 3) controller.dispatch({ type: 'patient.unclear' }, { ...ref });
+            if (llmReply) return void this.speakNaturalReply(runtime, controller, ref, llmReply, true);
+            return void this.redirectPatient(runtime, controller, ref, 'unclear_streak');
+          }
           // The model never completes a physical step: an ambiguous «ya está» is left to the clinician.
           if (out.needsReview || out.intent === 'unclear' || out.intent === 'completion_claimed') {
-            // In conversational mode (`strictMode: false`), a question or comment gets a natural reply and re-asks the pending step.
-            if (aside && out.candidate !== 'invalid_format') {
-              if (!strict) return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
+            // Out-of-range pain answer (e.g., «8 y tú?»): keep exact invalid-attempt policy while speaking the LLM's natural reply.
+            if (out.candidate === 'invalid_format' || invalidWithAside) {
+              if (focus.type === 'pain' && policyOn) {
+                rd.unclearStreak = 0;
+                const cand =
+                  out.numericValue ??
+                  (first.intent === 'answer' ? first.numericValue ?? null : null);
+                return void controller.dispatch(
+                  {
+                    type: 'patient.invalid_answer',
+                    promptId: focusId,
+                    reason: cand !== null && (!Number.isInteger(cand) || cand < 0 || cand > 5) ? 'out_of_range' : 'invalid_format',
+                    candidate: cand,
+                    inputTurnId: transcriptId,
+                    ...(llmReply ? { reply: llmReply } : {}),
+                  },
+                  { ...ref },
+                );
+              }
+              return void apply({ intent: 'unclear', invalid: 'invalid_format' });
+            }
+            // In conversational mode (`strictMode: false`), a question or comment gets a natural reply in one pass when available.
+            if (aside) {
+              if (!strict) {
+                if (llmReply) return void this.speakNaturalReply(runtime, controller, ref, llmReply);
+                return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
+              }
               if (['greeting', 'courtesy', 'identity'].includes(act)) return void apply({ intent: 'social' });
             }
             const other = otherWordAnswer(focus, text);
             if (other) return void apply(other);
-            if (out.candidate === 'invalid_format') return void apply({ intent: 'unclear', invalid: 'invalid_format' });
             if (act === 'hint') return void apply({ intent: 'hint_request' });
             if (act === 'time') return void apply({ intent: 'time_requested' });
             if (act === 'repetition') return void apply({ intent: 'repeat_requested' });
+            if (!strict && llmReply) {
+              rd.unclearStreak++;
+              if (rd.unclearStreak >= 3) controller.dispatch({ type: 'patient.unclear' }, { ...ref });
+              return void this.speakNaturalReply(runtime, controller, ref, llmReply, true);
+            }
             return void apply({ intent: 'unclear' });
           }
           if (out.intent === 'answer') {
             if (!out.answerCode || !(out.answerCode in allowed)) return void apply({ intent: 'unclear', technical: true });
-            const answer: Extract<Proposal, { intent: 'answer' }> = { intent: 'answer', answerCode: out.answerCode, ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}) };
-            if (policyOn && candidateFormat(focus, answer) === 'invalid_format') return void apply({ intent: 'unclear', invalid: 'invalid_format' });
-            // In conversational mode, a valid answer plus a remark replies to the remark first, then applies the answer once.
+            const answer: Extract<Proposal, { intent: 'answer' }> = {
+              intent: 'answer',
+              answerCode: out.answerCode,
+              ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}),
+              ...(first.intent === 'answer' && first.facts ? { facts: first.facts } : {}),
+            };
+            if (policyOn && candidateFormat(focus, answer) === 'invalid_format') {
+              if (focus.type === 'pain') {
+                rd.unclearStreak = 0;
+                return void controller.dispatch(
+                  {
+                    type: 'patient.invalid_answer',
+                    promptId: focusId,
+                    reason: 'out_of_range',
+                    candidate: answer.numericValue ?? null,
+                    inputTurnId: transcriptId,
+                    ...(llmReply ? { reply: llmReply } : {}),
+                  },
+                  { ...ref },
+                );
+              }
+              return void apply({ intent: 'unclear', invalid: 'invalid_format' });
+            }
+            // Unified single-pass natural reply alongside a valid answer (aside or warm acknowledgement).
+            if (!strict && llmReply && !controller.state.interaction.communicationSupport) {
+              rd.unclearStreak = 0;
+              const candidate = {
+                answerCode: answer.answerCode,
+                ...(answer.numericValue !== undefined ? { numericValue: answer.numericValue } : {}),
+                ...(answer.facts ? { facts: answer.facts } : {}),
+              };
+              this.store.audit('system', 'protocol.answer.unified_reply', runtime.evaluation.id);
+              return void this.continueAfter(runtime, controller, ref, transcriptId, candidate, llmReply, (cid) =>
+                controller.dispatch(
+                  { type: 'patient.answer', promptId: focusId, ...candidate, quiet: true, ...(cid ? { continuationId: cid } : {}), inputTurnId: transcriptId },
+                  { ...ref },
+                ),
+              );
+            }
+            // Fallback when model returned aside without a unified reply.
             if (aside && !strict) return void this.answerWithAside(runtime, controller, ref, transcriptId, answer, text, act);
             return void apply(answer);
           }

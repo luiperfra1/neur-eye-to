@@ -310,7 +310,7 @@ class Machine {
    * One invalid final turn. The first gets a single clarification and the same question again; the last one resolves
    * the question without a value through its own legal exit (the silence-final row: no marks, no invented answer).
    */
-  invalidAttempt(node: ProtocolNode, reason: InvalidAttempt['reason'], candidate: number | null, turnId: string | null) {
+  invalidAttempt(node: ProtocolNode, reason: InvalidAttempt['reason'], candidate: number | null, turnId: string | null, customReply?: string) {
     const s = this.s;
     const p = s.interaction.profile;
     const list = (s.invalidAttempts ??= []);
@@ -326,7 +326,7 @@ class Machine {
     this.from = node.id;
     if (position < (p.maxInvalidAnswers ?? 2)) {
       this.fx.push({ type: 'notify', code: 'invalid_answer_clarification' });
-      return this.speak(this.rangeClarification(node), node.id, 'reply', true);
+      return this.speak(customReply || this.rangeClarification(node), node.id, 'reply', true);
     }
     this.resolveAttempts(node.id, 'exhausted');
     if (node.type === 'pain') this.recordPain(node, undefined, 'patient', true);
@@ -917,7 +917,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       if (event.promptId !== node.id) return reject('stale_prompt');
       if (s.interaction.profile.dialoguePolicyVersion === undefined) return reject('policy_not_active');
       if (node.type !== 'pain') return reject('no_validation_policy');
-      return m.invalidAttempt(node, event.reason, event.candidate ?? null, event.inputTurnId ?? null);
+      return m.invalidAttempt(node, event.reason, event.candidate ?? null, event.inputTurnId ?? null, event.reply);
     }
     case 'observation':
       return observation(L, m, event, live, reject);

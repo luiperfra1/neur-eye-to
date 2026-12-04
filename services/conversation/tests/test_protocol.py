@@ -268,3 +268,32 @@ async def test_assist_and_bridge_endpoints_accept_natural_fields_and_stay_backwa
         assert r3.status_code == 200 and r3.json()["transition"] == "Gracias por contármelo, vamos poco a poco."
     finally:
         await manager.shutdown()
+
+
+def test_unified_classifier_parses_incoherent_and_sanitizes_reply():
+    incoherent = parse_proposal(
+        raw(
+            intent="unclear",
+            answerCode=None,
+            needsReview=True,
+            act="incoherent",
+            candidate="none",
+            reply="Disculpe, no le he entendido bien. ¿Podría decirme qué día es hoy?",
+        ),
+        set(ALLOWED),
+    )
+    assert incoherent["status"] == "ok" and incoherent["act"] == "incoherent"
+    assert "no le he entendido" in incoherent["reply"]
+
+    # An answer reply containing a question mark is dropped so the protocol controls the next question.
+    bad_q = parse_proposal(
+        raw(intent="answer", answerCode="F0.3.dia.b01", needsReview=False, reply="Gracias, ¿y cómo está hoy?"),
+        set(ALLOWED),
+    )
+    assert bad_q["intent"] == "answer" and bad_q["reply"] is None
+
+    ok_ack = parse_proposal(
+        raw(intent="answer", answerCode="F0.3.dia.b01", needsReview=False, reply="Gracias, lo tengo anotado."),
+        set(ALLOWED),
+    )
+    assert ok_ack["intent"] == "answer" and ok_ack["reply"] == "Gracias, lo tengo anotado."

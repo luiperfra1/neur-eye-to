@@ -10,12 +10,14 @@ HALLUCINATION_COMPRESSION_RATIO = 2.4
 LOW_CONFIDENCE_NO_SPEECH_FLOOR = 0.65
 LOW_CONFIDENCE_LOGPROB = -1.0
 
-# Known Whisper Spanish silence hallucinations (YouTube/subtitle corpus artifacts).
-_SILENCE_HALLUCINATION = re.compile(
-    r"^(?:gracias por ver(?: el v[ií]deo)?|subt[ií]tulos(?: realizados)? por.*|amara\.org.*|"
-    r"suscr[ií]bete.*|no olvides suscribirte.*|m[uú]sica|aplausos|\[.*\]|\(.*\))[ .!¡¿?]*$",
+# Known Whisper Spanish silence hallucinations (YouTube/subtitle corpus artifacts) that never belong in a therapy session.
+_STRICT_HALLUCINATION = re.compile(
+    r"^[¡¿\s]*(?:gracias por ver(?: el v[ií]deo)?|subt[ií]tulos(?: realizados)? por.*|amara\.org.*|"
+    r"suscr[ií]bete.*|no olvides suscribirte.*|dale a like.*|m[uú]sica|aplausos|\[.*\]|\(.*\))[ .!¡¿?,]*$",
     re.IGNORECASE,
 )
+# Pure non-lexical exclamation loops («¡Ah! ¡Ah! ¡Ah!»).
+_EXCLAMATION_LOOP = re.compile(r"^(?:[¡!]?(?:ah+|eh+|oh+|uh+|mm+|hm+)[!., ]*){2,}$", re.IGNORECASE)
 
 FASTER_WHISPER_ALIASES = {
     "large-v3": "large-v3",
@@ -62,6 +64,6 @@ def accept_segment(
         and avg_logprob < LOW_CONFIDENCE_LOGPROB
     ):
         return None
-    if no_speech_prob >= 0.45 and _SILENCE_HALLUCINATION.match(cleaned):
+    if _STRICT_HALLUCINATION.match(cleaned) or _EXCLAMATION_LOOP.match(cleaned):
         return None
     return cleaned

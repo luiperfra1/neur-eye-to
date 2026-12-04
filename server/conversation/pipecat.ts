@@ -6,6 +6,7 @@ import {
   type AdapterEvent,
   type AssistArgs,
   type BridgeArgs,
+  type ClassifyArgs,
   type MediaSink,
   type ProtocolRef,
   type ProtocolVoice,
@@ -549,16 +550,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     if (ack.requestId !== requestId || ack.generation !== generation || ack.action !== 'interrupt-output')
       throw new ConversationError('CONTROL_NOT_ACKNOWLEDGED');
   }
-  async classifyProtocolAnswer(
-    args: ProtocolRef & {
-      transcriptId: string;
-      taskId: string;
-      question: string;
-      allowedAnswers: Record<string, string>;
-      facts: Record<string, string>;
-      text: string;
-    },
-  ) {
+  async classifyProtocolAnswer(args: ClassifyArgs) {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();
     const generation = this.generation;

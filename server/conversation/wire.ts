@@ -189,8 +189,10 @@ export const answerProposal = z
     needsReview: z.boolean(),
     /** `technical_error`: the model broke the contract, which says nothing about the person. `unresolved`: it could not tell. */
     status: z.enum(['ok', 'unresolved', 'technical_error']),
-    act: z.enum(['none', 'question', 'clarification', 'comment', 'greeting', 'identity', 'courtesy', 'repetition', 'time', 'hint', 'control', 'withdrawal']),
+    act: z.enum(['none', 'question', 'clarification', 'comment', 'incoherent', 'greeting', 'identity', 'courtesy', 'repetition', 'time', 'hint', 'control', 'withdrawal']),
     candidate: z.enum(['none', 'valid', 'invalid_format']),
+    /** Optional natural spoken reply produced in the same LLM pass when strictMode is false. */
+    reply: z.string().max(900).nullable().optional(),
   })
   .strict();
 export const serviceErrorBody = z.object({ code: errorCode }).passthrough();

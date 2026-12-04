@@ -87,6 +87,21 @@ export type AssistArgs = ProtocolRef & {
   memoryQuestion?: boolean;
   history?: HistoryTurn[];
 };
+export type ClassifyArgs = ProtocolRef & {
+  transcriptId: string;
+  taskId: string;
+  question: string;
+  allowedAnswers: Record<string, string>;
+  facts: Record<string, string>;
+  text: string;
+  natural?: boolean;
+  assistantName?: string;
+  protocolTitle?: string;
+  stepTitle?: string;
+  stepType?: 'motor' | 'question' | 'pain';
+  memoryQuestion?: boolean;
+  history?: HistoryTurn[];
+};
 /** Private operations of the guided protocol. Node picks every word that is spoken. */
 export interface ProtocolVoice {
   speakProtocolUtterance(
@@ -98,23 +113,15 @@ export interface ProtocolVoice {
   assistProtocolTurn?(args: AssistArgs): Promise<string | null>;
   /** Stops and empties the audio; resolves only when the service confirmed it. */
   interruptOutput(): Promise<void>;
-  classifyProtocolAnswer(
-    args: ProtocolRef & {
-      transcriptId: string;
-      taskId: string;
-      question: string;
-      allowedAnswers: Record<string, string>;
-      facts: Record<string, string>;
-      text: string;
-    },
-  ): Promise<{
+  classifyProtocolAnswer(args: ClassifyArgs): Promise<{
     intent: string;
     answerCode: string | null;
     numericValue: number | null;
     needsReview: boolean;
     status: 'ok' | 'unresolved' | 'technical_error';
-    act: 'none' | 'question' | 'clarification' | 'comment' | 'greeting' | 'identity' | 'courtesy' | 'repetition' | 'time' | 'hint' | 'control' | 'withdrawal';
+    act: 'none' | 'question' | 'clarification' | 'comment' | 'incoherent' | 'greeting' | 'identity' | 'courtesy' | 'repetition' | 'time' | 'hint' | 'control' | 'withdrawal';
     candidate: 'none' | 'valid' | 'invalid_format';
+    reply?: string | null;
     taskId: string;
     visitId: string;
     taskEpoch: number;

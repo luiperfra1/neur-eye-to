@@ -363,7 +363,7 @@ export type ProtocolEvent =
   /** A greeting, courtesy question or hint request: answered with a local lead and the pending question again. No attempt, no mark. */
   | { type: 'patient.lateral'; promptId: string; lead: string }
   /** A final turn that is interpretable but not a valid answer in the requested format. Consumes one attempt. */
-  | { type: 'patient.invalid_answer'; promptId: string; reason: InvalidAttempt['reason']; candidate?: number | null; inputTurnId?: string }
+  | { type: 'patient.invalid_answer'; promptId: string; reason: InvalidAttempt['reason']; candidate?: number | null; inputTurnId?: string; reply?: string }
   | { type: 'patient.repeat_requested'; promptId?: string }
   | { type: 'patient.completion_claimed' }
   | { type: 'patient.control_attempt' }

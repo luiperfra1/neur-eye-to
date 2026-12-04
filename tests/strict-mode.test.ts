@@ -407,7 +407,20 @@ test('strictMode=false: contextual bridge receives natural=true, previous questi
       code: 'at_drawer_1',
     });
     await s.flush();
-    // 2.2.q1 has reply=null and transitions directly to 2.2.q2 (question -> question, triggers bridge!).
+    // 2.2.q1 has match="any" and reply=null: LLM confirms the answer (with reply=null), triggering contextual bridge before 2.2.q2.
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'answer',
+      answerCode: '2.2.q1.b01',
+      numericValue: null,
+      needsReview: false,
+      status: 'ok',
+      act: 'none',
+      candidate: 'valid',
+      reply: null,
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
     s.voice.bridgeImpl = async (args) => {
       assert.equal(args.natural, true);
       assert.ok(args.previousQuestion);
@@ -566,6 +579,116 @@ test('redirection: single-LLM fast path on pain question skips redundant classif
     await s.say('¿Esto quién lo va a ver?');
     assert.equal(classifyCalls, 0, 'clear multi-word question without numbers skips redundant classifier call');
     assert.equal(s.voice.assistCalls.length, 1);
+  } finally {
+    s.store.close();
+  }
+});
+
+test('unified LLM: gibberish/hallucinations never advance open branches (F0.1.saludo, F0.2, F0.3.manana) or trigger R5', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'unclear',
+      answerCode: null,
+      numericValue: null,
+      needsReview: true,
+      status: 'ok',
+      act: 'incoherent',
+      candidate: 'none',
+      reply: 'Disculpe, no le he entendido bien. ¿Podría decirme cómo se encuentra hoy?',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+
+    // F0.1.saludo has catch-all match="other": gibberish must NOT advance to F0.1.dolor!
+    const before = s.voice.spoken.length;
+    await s.say('Dale, dale, dale, pónselo, pónselo, dale. ¡Ahhh!');
+    assert.equal(s.state().current!.nodeId, 'F0.1.saludo');
+    assert.match(s.voice.spoken[before]!.text, /no le he entendido bien/);
+    assert.equal(s.voice.assistCalls.length, 0, 'single-pass unified reply needs no second LLM call');
+
+    // Coherent answer on F0.1.saludo advances with unified warm acknowledgement in one LLM pass.
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'answer',
+      answerCode: 'F0.1.saludo.b01',
+      numericValue: null,
+      needsReview: false,
+      status: 'ok',
+      act: 'none',
+      candidate: 'valid',
+      reply: 'Me alegro de que esté tranquilo hoy.',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    const beforeOk = s.voice.spoken.length;
+    await s.say('Bien, bastante tranquilo hoy');
+    assert.equal(s.state().current!.nodeId, 'F0.1.dolor');
+    assert.ok(s.voice.spoken.slice(beforeOk).some((u) => u.text.includes('Me alegro de que esté tranquilo hoy.')));
+
+    // F0.2 has catch-all match="any": "¡Oleo! ¡Wow!" must NOT advance to F0.3.dia!
+    await s.goTo('F0.2');
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'unclear',
+      answerCode: null,
+      numericValue: null,
+      needsReview: true,
+      status: 'ok',
+      act: 'incoherent',
+      candidate: 'none',
+      reply: 'Perdone, no le he entendido bien. ¿Ve el imán pegado en la nevera?',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    await s.say('¡Oleo! ¡Wow!');
+    assert.equal(s.state().current!.nodeId, 'F0.2');
+
+    // F0.3.dia: long garbled Whisper artifact containing "repetir" must NOT trigger R5 repeat!
+    await s.goTo('F0.3.dia');
+    await s.say('¿Qué es lo que se puede repetir? Oler, mi, tu, ove, de, i, yo. Gracias por ver el video.');
+    assert.equal(s.state().current!.nodeId, 'F0.3.dia');
+    assert.equal(
+      Object.values(s.state().execution.repetitionByPrompt).reduce((n, r) => n + r.requested, 0),
+      0,
+      'garbled whisper artifact never counts as R5 requested repetition',
+    );
+
+    // F0.3.manana has catch-all match="any": "¡Suscríbete!" must NOT advance to F0.4.sopa!
+    await s.goTo('F0.3.manana');
+    await s.say('¡Suscríbete!');
+    assert.equal(s.state().current!.nodeId, 'F0.3.manana');
+  } finally {
+    s.store.close();
+  }
+});
+
+test('unified LLM: out-of-range pain answer with aside («8 y tú?») gets natural LLM reply and still logs invalid attempt', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    await s.goTo('F0.1.dolor');
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'unclear',
+      answerCode: null,
+      numericValue: 8,
+      needsReview: false,
+      status: 'ok',
+      act: 'question',
+      candidate: 'invalid_format',
+      reply: 'Yo no siento dolor porque soy un asistente, y en esta escala el máximo es 5. ¿Qué número del 0 al 5 elegiría usted?',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    const before = s.voice.spoken.length;
+    await s.say('8 y tú?');
+    assert.equal(s.state().current!.nodeId, 'F0.1.dolor');
+    assert.match(s.voice.spoken[before]!.text, /Yo no siento dolor.*0 al 5/);
+    const attempts = s.state().execution.invalidAttempts ?? [];
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0]!.candidate, 8);
+    assert.equal(attempts[0]!.reason, 'out_of_range');
   } finally {
     s.store.close();
   }
