@@ -10,7 +10,8 @@ export type SupportReason =
   | 'technical_recovery'
   | 'technical_neutral'
   | 'completion_ack'
-  | 'completion_needs_observation';
+  | 'completion_needs_observation'
+  | 'redirect_unclear';
 
 type Category = 'motor' | 'memory' | 'experience' | 'pain';
 type Phrase = { id: string; text: string };
@@ -59,6 +60,11 @@ const FIXED: Record<Exclude<SupportReason, 'motor_wait' | 'answer_wait'>, Phrase
   completion_needs_observation: [
     { id: 'fixed.observation', text: 'De acuerdo, gracias. La terapeuta lo confirmará.' },
   ],
+  redirect_unclear: [
+    { id: 'redirect.calm', text: 'Disculpe, no le estoy entendiendo bien. Vamos paso a paso.' },
+    { id: 'redirect.mic', text: 'Perdone, no consigo entenderle bien ahora mismo. Vamos con calma con esta pregunta.' },
+    { id: 'redirect.therapist', text: 'Disculpe, sigo sin poder entenderle bien; si lo necesita, la terapeuta puede ayudarle.' },
+  ],
 };
 
 const validated = new WeakSet<LoadedDefinition>();
@@ -94,7 +100,8 @@ export type SupportContext = {
 export function selectSupport(ctx: SupportContext): { id: string; text: string; reason: SupportReason } {
   validateSupportCatalog(ctx.loaded);
   if (ctx.reason !== 'motor_wait' && ctx.reason !== 'answer_wait') {
-    const p = FIXED[ctx.reason][0]!;
+    const list = FIXED[ctx.reason];
+    const p = list.find((item) => !ctx.delivered.includes(item.id)) ?? list[ctx.delivered.length % list.length]!;
     return { ...p, reason: ctx.reason };
   }
   const cat = categoryOf(ctx.loaded, ctx.nodeId);

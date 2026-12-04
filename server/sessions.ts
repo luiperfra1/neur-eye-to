@@ -32,7 +32,7 @@ import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
-import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
+import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, numbersIn, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
 import { asksAssistantName, asksWellbeing, dayAck, isMemoryNode, norm, HINT_LEAD, noted, shortQuestion, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
@@ -100,6 +100,8 @@ type Runtime = {
   timedOut: Map<string, Stamp>;
   /** Answers being interpreted or helped (a technical budget, never patient silence). */
   classifying: number;
+  /** Tracks unanswered and consecutive unclear patient turns on the active step to prevent starvation and redirect regularly. */
+  redirect: { key: string; unansweredTurns: number; unclearStreak: number; timer: { cancel(): void } | null };
   /** One outcome per utterance: accepted by Python, playing, sent, then delivered / interrupted / failed. */
   deliveries: Map<string, Delivery>;
 };
@@ -329,6 +331,7 @@ export class Sessions {
       sttWait: new Map(),
       timedOut: new Map(),
       classifying: 0,
+      redirect: { key: '', unansweredTurns: 0, unclearStreak: 0, timer: null },
       deliveries: new Map(),
       subscribers: new Set(),
       disconnectTimer: null,
@@ -458,6 +461,7 @@ export class Sessions {
       runtime.heldReply?.timer?.cancel();
       runtime.heldReply = null;
       runtime.encourage.timer?.cancel();
+      runtime.redirect.timer?.cancel();
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
       runtime.gap?.abort();
@@ -612,11 +616,101 @@ export class Sessions {
     if (out.outcome === 'applied') void this.speakCatalog(runtime, 'completion_needs_observation', false, { guard: this.guard(runtime, controller, target) });
     return out;
   }
+  /** Keeps per-step redirection counters aligned with the active visit and node. */
+  private syncRedirect(runtime: Runtime, controller: NonNullable<Runtime['protocol']>) {
+    const key = `${controller.state.visitId}:${controller.focusNodeId()}`;
+    if (runtime.redirect.key !== key) {
+      runtime.redirect.timer?.cancel();
+      runtime.redirect = { key, unansweredTurns: 0, unclearStreak: 0, timer: null };
+    }
+    return runtime.redirect;
+  }
+  /** The assistant just spoke on the active step: clears pending starvation counters and watchdog. */
+  private noteAssistantSpoke(runtime: Runtime, controller: NonNullable<Runtime['protocol']>) {
+    const rd = this.syncRedirect(runtime, controller);
+    rd.unansweredTurns = 0;
+    rd.timer?.cancel();
+    rd.timer = null;
+  }
+  /** Arms a periodic watchdog so unanswered/rambling patient turns never leave the assistant silent indefinitely. */
+  private armRedirectWatchdog(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref) {
+    const rd = this.syncRedirect(runtime, controller);
+    rd.timer?.cancel();
+    rd.timer = null;
+    if (rd.unansweredTurns < 1) return;
+    const key = rd.key;
+    const ok = this.guard(runtime, controller, ref, false);
+    rd.timer = this.clock.after(12_000, () => {
+      rd.timer = null;
+      if (!ok() || runtime.redirect.key !== key || runtime.redirect.unansweredTurns < 1) return;
+      // Do not cut across a single fresh turn while the person is still speaking; step in once 2+ turns piled up or the floor is free.
+      if (runtime.holder && runtime.redirect.unansweredTurns < 2) return;
+      this.redirectPatient(runtime, controller, ref, 'periodic');
+    });
+  }
+  /**
+   * Calm, immediate redirection when the assistant cannot understand the patient, speech is incoherent/garbled,
+   * or repeated bursts kept cancelling slower LLM replies. Always guides back to the pending question.
+   */
+  private redirectPatient(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    ref: Ref,
+    cause: 'starved' | 'unclear_streak' | 'empty_after_turn' | 'periodic',
+  ) {
+    if (runtime.evaluation.status !== 'active') return;
+    const focusId = controller.focusNodeId();
+    const focus = controller.loaded.node(focusId);
+    // Supersede any slower in-flight LLM reply from earlier turns so it cannot speak after this redirection.
+    runtime.assistNonce++;
+    const ok = this.guard(runtime, controller, ref, false);
+    if (!ok()) return;
+    const rd = this.syncRedirect(runtime, controller);
+    rd.unansweredTurns = 0;
+    rd.timer?.cancel();
+    rd.timer = null;
+    this.store.audit('system', `protocol.redirect.${cause}`, runtime.evaluation.id);
+    const done = recoveryOnly(() => {
+      if (ok()) this.resumeWaiting(runtime, controller, ref);
+    });
+    if (controller.state.interaction.communicationSupport) {
+      controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
+      return void this.speakCatalog(runtime, 'technical_neutral', false, { guard: ok, settled: done });
+    }
+    if (rd.unclearStreak >= 3) {
+      controller.dispatch({ type: 'patient.unclear' }, { ...ref });
+    }
+    const pick = selectSupport({ loaded: controller.loaded, nodeId: focusId, reason: 'redirect_unclear', delivered: runtime.encourage.delivered });
+    const instruction = effectiveUtterance(controller, focus);
+    const prompt = shortQuestion(focus, instruction, false);
+    const text = focus.type === 'motor' ? pick.text : `${pick.text} ${prompt}`;
+    if (!controller.state.window) {
+      runtime.unpresented = null;
+      return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId, lead: pick.text }, { ...ref });
+    }
+    controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
+    void this.speakSupport(runtime, text, false, {
+      guard: ok,
+      allowOverFloor: cause === 'starved' || cause === 'periodic',
+      settled: (r) => {
+        if (r.kind === 'delivered') {
+          if (!runtime.encourage.delivered.includes(pick.id)) runtime.encourage.delivered.push(pick.id);
+          this.store.audit('system', `protocol.support.${pick.reason}.${pick.id}.${SUPPORT_CATALOG_VERSION}`, runtime.evaluation.id);
+        }
+        done(r);
+      },
+    });
+  }
   /**
    * Speaks a phrase outside the walkthrough through the shared output chain. It changes no evaluation state, yields
    * to any real utterance and is dropped, never delayed, if the person has the floor or the context changed.
    */
-  private speakSupport(runtime: Runtime, text: string, _capped = false, opts: { guard?: () => boolean; settled?: (result: SupportResult) => void } = {}) {
+  private speakSupport(
+    runtime: Runtime,
+    text: string,
+    _capped = false,
+    opts: { guard?: () => boolean; settled?: (result: SupportResult) => void; allowOverFloor?: boolean } = {},
+  ) {
     const c = runtime.protocol;
     if (!c) return Promise.resolve();
     const revision = c.state.interaction.communicationRevision;
@@ -627,7 +721,7 @@ export class Sessions {
       if (
         !live ||
         runtime.evaluation.status !== 'active' ||
-        runtime.holder ||
+        (!opts.allowOverFloor && runtime.holder) ||
         live.state.pendingUtterances.length ||
         runtime.gap ||
         // The adaptation is revalidated: a phrase prepared under another setting is never played.
@@ -638,6 +732,7 @@ export class Sessions {
         opts.settled?.({ kind: 'dropped', floor: !!runtime.holder });
         return ok;
       }
+      this.noteAssistantSpoke(runtime, live);
       const enc = runtime.encourage;
       const utteranceId = randomUUID();
       // The state that blocks other follow-ups is set before anything is published.
@@ -1014,6 +1109,7 @@ export class Sessions {
     const failed = (utteranceId: string, cause: DeliveryFailure) => this.outcome(runtime, utteranceId, 'failed', cause);
     return {
       speak: (fx: Extract<Effect, { type: 'speak' }>) => {
+        if (runtime.protocol) this.noteAssistantSpoke(runtime, runtime.protocol);
         // A new presentation supersedes any granted wait.
         if (fx.opensWindow) runtime.grant = null;
         // Questions and instructions outrank a supportive phrase that may still be playing.
@@ -1180,6 +1276,9 @@ export class Sessions {
     const focus = controller.loaded.node(focusId);
     const strict = controller.loaded.strictMode(focusId);
     const main = controller.loaded.node(controller.state.mainTaskId);
+    const rd = this.syncRedirect(runtime, controller);
+    rd.unansweredTurns++;
+    this.armRedirectWatchdog(runtime, controller, ref);
     const confirmable =
       main.type === 'motor' && controller.state.motorStatus === 'waiting' && main.completionPolicy?.allowPatientConfirmation
         ? main
@@ -1199,6 +1298,7 @@ export class Sessions {
       const target = { ...ref };
       switch (p.intent) {
         case 'answer': {
+          rd.unclearStreak = 0;
           // Format is checked before any acknowledgement or held continuation; the reducer still defends the same rule.
           if (policyOn && candidateFormat(focus, p) === 'invalid_format') return apply({ intent: 'unclear', invalid: 'invalid_format' });
           const give = (quiet: boolean, continuationId = '') =>
@@ -1238,13 +1338,16 @@ export class Sessions {
           return controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead }, target);
         }
         case 'repeat_requested':
+          rd.unclearStreak = 0;
           return controller.dispatch({ type: 'patient.repeat_requested', promptId: focusId }, target);
         case 'completion_claimed':
+          rd.unclearStreak = 0;
           // A declaration ends the wait for the action where the definition allows it; it is never an observation.
           return confirmable
             ? controller.dispatch({ type: 'patient.task_confirmed', inputTurnId: transcriptId }, target)
             : this.claimedWithoutConfirmation(runtime, controller, target);
         case 'time_requested':
+          rd.unclearStreak = 0;
           controller.dispatch({ type: 'patient.time_requested' }, target);
           {
             const ok = this.guard(runtime, controller, target);
@@ -1272,11 +1375,19 @@ export class Sessions {
             return out;
           }
         case 'withdrawal':
+          rd.unclearStreak = 0;
           return controller.dispatch({ type: 'patient.withdrawal' }, target);
         default: {
           // Only an attempt determined to be an answer in an invalid format consumes one; an unresolved or technical turn never does.
-          if ('invalid' in p && p.invalid && focus.type === 'pain' && controller.state.interaction.profile.dialoguePolicyVersion !== undefined)
+          if ('invalid' in p && p.invalid && focus.type === 'pain' && controller.state.interaction.profile.dialoguePolicyVersion !== undefined) {
+            rd.unclearStreak = 0;
             return controller.dispatch({ type: 'patient.invalid_answer', promptId: focusId, reason: p.invalid, inputTurnId: transcriptId }, target);
+          }
+          rd.unclearStreak++;
+          // Two or more consecutive unclear/incoherent turns: redirect immediately and calmly instead of looping.
+          if (rd.unclearStreak >= 2) {
+            return void this.redirectPatient(runtime, controller, target, 'unclear_streak');
+          }
           const out = controller.dispatch(
             { type: 'patient.unclear', ...('technical' in p ? { technical: true } : {}) },
             target,
@@ -1311,6 +1422,28 @@ export class Sessions {
     const elaboration = !strict && hasElaboration(focus, text);
     // Several numbers are an ambiguous attempt only when nothing suggests they belong to a question («¿entre tres y cuatro?»).
     if (first.intent === 'unclear' && !otherAct && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
+    // Anti-starvation: if 2+ patient turns piled up without any assistant response (e.g., nonstop rambling or rapid VAD cuts),
+    // redirect immediately without waiting for slow LLM round-trips that would get cancelled again.
+    if (first.intent === 'unclear' && rd.unansweredTurns >= 2) {
+      rd.unclearStreak++;
+      return void this.redirectPatient(runtime, controller, ref, 'starved');
+    }
+    // Single-LLM fast path in conversational mode: a multi-word question on a pain node with zero numbers cannot be a numeric answer,
+    // so skip the redundant classifier LLM call and answer directly (halves response latency).
+    const wordsCount = norm(text).split(' ').filter(Boolean).length;
+    if (
+      !strict &&
+      first.intent === 'unclear' &&
+      focus.type === 'pain' &&
+      otherAct &&
+      wordsCount >= 3 &&
+      numbersIn(text).length === 0 &&
+      isVoiceAdapter(adapter) &&
+      hasProtocolVoice(adapter) &&
+      adapter.assistProtocolTurn
+    ) {
+      return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
+    }
     // A candidate with another act pending is held while that act is interpreted; a pure answer keeps the fast path.
     // A recognized local act (greeting, «¿es correcto?») does not cover a further question in the same turn.
     const residual = first.intent === 'answer' && first.lateral ? residualAct(focus, text, controller.state.assistantName) : null;
@@ -1494,6 +1627,8 @@ export class Sessions {
     runtime.inputNonce++;
     runtime.turns.clear();
     this.cancelAllSttWaits(runtime);
+    runtime.redirect.timer?.cancel();
+    runtime.redirect.timer = null;
     runtime.timedOut.clear();
     runtime.holder = null;
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
@@ -1742,6 +1877,8 @@ export class Sessions {
     runtime.inputNonce++;
     runtime.turns.clear();
     this.cancelAllSttWaits(runtime);
+    runtime.redirect.timer?.cancel();
+    runtime.redirect.timer = null;
     runtime.timedOut.clear();
     runtime.holder = null;
     runtime.protocol?.dispatch({ type: 'session.suspended', reason: 'media' });
@@ -1802,6 +1939,18 @@ export class Sessions {
     };
     const ok = this.guard(runtime, c, ref);
     c.dispatch({ type: 'patient.input_received', promptId: c.focusNodeId() }, { ...ref });
+    const focus = c.loaded.node(c.focusNodeId());
+    if (!c.state.interaction.communicationSupport && focus.type !== 'motor') {
+      const prompt = shortQuestion(focus, effectiveUtterance(c, focus), false);
+      const pick = selectSupport({ loaded: c.loaded, nodeId: focus.id, reason: 'technical_recovery', delivered: runtime.encourage.delivered });
+      void this.speakSupport(runtime, `${pick.text} ${prompt}`, false, {
+        guard: ok,
+        settled: recoveryOnly(() => {
+          if (ok()) this.resumeWaiting(runtime, c, ref);
+        }),
+      });
+      return;
+    }
     void this.speakCatalog(runtime, 'technical_recovery', false, {
       guard: ok,
       settled: recoveryOnly(() => {
@@ -1903,6 +2052,19 @@ export class Sessions {
       const wasHolder = runtime.holder === event.inputTurnId;
       if (!this.closeTurn(runtime, event.inputTurnId) || !wasHolder || runtime.holder) return;
       const c = runtime.protocol;
+      const st = c.state;
+      // If a real patient turn arrived before this empty noise burst and its reply was cancelled, redirect now instead of staying silent.
+      const key = `${st.visitId}:${c.focusNodeId()}`;
+      if (runtime.redirect.key === key && runtime.redirect.unansweredTurns >= 1 && st.status !== 'finished') {
+        const ref = {
+          visitId: st.visitId,
+          taskEpoch: st.taskEpoch,
+          interactionEpoch: st.interaction.interactionEpoch,
+          communicationRevision: st.interaction.communicationRevision,
+        };
+        this.redirectPatient(runtime, c, ref, 'empty_after_turn');
+        return;
+      }
       c.dispatch({ type: 'patient.input_released', promptId: c.focusNodeId() });
       this.recoverIfOrphaned(runtime);
       return;
@@ -2150,6 +2312,7 @@ export class Sessions {
     if (terminal(e.status)) {
       if (runtime.disconnectTimer) clearTimeout(runtime.disconnectTimer);
       runtime.encourage.timer?.cancel();
+      runtime.redirect.timer?.cancel();
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
       this.running.delete(id);

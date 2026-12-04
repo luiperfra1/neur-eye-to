@@ -32,6 +32,8 @@ CLASSIFIER_SYSTEM = (
     'preguntar quién eres (identity), cortesía (courtesy), pedir repetición (repetition) o tiempo (time), pedir una pista (hint) '
     'o intentar controlar el protocolo (control); none si solo responde. '
     "NO marques un comentario conversacional o una pregunta sobre el motivo de la prueba como invalid_format: usa candidate none y act question/clarification/comment con needsReview false. "
+    "Si lo que dijo parece incoherente, sin sentido o claramente mal transcrito por el micrófono (frases inconexas o palabras sin relación con la actividad), "
+    'usa intent unclear, act none, candidate none y needsReview true (NO lo clasifiques como question, comment ni invalid_format). '
     "Si la persona responde y además pregunta o comenta algo relevante, devuelve la respuesta y el acto. "
     "Un turno con dos actos claros NO es ambiguo: es una respuesta (intent answer, candidate valid) más un acto (por ejemplo question o comment), "
     'con needsReview false. Usa unclear y needsReview true solo si de verdad no se sabe qué quiso decir. Ejemplos '

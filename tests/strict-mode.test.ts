@@ -422,3 +422,151 @@ test('strictMode=false: contextual bridge receives natural=true, previous questi
     s.store.close();
   }
 });
+
+test('redirection: rapid rambling turns that starve slow LLM replies trigger immediate gentle redirection', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    await s.goTo('F0.1.dolor');
+    // Simulate a slow local LLM that never resolves before the patient starts speaking again.
+    s.voice.classifyImpl = () => new Promise(() => {});
+    s.voice.assistImpl = () => new Promise(() => {});
+
+    const before = s.voice.spoken.length;
+    // Turn 1: patient speaks; slow LLM starts working.
+    const t1 = 'turn-1';
+    s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: t1 });
+    s.sessions.acceptPatientTranscript(s.id, {
+      type: 'patient-transcript',
+      eventId: randomUUID(),
+      turnId: t1,
+      inputTurnId: t1,
+      generation: 1,
+      text: '¿Y hoy? ¿Hoy soy tú? ¿Nariz? ¿Nariz?',
+    });
+    await tick();
+    assert.equal(s.voice.spoken.length, before, 'turn 1 is still waiting for LLM');
+
+    // Turn 2 arrives before turn 1's LLM ever finishes (just like nonstop rambling): must redirect IMMEDIATELY.
+    const t2 = 'turn-2';
+    s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: t2 });
+    s.sessions.acceptPatientTranscript(s.id, {
+      type: 'patient-transcript',
+      eventId: randomUUID(),
+      turnId: t2,
+      inputTurnId: t2,
+      generation: 1,
+      text: 'Al momento en que me tomo todo eso yo no me comí el mismo',
+    });
+    await s.flush();
+
+    assert.equal(s.voice.spoken.length, before + 1, 'assistant intervenes immediately instead of staying silent');
+    const redirect1 = s.voice.spoken[before]!.text;
+    assert.match(redirect1, /no le estoy entendiendo bien|no consigo entenderle/i);
+    assert.match(redirect1, /0 al 5|cuánto le duele/i, 'redirection re-asks the pending pain question');
+    assert.equal(s.state().current!.nodeId, 'F0.1.dolor');
+
+    // Continued nonsensical turns keep getting regular redirections and cycle phrases.
+    await s.say('¡Ah! ¿Cómo que va a pillar?');
+    await s.say('Hoy tenemos un y es mi casa');
+    assert.ok(s.voice.spoken.length >= before + 2, 'assistant continues redirecting regularly');
+    assert.equal(s.state().current!.nodeId, 'F0.1.dolor');
+  } finally {
+    s.store.close();
+  }
+});
+
+test('redirection: stray empty noise burst cancelling a pending reply still redirects the patient', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    await s.goTo('F0.1.dolor');
+    // Slow assist call that gets invalidated by a stray speech-started noise burst.
+    s.voice.assistImpl = () => new Promise(() => {});
+    const before = s.voice.spoken.length;
+
+    const t1 = 'turn-real';
+    s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: t1 });
+    s.sessions.acceptPatientTranscript(s.id, {
+      type: 'patient-transcript',
+      eventId: randomUUID(),
+      turnId: t1,
+      inputTurnId: t1,
+      generation: 1,
+      text: 'Esto quién lo va a ver?',
+    });
+    await tick();
+
+    // Stray noise starts and ends empty, cancelling turn-real's in-flight LLM call.
+    const noise = 'turn-noise';
+    s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: noise });
+    s.voice.emitEvent({ type: 'turn-empty', generation: 1, inputTurnId: noise });
+    await s.flush();
+
+    assert.equal(s.voice.spoken.length, before + 1, 'empty noise after an unanswered turn triggers redirection');
+    assert.match(s.voice.spoken[before]!.text, /0 al 5|cuánto le duele/i);
+  } finally {
+    s.store.close();
+  }
+});
+
+test('redirection: consecutive unclear turns redirect cleanly and alert therapist on repeated streak', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    await s.goTo('F0.1.dolor');
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'unclear',
+      answerCode: null,
+      numericValue: null,
+      needsReview: true,
+      status: 'unresolved',
+      act: 'none',
+      candidate: 'none',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    s.voice.assistImpl = async () => 'Disculpe, no le he entendido bien. ¿Cuánto dolor tiene del 0 al 5?';
+
+    const before = s.voice.spoken.length;
+    await s.say('hoy tenemos un y es mi casa');
+    await s.say('yo no me comí el mismo');
+    await s.say('otra frase sin sentido');
+    assert.equal(s.voice.spoken.length, before + 3);
+    assert.equal(s.state().execution.attention, 'unclear_answer', 'therapist is alerted after repeated unclear streak');
+    assert.equal(s.state().current!.nodeId, 'F0.1.dolor');
+    // Finally giving a valid number still works cleanly.
+    await s.say('Un 2');
+    assert.equal(s.state().current!.nodeId, 'F0.2');
+    assert.equal(s.state().execution.pain[0]!.value, 2);
+  } finally {
+    s.store.close();
+  }
+});
+
+test('redirection: single-LLM fast path on pain question skips redundant classifier call', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    await s.goTo('F0.1.dolor');
+    let classifyCalls = 0;
+    s.voice.classifyImpl = async (a) => {
+      classifyCalls++;
+      return {
+        intent: 'unclear',
+        answerCode: null,
+        numericValue: null,
+        needsReview: false,
+        status: 'ok',
+        act: 'question',
+        candidate: 'none',
+        taskId: a.taskId,
+        visitId: a.visitId,
+        taskEpoch: a.taskEpoch,
+      };
+    };
+    s.voice.assistImpl = async () => 'Estos datos los revisa únicamente su terapeuta. ¿Cuánto dolor tiene del 0 al 5?';
+    await s.say('¿Esto quién lo va a ver?');
+    assert.equal(classifyCalls, 0, 'clear multi-word question without numbers skips redundant classifier call');
+    assert.equal(s.voice.assistCalls.length, 1);
+  } finally {
+    s.store.close();
+  }
+});
