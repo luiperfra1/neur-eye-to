@@ -8,6 +8,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 
+DEFAULT_WHISPER_INITIAL_PROMPT = (
+    "Conversación en español de España durante una actividad guiada de terapia ocupacional en una cocina, "
+    "poniendo la mesa. Respuestas habituales y naturales: sí, no, bien, regular, listo, ya está, he terminado, "
+    "un momento, ¿me lo puede repetir?, ¿para qué?, del cero al cinco, lunes, martes, miércoles, jueves, "
+    "viernes, sábado, domingo, izquierda, derecha, centro, sillas, mantel, platos, vasos, servilletas, "
+    "cubiertos, cuchara, cuchillo, tenedor, cajón, armario, nevera."
+)
+
+
 class ConfigError(ValueError):
     pass
 
@@ -19,12 +28,17 @@ class Settings:
     llm_model: str = "qwen3.5:9b"
     llm_max_tokens: int = 220
     whisper_device: str = "cuda"
-    whisper_model: str = "large-v3-turbo"
+    whisper_model: str = "large-v3"
     whisper_compute_type: str = "float16"
+    whisper_initial_prompt: str | None = DEFAULT_WHISPER_INITIAL_PROMPT
+    whisper_no_speech_prob: float = 0.85
     phonon_model_uri: str = "hf://gradium/phonon-40m-es"
     phonon_voice_index: int = 0
     phonon_voice: str = "Nerea"  # Castilian Spanish female voice of the Phonon catalog; empty uses the index
-    vad_stop_secs: float = 0.8
+    vad_confidence: float = 0.5
+    vad_start_secs: float = 0.2
+    vad_stop_secs: float = 1.4
+    vad_min_volume: float = 0.35
     user_turn_grace_secs: float = 2.5
     max_context_messages: int = 40
     tts_cancel_timeout_secs: float = 2.5
@@ -69,6 +83,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     if device not in {"cuda", "cpu", "mlx"}:
         raise ConfigError("WHISPER_DEVICE must be cuda, cpu or mlx")
     compute = env.get("WHISPER_COMPUTE_TYPE", "int8" if device == "cpu" else "float16")
+    raw_prompt = env.get("WHISPER_INITIAL_PROMPT")
+    initial_prompt = (
+        DEFAULT_WHISPER_INITIAL_PROMPT
+        if raw_prompt is None
+        else (raw_prompt.strip() or None)
+    )
     return Settings(
         token=token,
         llm_base_url=env.get("LLM_BASE_URL", Settings.llm_base_url),
@@ -77,10 +97,15 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         whisper_device=device,
         whisper_model=env.get("WHISPER_MODEL", Settings.whisper_model),
         whisper_compute_type=compute,
+        whisper_initial_prompt=initial_prompt,
+        whisper_no_speech_prob=_float(env, "WHISPER_NO_SPEECH_PROB", Settings.whisper_no_speech_prob, 0.0, 1.0),
         phonon_model_uri=env.get("PHONON_MODEL_URI", Settings.phonon_model_uri),
         phonon_voice=env.get("PHONON_VOICE", Settings.phonon_voice).strip(),
         phonon_voice_index=_int(env, "PHONON_VOICE_INDEX", 0, 0, 1000),
+        vad_confidence=_float(env, "VAD_CONFIDENCE", Settings.vad_confidence, 0.1, 0.95),
+        vad_start_secs=_float(env, "VAD_START_SECS", Settings.vad_start_secs, 0.05, 2.0),
         vad_stop_secs=_float(env, "VAD_STOP_SECS", Settings.vad_stop_secs, 0.1, 5.0),
+        vad_min_volume=_float(env, "VAD_MIN_VOLUME", Settings.vad_min_volume, 0.0, 1.0),
         # Same unit and range (0–30000 ms) as the Node profile.
         user_turn_grace_secs=_float(env, "PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000, 0, 30_000) / 1000,
         max_context_messages=_int(env, "MAX_CONTEXT_MESSAGES", 40, 4, 200),

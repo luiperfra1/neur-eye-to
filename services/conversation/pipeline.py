@@ -114,7 +114,15 @@ class RealProviders:
         from pipecat.audio.vad.silero import SileroVADAnalyzer
         from pipecat.audio.vad.vad_analyzer import VADParams
 
-        return SileroVADAnalyzer(params=VADParams(stop_secs=self.settings.vad_stop_secs))
+        s = self.settings
+        return SileroVADAnalyzer(
+            params=VADParams(
+                confidence=s.vad_confidence,
+                start_secs=s.vad_start_secs,
+                stop_secs=s.vad_stop_secs,
+                min_volume=s.vad_min_volume,
+            )
+        )
 
 
 class PipecatEngine:

@@ -9,13 +9,20 @@ from __future__ import annotations
 import asyncio
 import platform
 import threading
-from collections.abc import Callable
-from typing import Any
+from collections.abc import AsyncGenerator, Callable
+from typing import Any, cast
 
-from pipecat.services.whisper.stt import MLXModel, Model, WhisperSTTService, WhisperSTTServiceMLX
+import numpy as np
+from loguru import logger
+from pipecat.frames.frames import ErrorFrame, Frame, TranscriptionFrame
+from pipecat.services.whisper.stt import WhisperSTTService, WhisperSTTServiceMLX
 from pipecat.transcriptions.language import Language
+from pipecat.utils.time import time_now_iso8601
+from pipecat.utils.types import assert_given, require_given
+from typing_extensions import override
 
 from config import Settings
+from whisper_tuning import accept_segment, resolve_whisper_model
 
 ModelKey = tuple[str, str, str]  # model, device, compute_type
 
@@ -45,9 +52,6 @@ class ModelCache:
             self._models.clear()
 
 
-_MODELS = {"large-v3-turbo": Model.LARGE_V3_TURBO.value}
-
-
 def _faster_whisper_loader(name: str, device: str, compute_type: str) -> Callable[[], Any]:
     def load() -> Any:
         from faster_whisper import WhisperModel
@@ -60,7 +64,11 @@ def _faster_whisper_loader(name: str, device: str, compute_type: str) -> Callabl
 class SharedWhisperSTT(WhisperSTTService):
     """pipecat 1.17 calls `_load()` from `WhisperSTTService.__init__` (verified in the installed
     version); here it takes the model from the cache instead of building a new one. Audio buffers
-    live in each processor instance, never in the shared model."""
+    live in each processor instance, never in the shared model.
+
+    Overrides `run_stt` so decoding disables cross-window conditioning (avoiding loops) and applies
+    dysarthria-friendly `no_speech_prob` + `avg_logprob` filtering instead of Pipecat's strict 0.4 cut.
+    """
 
     cache: ModelCache = ModelCache()
     loader_factory: Callable[[str, str, str], Callable[[], Any]] = staticmethod(_faster_whisper_loader)
@@ -72,9 +80,120 @@ class SharedWhisperSTT(WhisperSTTService):
         if unsupported:
             raise ValueError(unsupported)
 
+    @override
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
+        if not self._model:
+            yield ErrorFrame("Whisper model not available")
+            return
+
+        await self.start_processing_metrics()
+        audio_float = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
+        language = cast("Language | None", assert_given(self._settings.language))
+        model = self._model
+        hotwords = assert_given(self._settings.hotwords)
+        initial_prompt = assert_given(self._settings.initial_prompt)
+        threshold = assert_given(self._settings.no_speech_prob)
+        no_speech_threshold = threshold if threshold is not None else 0.85
+
+        def transcribe() -> list[Any]:
+            segments, _ = model.transcribe(
+                audio_float,
+                language=language,
+                hotwords=hotwords,
+                initial_prompt=initial_prompt,
+                condition_on_previous_text=False,
+                no_speech_threshold=no_speech_threshold,
+            )
+            return list(segments)
+
+        segments = await asyncio.to_thread(transcribe)
+        parts: list[str] = []
+        for segment in segments:
+            kept = accept_segment(
+                getattr(segment, "text", ""),
+                no_speech_prob=float(getattr(segment, "no_speech_prob", 0.0)),
+                avg_logprob=getattr(segment, "avg_logprob", None),
+                compression_ratio=getattr(segment, "compression_ratio", None),
+                no_speech_threshold=no_speech_threshold,
+            )
+            if kept:
+                parts.append(kept)
+
+        await self.stop_processing_metrics()
+
+        text = " ".join(parts).strip()
+        if text:
+            await self._handle_transcription(text, True, language)
+            logger.debug(f"Transcription: [{text}]")
+            yield TranscriptionFrame(
+                text,
+                self._user_id,
+                time_now_iso8601(),
+                language,
+            )
+
+
+class PromptedWhisperSTTMLX(WhisperSTTServiceMLX):
+    """MLX Whisper processor that forwards `initial_prompt`, `condition_on_previous_text=False`,
+    and dysarthria-friendly `no_speech_prob` filtering to `mlx_whisper.transcribe`."""
+
+    def __init__(self, *, initial_prompt: str | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._initial_prompt = initial_prompt
+
+    @override
+    async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame, None]:
+        try:
+            import mlx_whisper
+
+            await self.start_processing_metrics()
+            audio_float = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
+            model_path = require_given(self._settings.model, "Whisper model")
+            language = cast("Language | None", assert_given(self._settings.language))
+            threshold = assert_given(self._settings.no_speech_prob)
+            no_speech_threshold = threshold if threshold is not None else 0.85
+
+            kwargs: dict[str, Any] = {
+                "path_or_hf_repo": model_path,
+                "temperature": (0.0, 0.2),
+                "language": language,
+                "condition_on_previous_text": False,
+                "no_speech_threshold": no_speech_threshold,
+            }
+            if self._initial_prompt:
+                kwargs["initial_prompt"] = self._initial_prompt
+
+            chunk = await asyncio.to_thread(mlx_whisper.transcribe, audio_float, **kwargs)
+            parts: list[str] = []
+            for segment in cast("list[dict[str, Any]]", chunk.get("segments", [])):
+                kept = accept_segment(
+                    str(segment.get("text", "")),
+                    no_speech_prob=float(segment.get("no_speech_prob", 0.0)),
+                    avg_logprob=segment.get("avg_logprob"),
+                    compression_ratio=segment.get("compression_ratio"),
+                    no_speech_threshold=no_speech_threshold,
+                )
+                if kept:
+                    parts.append(kept)
+
+            await self.stop_processing_metrics()
+
+            text = " ".join(parts).strip()
+            if text:
+                await self._handle_transcription(text, True, language)
+                logger.debug(f"Transcription: [{text}]")
+                yield TranscriptionFrame(
+                    text,
+                    self._user_id,
+                    time_now_iso8601(),
+                    language,
+                )
+        except Exception as e:
+            yield ErrorFrame(error=f"Unknown error occurred: {e}")
+
 
 def stt_key(settings: Settings) -> ModelKey:
-    name = _MODELS.get(settings.whisper_model, settings.whisper_model)
+    name = resolve_whisper_model(settings.whisper_model, settings.whisper_device)
     return (name, settings.whisper_device, settings.whisper_compute_type)
 
 
@@ -96,14 +215,24 @@ async def build_stt(settings: Settings) -> Any:
     """Fresh STT processor for one pipeline. Never loads a model on the event loop."""
     _check_device(settings)
     if settings.whisper_device == "mlx":
-        name = {"large-v3-turbo": MLXModel.LARGE_V3_TURBO.value}.get(settings.whisper_model, settings.whisper_model)
-        return WhisperSTTServiceMLX(
-            settings=WhisperSTTServiceMLX.Settings(model=name, language=Language.ES)
+        name = resolve_whisper_model(settings.whisper_model, "mlx")
+        return PromptedWhisperSTTMLX(
+            initial_prompt=settings.whisper_initial_prompt,
+            settings=PromptedWhisperSTTMLX.Settings(
+                model=name,
+                language=Language.ES,
+                no_speech_prob=settings.whisper_no_speech_prob,
+            ),
         )
     key = stt_key(settings)
     await SharedWhisperSTT.cache.aget(key, SharedWhisperSTT.loader_factory(*key))  # no-op when warm
     return SharedWhisperSTT(
         device=settings.whisper_device,
         compute_type=settings.whisper_compute_type,
-        settings=SharedWhisperSTT.Settings(model=key[0], language=Language.ES),
+        settings=SharedWhisperSTT.Settings(
+            model=key[0],
+            language=Language.ES,
+            no_speech_prob=settings.whisper_no_speech_prob,
+            initial_prompt=settings.whisper_initial_prompt,
+        ),
     )
