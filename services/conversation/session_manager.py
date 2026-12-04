@@ -433,7 +433,14 @@ class SessionManager:
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
         try:
-            link = await bridge_transition(self.engine.complete, body.nextQuestion)
+            link = await bridge_transition(
+                self.engine.complete,
+                body.nextQuestion,
+                natural=body.natural,
+                previous_question=body.previousQuestion,
+                patient_answer=body.patientAnswer,
+                memory_question=body.memoryQuestion,
+            )
         except Exception as error:
             logger.error("bridge failed: {}", type(error).__name__)
             link = None
@@ -448,7 +455,19 @@ class SessionManager:
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
         try:
-            text = await assist_reply(self.engine.complete, body.instruction, body.text, body.aside)
+            text = await assist_reply(
+                self.engine.complete,
+                body.instruction,
+                body.text,
+                body.aside,
+                natural=body.natural,
+                assistant_name=body.assistantName,
+                protocol_title=body.protocolTitle,
+                step_title=body.stepTitle,
+                step_type=body.stepType,
+                memory_question=body.memoryQuestion,
+                history=body.history,
+            )
         except Exception as error:
             logger.error("assist failed: {}", type(error).__name__)
             text = None

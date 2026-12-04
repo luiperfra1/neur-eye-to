@@ -149,6 +149,7 @@ const definition = {
   title: 'Protocolo URJC · Poner la mesa',
   assistantName: 'Marta',
   repeatLead: 'Claro, se lo repito.', // R5 of the Word
+  strictMode: false,
   window: { responseMs: 10000, automaticRepetitions: 2 },
   source: { file: src.sourceFileName, sha256: src.sourceSha256, priority: src.sourcePriority },
   start: 'F0.1.saludo',

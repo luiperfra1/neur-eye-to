@@ -17,6 +17,8 @@ export type LoadedDefinition = {
   hash: string;
   node(id: string): ProtocolNode;
   dual(parent: string): ProtocolDefinition['dualTasks'][number] | undefined;
+  /** Effective strictMode for a given node (per-node override if present, otherwise protocol default). */
+  strictMode(nodeId: string): boolean;
 };
 
 /** True when nothing from `from` to the end would be asked under communication support: only omitted or purely informative nodes remain. */
@@ -129,6 +131,7 @@ export function parseDefinition(raw: string, overlayRaw?: string): LoadedDefinit
       return n;
     },
     dual: (parent) => definition.dualTasks.find((d) => d.parent === parent),
+    strictMode: (nodeId) => nodes.get(nodeId)?.strictMode ?? definition.strictMode,
   };
 }
 

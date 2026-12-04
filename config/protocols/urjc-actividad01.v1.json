@@ -5,6 +5,7 @@
   "title": "Protocolo URJC · Poner la mesa",
   "assistantName": "Marta",
   "repeatLead": "Claro, se lo repito.",
+  "strictMode": false,
   "window": {
     "responseMs": 10000,
     "automaticRepetitions": 2

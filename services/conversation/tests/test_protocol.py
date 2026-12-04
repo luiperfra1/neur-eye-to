@@ -138,3 +138,133 @@ async def test_speech_start_is_announced_for_each_segment():
     # A restart inside the same logical turn keeps its identity.
     await bridge.process_frame(UserStartedSpeakingFrame(), FrameDirection.UPSTREAM)
     assert ids[1] == ids[0]
+
+
+def test_classifier_accepts_conversational_comment_act():
+    out = parse_proposal(
+        raw(intent="unclear", answerCode=None, needsReview=False, act="comment", candidate="none"),
+        set(ALLOWED),
+    )
+    assert out["status"] == "ok" and out["act"] == "comment" and out["candidate"] == "none"
+
+
+async def test_natural_assist_includes_context_history_and_validates_safely():
+    from protocol_assist import build_messages, parse_reply, reply
+
+    msgs = build_messages(
+        "Del 0 al 5, ¿cuánto dolor tiene ahora?",
+        "¿Para qué quieres saber esto?",
+        natural=True,
+        assistant_name="Marta",
+        protocol_title="Protocolo URJC · Poner la mesa",
+        step_title="Dolor: primera medida",
+        step_type="pain",
+        memory_question=False,
+        history=[{"role": "assistant", "text": "Hola, soy Marta."}, {"role": "patient", "text": "Bien, gracias."}],
+    )
+    assert "terapia ocupacional" in msgs[0]["content"]
+    assert "Protocolo URJC · Poner la mesa" in msgs[1]["content"]
+    assert "<historial>" in msgs[1]["content"] and "Bien, gracias." in msgs[1]["content"]
+
+    natural_text = (
+        "Lo necesito para saber su estado de salud actual y qué impacto tiene en su vida diaria, "
+        "y así poder acompañarle mejor durante toda la actividad. Por eso, ¿podría decirme qué nivel "
+        "de dolor tiene ahora mismo del 0 al 5?"
+    )
+    # 44 words passes both, and a longer 60-word natural reply passes natural mode while failing strict 45-word cap.
+    longer = natural_text + " Si tiene alguna molestia concreta también puede comentármela sin ningún problema antes de darme el número."
+    assert parse_reply(longer) is None
+    assert parse_reply(longer, max_words=90) == longer
+
+    async def fake(_messages):
+        return longer
+
+    got = await reply(fake, "Del 0 al 5, ¿cuánto dolor tiene ahora?", "¿Para qué quieres saber esto?", natural=True)
+    assert got == longer
+    # Aside replies never contain a question mark even in natural mode.
+    assert await reply(fake, "Del 0 al 5", "Un 2, ¿para qué?", aside=True, natural=True) is None
+
+
+async def test_natural_bridge_allows_warm_acknowledgement_but_blocks_clinical_grading():
+    from protocol_bridge import build_messages, parse_transition, transition
+
+    msgs = build_messages(
+        "¿Le gustaría salir más a la calle?",
+        natural=True,
+        previous_question="¿Qué ha hecho esta mañana?",
+        patient_answer="He paseado al perro.",
+        memory_question=False,
+    )
+    assert "<respuesta>" in msgs[1]["content"] and "He paseado al perro." in msgs[1]["content"]
+    assert parse_transition("Qué buena forma de empezar la mañana con un paseo.", "¿Le gustaría salir más?", natural=True)
+    assert parse_transition("¡Correcto, acertó!", "¿Le gustaría salir más?", natural=True) is None
+    assert parse_transition("¿Le gustó el paseo?", "¿Le gustaría salir más?", natural=True) is None
+    # Echoing a unique content word from the next question is still rejected.
+    assert parse_transition("Qué bien salir a la calle.", "¿Le gustaría salir más a la calle?", natural=True) is None
+
+    async def fake(_messages):
+        return "Gracias por compartir cómo ha sido su mañana."
+
+    out = await transition(
+        fake,
+        "¿Cuántas personas van a comer?",
+        natural=True,
+        previous_question="¿Qué ha hecho esta mañana?",
+        patient_answer="He desayunado café.",
+    )
+    assert out == "Gracias por compartir cómo ha sido su mañana."
+
+
+async def test_assist_and_bridge_endpoints_accept_natural_fields_and_stay_backwards_compatible():
+    class ScriptedEngine(FakeEngine):
+        def __init__(self) -> None:
+            super().__init__()
+            self.seen: list[list[dict[str, str]]] = []
+
+        async def complete(self, messages):
+            self.seen.append(messages)
+            if "transición" in messages[0]["content"]:
+                return "Gracias por contármelo, vamos poco a poco."
+            return "Lo necesito para saber cómo se encuentra hoy. ¿Cuánto dolor tiene del 0 al 5?"
+
+    engine = ScriptedEngine()
+    client, _, manager = await client_for(engine)
+    try:
+        assert (await client.post("/internal/sessions", headers=H, json=protocol_body())).status_code == 200
+        # Minimal backwards-compatible assist call
+        r1 = await client.post(
+            f"/internal/sessions/{EID}/assist",
+            headers=H,
+            json={
+                "requestId": "a1", "generation": 1, "executionId": EID, "visitId": "v1", "taskEpoch": 0,
+                "instruction": "Del 0 al 5, ¿cuánto dolor tiene?", "text": "¿Para qué?",
+            },
+        )
+        assert r1.status_code == 200 and r1.json()["reply"]
+        # Enriched natural assist call
+        r2 = await client.post(
+            f"/internal/sessions/{EID}/assist",
+            headers=H,
+            json={
+                "requestId": "a2", "generation": 1, "executionId": EID, "visitId": "v1", "taskEpoch": 0,
+                "instruction": "Del 0 al 5, ¿cuánto dolor tiene?", "text": "¿Para qué quieres saber esto?",
+                "natural": True, "assistantName": "Marta", "protocolTitle": "Protocolo URJC",
+                "stepTitle": "Dolor", "stepType": "pain", "memoryQuestion": False,
+                "history": [{"role": "assistant", "text": "Hola."}],
+            },
+        )
+        assert r2.status_code == 200 and "0 al 5?" in r2.json()["reply"]
+        assert "<historial>" in engine.seen[-1][1]["content"]
+        # Natural bridge call
+        r3 = await client.post(
+            f"/internal/sessions/{EID}/bridge",
+            headers=H,
+            json={
+                "requestId": "b1", "generation": 1, "executionId": EID,
+                "nextQuestion": "¿Ve el imán en la nevera?",
+                "natural": True, "previousQuestion": "¿Cuánto dolor tiene?", "patientAnswer": "Un 2.",
+            },
+        )
+        assert r3.status_code == 200 and r3.json()["transition"] == "Gracias por contármelo, vamos poco a poco."
+    finally:
+        await manager.shutdown()

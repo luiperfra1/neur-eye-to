@@ -105,7 +105,7 @@ export function ProtocolTaskPanel({
         Fase {current.phase} · {current.title}
       </p>
       <p className="protocol-status" role="status" aria-live="polite">
-        {STATUS[execution.status] ?? execution.status}
+        {STATUS[execution.status] ?? execution.status} · {current.strictMode ? 'Modo estricto' : 'Modo conversacional'}
       </p>
       <blockquote className="protocol-instruction">{current.instruction}</blockquote>
       {current.dual ? (

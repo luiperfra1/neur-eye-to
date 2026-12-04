@@ -34,6 +34,7 @@ export function publicState(loaded: LoadedDefinition, execution: ProtocolExecuti
       title: node.title,
       instruction: execution.interaction?.communicationSupport && !focus ? (node.communicationSupport?.utterance ?? node.utterance) : (focus ?? node).utterance,
       type: node.type,
+      strictMode: loaded.strictMode((focus ?? node).id),
       dual: dual
         ? {
             parent: node.id,

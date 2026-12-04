@@ -144,7 +144,7 @@ class Machine {
 
   /** Set while a patient's answer is being applied: the next question is then paced and may be linked. */
   pace = false;
-  private from: string | null = null;
+  from: string | null = null;
   get adapted() {
     return this.s.interaction.communicationSupport;
   }

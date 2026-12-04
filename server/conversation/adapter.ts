@@ -66,15 +66,36 @@ export type ProtocolRef = {
   visitId: string;
   taskEpoch: number;
 };
+export type HistoryTurn = { role: 'assistant' | 'patient'; text: string };
+export type BridgeArgs = {
+  executionId: string;
+  nextQuestion: string;
+  natural?: boolean;
+  previousQuestion?: string;
+  patientAnswer?: string;
+  memoryQuestion?: boolean;
+};
+export type AssistArgs = ProtocolRef & {
+  instruction: string;
+  text: string;
+  aside?: boolean;
+  natural?: boolean;
+  assistantName?: string;
+  protocolTitle?: string;
+  stepTitle?: string;
+  stepType?: 'motor' | 'question' | 'pain';
+  memoryQuestion?: boolean;
+  history?: HistoryTurn[];
+};
 /** Private operations of the guided protocol. Node picks every word that is spoken. */
 export interface ProtocolVoice {
   speakProtocolUtterance(
     args: ProtocolRef & { utteranceId: string; promptId: string; text: string },
   ): Promise<void>;
-  /** Narrator: a brief link sentence for the next literal question, or null. Receives no patient content. */
-  bridgeProtocolTransition?(args: { executionId: string; nextQuestion: string }): Promise<string | null>;
-  /** Conversational reply to a turn the protocol could not route, or null. It carries no authority over the walkthrough. */
-  assistProtocolTurn?(args: ProtocolRef & { instruction: string; text: string; aside?: boolean }): Promise<string | null>;
+  /** Narrator: a brief link sentence for the next literal question, or null. */
+  bridgeProtocolTransition?(args: BridgeArgs): Promise<string | null>;
+  /** Conversational reply to a turn the protocol could not route (or to an aside), or null. Carries no authority over the walkthrough. */
+  assistProtocolTurn?(args: AssistArgs): Promise<string | null>;
   /** Stops and empties the audio; resolves only when the service confirmed it. */
   interruptOutput(): Promise<void>;
   classifyProtocolAnswer(
@@ -92,7 +113,7 @@ export interface ProtocolVoice {
     numericValue: number | null;
     needsReview: boolean;
     status: 'ok' | 'unresolved' | 'technical_error';
-    act: 'none' | 'question' | 'clarification' | 'greeting' | 'identity' | 'courtesy' | 'repetition' | 'time' | 'hint' | 'control' | 'withdrawal';
+    act: 'none' | 'question' | 'clarification' | 'comment' | 'greeting' | 'identity' | 'courtesy' | 'repetition' | 'time' | 'hint' | 'control' | 'withdrawal';
     candidate: 'none' | 'valid' | 'invalid_format';
     taskId: string;
     visitId: string;

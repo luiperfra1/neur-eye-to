@@ -68,6 +68,8 @@ export const nodeSchema = z
         replies: z.record(z.string(), z.string()),
       })
       .optional(),
+    /** Optional per-node override for strict scripted flow (true) vs. natural conversational freedom (false). */
+    strictMode: z.boolean().optional(),
   })
   .strict();
 export const definitionSchema = z
@@ -78,6 +80,8 @@ export const definitionSchema = z
     title: z.string(),
     assistantName: z.string(),
     repeatLead: z.string(),
+    /** When false, the assistant may respond naturally to user questions/remarks before returning to the pending step. */
+    strictMode: z.boolean().default(true),
     window: z.object({ responseMs: z.number().int().positive(), automaticRepetitions: z.literal(2) }),
     source: z.object({ file: z.string(), sha256: z.string(), priority: z.string() }),
     start: z.string(),
@@ -515,6 +519,7 @@ export type ProtocolPublicState = {
     title: string;
     instruction: string;
     type: ProtocolNode['type'];
+    strictMode: boolean;
     dual: null | { parent: string; triggerLabel: string; index: number; total: number; questionTitle: string | null };
     outcomes: Array<{ code: string; label: string }>;
     milestone: null | { code: string; label: string };

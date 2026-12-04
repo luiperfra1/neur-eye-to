@@ -14,6 +14,7 @@ import {
   ConversationError,
   isVoiceAdapter,
   hasProtocolVoice,
+  type HistoryTurn,
   type ProtocolVoice,
   type AdapterEvent,
   type AdapterFactory,
@@ -23,7 +24,7 @@ import {
 import { MockAdapter } from './conversation/mock';
 import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
-import { loadDefinition } from './protocol/definition';
+import { loadDefinition, type LoadedDefinition } from './protocol/definition';
 import { buildProtocolResult } from './protocol/result';
 import { interactionSettingsSchema, type AnswerFacts, type DeliveryFailure, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
@@ -31,8 +32,8 @@ import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
-import { ambiguousNumber, candidateFormat, classifyAnswer, hasOtherAct, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
-import { asksWellbeing, dayAck, norm, HINT_LEAD, noted, socialAct, socialLead, usefulLink } from './protocol/dialogue';
+import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
+import { asksAssistantName, asksWellbeing, dayAck, isMemoryNode, norm, HINT_LEAD, noted, shortQuestion, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -148,6 +149,7 @@ export class Sessions {
     private mode: ConversationMode = 'mock',
     private clock: Clock = systemClock,
     private profile: InteractionProfile = readInteractionProfile(),
+    private loadProtocol: (protocolId: string) => LoadedDefinition = loadDefinition,
   ) {
     // An adapter cannot survive process restart. Never silently resume an assessment.
     for (const e of store.evaluations().filter((e) => !terminal(e.status))) {
@@ -270,7 +272,7 @@ export class Sessions {
     let loadedProtocol: ReturnType<typeof loadDefinition> | null = null;
     if (scale.mode === 'protocol') {
       try {
-        loadedProtocol = scale.protocol ? loadDefinition(scale.protocol) : null;
+        loadedProtocol = scale.protocol ? this.loadProtocol(scale.protocol) : null;
       } catch {
         loadedProtocol = null;
       }
@@ -378,12 +380,51 @@ export class Sessions {
     else await initialize();
     return this.get(id);
   }
-  /** Brief link before the next question. Sensitive questions use a neutral catalog sentence and no model. */
+  /** Recent session messages kept in memory for coherent multi-turn replies when strictMode is false. */
+  private recentHistory(runtime: Runtime, excludeLatestPatientText?: string): HistoryTurn[] {
+    const msgs = runtime.evaluation.messages;
+    const end =
+      excludeLatestPatientText !== undefined &&
+      msgs.length > 0 &&
+      msgs.at(-1)!.role === 'patient' &&
+      msgs.at(-1)!.text === excludeLatestPatientText
+        ? msgs.length - 1
+        : msgs.length;
+    return msgs
+      .slice(Math.max(0, end - 6), end)
+      .filter((m) => m.text.trim().length > 0)
+      .map((m) => ({ role: m.role, text: m.text.slice(0, 600) }));
+  }
+  /** Safe metadata passed to Python when generating natural conversational replies (`strictMode: false`). */
+  private assistContext(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    focusId: string,
+    currentText: string,
+  ) {
+    const focus = controller.loaded.node(focusId);
+    const natural = !controller.loaded.strictMode(focusId);
+    const memoryQuestion = isMemoryNode(focus);
+    return {
+      natural,
+      protocolTitle: controller.loaded.definition.title,
+      stepTitle: focus.title,
+      stepType: focus.type,
+      memoryQuestion,
+      // Never disclose the assistant's own name while the question asks whether the patient remembers it.
+      ...(asksAssistantName(focus.utterance) ? {} : { assistantName: controller.state.assistantName }),
+      ...(natural ? { history: this.recentHistory(runtime, currentText) } : {}),
+    };
+  }
+  /** Brief link before the next question. Disabled in strictMode; contextual and natural when strictMode is false. */
   private narrate(runtime: Runtime, adapter: ProtocolVoice, fx: Extract<Effect, { type: 'speak' }>): Promise<string | null> {
     const controller = runtime.protocol!;
+    if (controller.loaded.strictMode(fx.promptId)) return Promise.resolve(null);
     // No link is the fallback: a fixed filler would claim an understanding nobody checked.
     if (!adapter.bridgeProtocolTransition) return Promise.resolve(null);
     const budget = controller.state.interaction.profile.bridgeTimeoutMs;
+    const fromNode = fx.bridge ? controller.loaded.node(fx.bridge.fromNodeId) : null;
+    const lastPatient = [...runtime.evaluation.messages].reverse().find((m) => m.role === 'patient')?.text;
     return new Promise((resolve) => {
       // Single settlement: whatever arrives after the timeout is ignored, never audited as used.
       let settled = false;
@@ -396,7 +437,13 @@ export class Sessions {
       };
       const timer = this.clock.after(budget, () => settle('timeout', null));
       adapter
-        .bridgeProtocolTransition!({ executionId: controller.state.id, nextQuestion: fx.text })
+        .bridgeProtocolTransition!({
+          executionId: controller.state.id,
+          nextQuestion: fx.text,
+          natural: true,
+          ...(fromNode ? { previousQuestion: fromNode.utterance, memoryQuestion: isMemoryNode(fromNode) } : {}),
+          ...(lastPatient ? { patientAnswer: lastPatient.slice(0, 600) } : {}),
+        })
         .then((t) => {
           const link = usefulLink(t);
           settle(t === null ? 'empty' : link ? 'used' : 'useless', link);
@@ -819,17 +866,20 @@ export class Sessions {
     runtime.unpresented = null;
     c.dispatch({ type: 'assistant.recovery', promptId: c.focusNodeId(), ...(lead ? { lead } : {}) });
   }
-  /** The person is never ignored: what the protocol cannot route gets a bounded conversational reply or a local recovery. */
+  /** The person is never ignored: in conversational mode (`strictMode: false`) replies naturally and guides back to the step; in strict mode repeats verbatim. */
   private answerPatient(
     runtime: Runtime,
     controller: NonNullable<Runtime['protocol']>,
     instruction: string,
     text: string,
     ref: Ref,
+    fallbackLead?: string,
   ) {
     const adapter = runtime.adapter;
     if (runtime.evaluation.status !== 'active') return;
     const focusId = controller.focusNodeId();
+    const focus = controller.loaded.node(focusId);
+    const strict = controller.loaded.strictMode(focusId);
     const fresh = this.guard(runtime, controller, ref);
     const profile = controller.state.interaction.profile;
     // Interpreting or helping is not silence from the person: the wait stays closed while this works.
@@ -847,19 +897,27 @@ export class Sessions {
       // With communication support nothing may ask the person to speak or confirm: only a neutral phrase.
       if (controller.state.interaction.communicationSupport)
         return void this.speakCatalog(runtime, 'technical_neutral', false, { guard: fresh, settled: done });
-      if (!reply || !controller.state.window) {
+      if (!reply) {
+        if (fallbackLead)
+          return void controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead: fallbackLead }, { ...ref });
         // Local fallback: the assistant re-asks without counting a repetition the person never requested.
         runtime.unpresented = null;
-        return void controller.dispatch(
-          { type: 'assistant.recovery', promptId: focusId, ...(reply ? { lead: reply } : {}) },
-          { ...ref },
-        );
+        return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId }, { ...ref });
       }
-      void this.speakSupport(runtime, reply, false, { guard: fresh, settled: done });
+      if (!controller.state.window) {
+        runtime.unpresented = null;
+        return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId, lead: reply }, { ...ref });
+      }
+      // Ensure a natural reply to a question/pain node always brings the person back to the pending question.
+      const spoken =
+        focus.type !== 'motor' && !/[?¿]/.test(reply)
+          ? `${reply} ${shortQuestion(focus, instruction, controller.state.interaction.communicationSupport)}`
+          : reply;
+      void this.speakSupport(runtime, spoken, false, { guard: fresh, settled: done });
     };
-    if (controller.state.interaction.communicationSupport || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
+    if (strict || controller.state.interaction.communicationSupport || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
       return queueMicrotask(() => settle(null));
-    budget = this.clock.after(profile.assistBudgetMs ?? 2000, () => settle(null));
+    budget = this.clock.after(profile.assistBudgetMs ?? 6000, () => settle(null));
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
@@ -867,6 +925,7 @@ export class Sessions {
         taskEpoch: ref.taskEpoch,
         instruction,
         text,
+        ...this.assistContext(runtime, controller, focusId, text),
       })
       .then((reply) => settle(reply), () => settle(null));
   }
@@ -885,6 +944,7 @@ export class Sessions {
     skipModel = false,
   ) {
     const focusId = controller.focusNodeId();
+    const strict = controller.loaded.strictMode(focusId);
     // The candidate outlives the person speaking again: only a real change of context discards it.
     const fresh = this.guard(runtime, controller, ref, false);
     const adapter = runtime.adapter;
@@ -910,7 +970,11 @@ export class Sessions {
     // Nothing is promised: where the model has nothing to say, a short fallback never invents data or policies.
     const fallback = perceptual
       ? 'Yo no puedo comprobarlo desde aquí.'
-      : act === 'greeting' || act === 'courtesy' ? socialLead({ kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName) : 'Disculpe, ahora no puedo atender eso.';
+      : act === 'greeting' || act === 'courtesy'
+        ? socialLead({ kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName)
+        : act === 'comment'
+          ? null
+          : 'Disculpe, ahora no puedo atender eso.';
     controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
     let settled = false;
     let budget: { cancel(): void } | null = null;
@@ -923,12 +987,15 @@ export class Sessions {
       if (!fresh()) return;
       // With communication support nothing is said that could ask for voice: the answer is simply applied.
       if (controller.state.interaction.communicationSupport) return void give();
+      const spoken = reply ?? fallback;
+      if (!spoken) return void give();
       this.store.audit('system', reply ? 'protocol.aside.answered' : 'protocol.aside.fallback', runtime.evaluation.id);
-      this.continueAfter(runtime, controller, ref, transcriptId, candidate, reply ?? fallback, give);
+      this.continueAfter(runtime, controller, ref, transcriptId, candidate, spoken, give);
     };
     if (perceptual) this.store.audit('system', 'protocol.elliptical.local_reply', runtime.evaluation.id);
-    if (skipModel || perceptual || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn) return queueMicrotask(() => finish(null));
-    budget = this.clock.after(profile.assistBudgetMs ?? 2000, () => finish(null));
+    if (strict || skipModel || perceptual || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
+      return queueMicrotask(() => finish(null));
+    budget = this.clock.after(profile.assistBudgetMs ?? 6000, () => finish(null));
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
@@ -937,6 +1004,7 @@ export class Sessions {
         instruction,
         text,
         aside: true,
+        ...this.assistContext(runtime, controller, focusId, text),
       })
       .then((reply) => finish(reply), () => finish(null));
   }
@@ -1110,6 +1178,7 @@ export class Sessions {
     )
       return void this.store.audit('system', 'protocol.stale_input', runtime.evaluation.id);
     const focus = controller.loaded.node(focusId);
+    const strict = controller.loaded.strictMode(focusId);
     const main = controller.loaded.node(controller.state.mainTaskId);
     const confirmable =
       main.type === 'motor' && controller.state.motorStatus === 'waiting' && main.completionPolicy?.allowPatientConfirmation
@@ -1163,6 +1232,9 @@ export class Sessions {
         case 'hint_request': {
           const lead = p.intent === 'hint_request' ? HINT_LEAD : socialLead(socialAct(text, controller.state.assistantName, asksWellbeing(focus.utterance)) ?? { kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName);
           this.store.audit('system', `protocol.lateral.${p.intent}`, runtime.evaluation.id);
+          // In conversational mode (`strictMode: false`), social turns can receive a natural reply while keeping the local phrase as fallback.
+          if (p.intent === 'social' && !strict && !controller.state.interaction.communicationSupport && isVoiceAdapter(runtime.adapter) && hasProtocolVoice(runtime.adapter) && runtime.adapter.assistProtocolTurn)
+            return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, target, lead);
           return controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead }, target);
         }
         case 'repeat_requested':
@@ -1236,18 +1308,23 @@ export class Sessions {
         .map((b) => [b.id, b.description]),
     );
     const otherAct = hasOtherAct(focus, text);
+    const elaboration = !strict && hasElaboration(focus, text);
     // Several numbers are an ambiguous attempt only when nothing suggests they belong to a question («¿entre tres y cuatro?»).
     if (first.intent === 'unclear' && !otherAct && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
     // A candidate with another act pending is held while that act is interpreted; a pure answer keeps the fast path.
     // A recognized local act (greeting, «¿es correcto?») does not cover a further question in the same turn.
     const residual = first.intent === 'answer' && first.lateral ? residualAct(focus, text, controller.state.assistantName) : null;
     const held =
-      first.intent === 'answer' && ((!first.lateral && otherAct) || residual !== null) && (!policyOn || candidateFormat(focus, first) === 'ok') ? first : null;
+      !strict && first.intent === 'answer' && ((!first.lateral && (otherAct || elaboration)) || residual !== null) && (!policyOn || candidateFormat(focus, first) === 'ok')
+        ? first
+        : null;
     // The aside is interpreted from what the local act left over, so it is not answered twice.
     const asideText = residual ?? text;
-    const voiced = hasProtocolVoice(adapter) && Object.keys(allowed).length > 0;
-    if (held && !voiced) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, 'question', true);
-    if (!held && (first.intent !== 'unclear' || !voiced)) return void apply(first);
+    if (!hasProtocolVoice(adapter) || Object.keys(allowed).length === 0) {
+      if (held) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, elaboration ? 'comment' : 'question', true);
+      return void apply(first);
+    }
+    if (!held && first.intent !== 'unclear') return void apply(first);
     // With a candidate in hand, the person speaking again does not discard it; a real context change does.
     const fresh = this.guard(runtime, controller, ref, !held);
     // The model may use what is expected to judge a sound-alike, since the transcription can be wrong.
@@ -1272,8 +1349,8 @@ export class Sessions {
     };
     // A failed interpretation never discards a held candidate: its aside gets the short fallback and the answer goes on.
     const fail = () =>
-      held ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, 'question', true) : apply({ intent: 'unclear', technical: true });
-    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 3000, () => decide(fail));
+      held ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, elaboration ? 'comment' : 'question', true) : apply({ intent: 'unclear', technical: true });
+    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 5000, () => decide(fail));
     void adapter
       .classifyProtocolAnswer({
         executionId: controller.state.id,
@@ -1296,18 +1373,31 @@ export class Sessions {
           // A model that broke its contract says nothing about the person: technical recovery, no attempt.
           const status = out.status ?? (out.intent === 'unclear' ? 'unresolved' : 'ok');
           const act = out.act ?? 'none';
-          const aside = ['question', 'clarification', 'identity', 'courtesy', 'greeting'].includes(act);
+          const aside = ['question', 'clarification', 'comment', 'identity', 'courtesy', 'greeting'].includes(act);
           if (held) {
             if (out.intent === 'withdrawal' || out.intent === 'control_attempt') return void apply({ intent: out.intent } as Proposal);
             // The local candidate is already valid: only the aside was uncertain, never the answer.
-            if (status !== 'ok' || aside || residual !== null) return void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, aside ? act : 'question', status !== 'ok');
+            if (status !== 'ok' || aside || residual !== null || elaboration)
+              return void this.answerWithAside(
+                runtime,
+                controller,
+                ref,
+                transcriptId,
+                held,
+                asideText,
+                aside ? act : elaboration ? 'comment' : 'question',
+                status !== 'ok',
+              );
             return void apply(held);
           }
           if (status === 'technical_error') return void apply({ intent: 'unclear', technical: true });
           // The model never completes a physical step: an ambiguous «ya está» is left to the clinician.
           if (out.needsReview || out.intent === 'unclear' || out.intent === 'completion_claimed') {
-            // A remark or question alone is answered and the question resumes; it is neither an answer nor an attempt.
-            if (aside && out.candidate !== 'invalid_format') return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
+            // In conversational mode (`strictMode: false`), a question or comment gets a natural reply and re-asks the pending step.
+            if (aside && out.candidate !== 'invalid_format') {
+              if (!strict) return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
+              if (['greeting', 'courtesy', 'identity'].includes(act)) return void apply({ intent: 'social' });
+            }
             const other = otherWordAnswer(focus, text);
             if (other) return void apply(other);
             if (out.candidate === 'invalid_format') return void apply({ intent: 'unclear', invalid: 'invalid_format' });
@@ -1320,8 +1410,8 @@ export class Sessions {
             if (!out.answerCode || !(out.answerCode in allowed)) return void apply({ intent: 'unclear', technical: true });
             const answer: Extract<Proposal, { intent: 'answer' }> = { intent: 'answer', answerCode: out.answerCode, ...(out.numericValue !== null ? { numericValue: out.numericValue } : {}) };
             if (policyOn && candidateFormat(focus, answer) === 'invalid_format') return void apply({ intent: 'unclear', invalid: 'invalid_format' });
-            // A valid answer plus a remark: reply to the remark first, then apply the answer once.
-            if (aside) return void this.answerWithAside(runtime, controller, ref, transcriptId, answer, text, act);
+            // In conversational mode, a valid answer plus a remark replies to the remark first, then applies the answer once.
+            if (aside && !strict) return void this.answerWithAside(runtime, controller, ref, transcriptId, answer, text, act);
             return void apply(answer);
           }
           apply({ intent: out.intent } as Proposal);

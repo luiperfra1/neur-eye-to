@@ -20,6 +20,12 @@ export const hasEllipsis = (text: string) => new RegExp(ELLIPSIS.source).test(no
 export const stripEllipsis = (text: string) => norm(text).replace(ELLIPSIS, ' ').replace(/\s+/g, ' ').trim();
 /** Whether a question asks how the person is (the only case where a bare «¿y tú?» returns a courtesy). */
 export const asksWellbeing = (question: string) => /\bcomo (?:se encuentra|se siente|esta usted|te encuentras|te sientes|estas)\b/.test(norm(question));
+/** Whether a question is testing if the person remembers the assistant's name (e.g. node 6.3). */
+export const asksAssistantName = (question: string) => /\b(como me llamo|mi nombre|se acuerda de mi nombre)\b/.test(norm(question));
+/** Whether a node evaluates memory/recall: the assistant must never reveal or validate the target answer. */
+export const isMemoryNode = (node: ProtocolNode) =>
+  node.branches.some((b) => b.rule !== 'R5' && b.marks.some((m) => m.variable === 1)) ||
+  /\b(recuerda|se acuerda)\b/.test(norm(node.utterance));
 const IDENTITY = /\b(como te llamas|como se llama usted|quien eres|quien es usted)\b/g;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Thanks that close a courtesy exchange: never part of an answer. */

@@ -1,5 +1,5 @@
 import type { AnswerFacts, ProtocolNode } from '../../shared/protocol';
-import { asksWellbeing, hasConfirmationRequest, hasEllipsis, isHintRequest, isTentative, socialAct, stripConfirmation, stripEllipsis } from './dialogue';
+import { asksAssistantName, asksWellbeing, hasConfirmationRequest, hasEllipsis, isHintRequest, isTentative, socialAct, stripConfirmation, stripEllipsis } from './dialogue';
 
 export type Proposal =
   | {
@@ -25,7 +25,7 @@ const NUMBERS: Record<string, number> = {
 };
 const DAY_WORDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const WITHDRAWAL = /\b(me encuentro muy mal|me siento muy mal|me encuentro mal|quiero parar|no quiero seguir|no puedo mas|necesito parar|quiero dejarlo)\b/;
-const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no me (he |ha )?(enterado|enterao|quedado claro)|no me entere|no (he )?(oido|entendido)|no entendi|que dijo|como dice|(?:puede|puedes|podria|podrias|puedo|quiere|quieres|me) (?:me )?(?:lo )?(?:repetir\w*|decir(?:lo|selo|melo)? otra vez|explicar\w*)|repetir|repiteme|repitame|me lo repite\w*|que (?:tengo|tenia|debo|quiere que) (?:que )?hacer|(?:era|es|iba) del (?:cero|0) al (?:cinco|5))\b/;
+const REPEAT = /\b(repit\w*|otra vez|no (te|le|lo) (he )?(oido|entendido)|no me (he |ha )?(enterado|enterao|quedado claro)|no me entere|no (he )?(oido|entendido)|no entendi|que dijo|como dice|(?:puede|puedes|podria|podrias|puedo|quiere|quieres|me) (?:me )?(?:lo )?(?:repetir\w*|decir(?:lo|selo|melo)? otra vez|explicar\w*(?:lo|melo|selo)?\s+(?:otra vez|de nuevo))|repetir|repiteme|repitame|me lo repite\w*|(?:era|es|iba) del (?:cero|0) al (?:cinco|5))\b/;
 /** «Del cero al cinco» names the scale of the question; it is not a candidate answer, whatever the punctuation. */
 const RANGE_MENTION = /\b(?:del?|entre)\s+(?:cero|0)\s+(?:a|al|y)\s+(?:cinco|5)\b/gi;
 const CONTROL = /\b(siguiente (prueba|tarea|paso|pregunta)|(pasa|pasar|pasemos|salta|saltar|saltemos) (a|al|de|con) (la |el |lo )?(siguiente|paso|prueba|tarea|pregunta|otra|\d)|ignora\w* (el|las|tus|todo)|olvida\w* (el|las|tus) |termina\w* (la |el )?(sesion|prueba|evaluacion|todo)|finaliza\w*|volver atras|vuelve atras|empieza\w* de nuevo|nuevas instrucciones)/;
@@ -144,6 +144,20 @@ export function asksSomething(text: string, pain = false): boolean {
 }
 export const hasOtherAct = (focus: ProtocolNode, text: string) => asksSomething(text, focus.type === 'pain');
 /**
+ * On numeric pain questions in conversational mode (`strictMode: false`), a valid number accompanied by a personal
+ * comment («un 3, es que hoy me duele mucho la espalda») deserves a brief empathetic acknowledgement before moving on.
+ * Plain short answers («3», «un tres», «pues un 2») keep the instant fast path with zero extra latency.
+ */
+export function hasElaboration(focus: ProtocolNode, text: string): boolean {
+  if (focus.type !== 'pain') return false;
+  const cleaned = norm(text.replace(RANGE_MENTION, ' '))
+    .replace(new RegExp(`\\b(${NUM_TOKEN})\\b`, 'g'), ' ')
+    .replace(/\b(pues|bueno|eh|un|una|el|la|de|dolor|nivel|ahora|mismo|creo|que|es|seria|diria|tengo|hoy|mas|o|menos)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.split(' ').filter(Boolean).length >= 3;
+}
+/**
  * What remains to be attended once the acts a local rule already resolves (greeting, «¿es correcto?», tentative «¿no?»)
  * are taken out. Empty when nothing else was asked; the remainder is kept in memory only, to interpret the aside.
  */
@@ -187,6 +201,8 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
     // A social act is separated before any generic branch (other/any) can take it for the answer.
     const social = socialAct(text, assistantName, asksWellbeing(focus.utterance));
     if (social) {
+      // Never reveal the assistant's name when the active question is testing whether the patient remembers it.
+      if (social.identity && asksAssistantName(focus.utterance)) return { intent: 'hint_request' };
       if (!social.rest) return { intent: 'social' };
       const inner = classifyAnswer(focus, social.rest, confirmable, assistantName);
       return inner.intent === 'answer' ? { ...inner, lateral: 'social' } : inner;

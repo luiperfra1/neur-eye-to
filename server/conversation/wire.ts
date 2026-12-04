@@ -155,7 +155,7 @@ export const speakAck = z
   .object({ requestId: opaqueId, generation, utteranceId: opaqueId, accepted: z.literal(true) })
   .strict();
 export const bridgeAck = z
-  .object({ requestId: opaqueId, generation, executionId: opaqueId, transition: z.string().max(200).nullable() })
+  .object({ requestId: opaqueId, generation, executionId: opaqueId, transition: z.string().max(260).nullable() })
   .strict();
 export const assistAck = z
   .object({
@@ -164,7 +164,7 @@ export const assistAck = z
     executionId: opaqueId,
     visitId: opaqueId,
     taskEpoch: z.number().int().min(0),
-    reply: z.string().max(600).nullable(),
+    reply: z.string().max(900).nullable(),
   })
   .strict();
 export const answerProposal = z
@@ -189,7 +189,7 @@ export const answerProposal = z
     needsReview: z.boolean(),
     /** `technical_error`: the model broke the contract, which says nothing about the person. `unresolved`: it could not tell. */
     status: z.enum(['ok', 'unresolved', 'technical_error']),
-    act: z.enum(['none', 'question', 'clarification', 'greeting', 'identity', 'courtesy', 'repetition', 'time', 'hint', 'control', 'withdrawal']),
+    act: z.enum(['none', 'question', 'clarification', 'comment', 'greeting', 'identity', 'courtesy', 'repetition', 'time', 'hint', 'control', 'withdrawal']),
     candidate: z.enum(['none', 'valid', 'invalid_format']),
   })
   .strict();

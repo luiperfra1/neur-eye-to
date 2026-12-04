@@ -4,6 +4,8 @@ import type { z } from 'zod';
 import {
   ConversationError,
   type AdapterEvent,
+  type AssistArgs,
+  type BridgeArgs,
   type MediaSink,
   type ProtocolRef,
   type ProtocolVoice,
@@ -516,7 +518,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     if (ack.requestId !== requestId || ack.generation !== generation || ack.utteranceId !== args.utteranceId)
       throw new ConversationError('INVALID_RESPONSE');
   }
-  async bridgeProtocolTransition(args: { executionId: string; nextQuestion: string }) {
+  async bridgeProtocolTransition(args: BridgeArgs) {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();
     const generation = this.generation;
@@ -525,7 +527,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
       throw new ConversationError('INVALID_RESPONSE');
     return out.transition;
   }
-  async assistProtocolTurn(args: ProtocolRef & { instruction: string; text: string; aside?: boolean }) {
+  async assistProtocolTurn(args: AssistArgs) {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();
     const generation = this.generation;
