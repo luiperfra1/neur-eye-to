@@ -179,17 +179,21 @@ class PipecatEngine:
         transport = build_transport(websocket, state)
         gate = LogicalTurnGate(state)
         if state.scripted:
+            from pipecat.turns.user_start import VADUserTurnStartStrategy
             from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
             from pipecat.turns.user_turn_strategies import UserTurnStrategies
 
+            # Disable raw-VAD barge-in by default so ambient room noises (dishes, chairs, coughs, speaker bleed)
+            # never cut off Marta mid-instruction; therapist controls still interrupt via ControlInterruptionFrame.
             user_params = LLMUserAggregatorParams(
                 vad_analyzer=vad,
                 user_turn_strategies=UserTurnStrategies(
+                    start=[VADUserTurnStartStrategy(enable_interruptions=self.settings.allow_barge_in)],
                     stop=[
                         SpeechTimeoutUserTurnStopStrategy(
                             user_speech_timeout=self.settings.user_turn_grace_secs, wait_for_transcript=True
                         )
-                    ]
+                    ],
                 ),
                 empty_user_turn=None,
             )

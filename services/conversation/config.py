@@ -31,14 +31,15 @@ class Settings:
     whisper_model: str = "large-v3"
     whisper_compute_type: str = "float16"
     whisper_initial_prompt: str | None = DEFAULT_WHISPER_INITIAL_PROMPT
-    whisper_no_speech_prob: float = 0.85
+    whisper_no_speech_prob: float = 0.75
     phonon_model_uri: str = "hf://gradium/phonon-40m-es"
     phonon_voice_index: int = 0
     phonon_voice: str = "Nerea"  # Castilian Spanish female voice of the Phonon catalog; empty uses the index
-    vad_confidence: float = 0.5
-    vad_start_secs: float = 0.2
+    vad_confidence: float = 0.68
+    vad_start_secs: float = 0.3
     vad_stop_secs: float = 1.4
-    vad_min_volume: float = 0.35
+    vad_min_volume: float = 0.5
+    allow_barge_in: bool = False
     user_turn_grace_secs: float = 1.0
     max_context_messages: int = 40
     tts_cancel_timeout_secs: float = 2.5
@@ -74,6 +75,18 @@ def _float(env: Mapping[str, str], name: str, default: float, low: float, high: 
     return value
 
 
+def _bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    raw = env.get(name)
+    if raw is None or not raw.strip():
+        return default
+    low = raw.strip().lower()
+    if low in {"true", "1", "yes"}:
+        return True
+    if low in {"false", "0", "no"}:
+        return False
+    raise ConfigError(f"{name} must be true or false")
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = os.environ if env is None else env
     token = env.get("CONVERSATION_INTERNAL_TOKEN", "")
@@ -106,6 +119,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         vad_start_secs=_float(env, "VAD_START_SECS", Settings.vad_start_secs, 0.05, 2.0),
         vad_stop_secs=_float(env, "VAD_STOP_SECS", Settings.vad_stop_secs, 0.1, 5.0),
         vad_min_volume=_float(env, "VAD_MIN_VOLUME", Settings.vad_min_volume, 0.0, 1.0),
+        allow_barge_in=_bool(env, "PROTOCOL_ALLOW_BARGE_IN", Settings.allow_barge_in),
         # Same unit and range (0–30000 ms) as the Node profile.
         user_turn_grace_secs=_float(env, "PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000, 0, 30_000) / 1000,
         max_context_messages=_int(env, "MAX_CONTEXT_MESSAGES", 40, 4, 200),

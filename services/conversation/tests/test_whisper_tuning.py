@@ -15,11 +15,13 @@ def test_defaults_use_large_v3_project_prompt_and_dysarthria_friendly_vad():
     # Memory recall targets are intentionally omitted from the default prompt.
     assert "imán" not in s.whisper_initial_prompt.lower()
     assert "marta" not in s.whisper_initial_prompt.lower()
-    assert s.whisper_no_speech_prob == 0.85
+    assert s.whisper_no_speech_prob == 0.75
     assert s.vad_stop_secs == 1.4
-    assert s.vad_confidence == 0.5
-    assert s.vad_start_secs == 0.2
-    assert s.vad_min_volume == 0.35
+    assert s.vad_confidence == 0.68
+    assert s.vad_start_secs == 0.3
+    assert s.vad_min_volume == 0.5
+    assert s.allow_barge_in is False
+    assert s.user_turn_grace_secs == 1.0
 
 
 def test_env_overrides_and_validation_for_whisper_and_vad():
@@ -68,11 +70,11 @@ def test_model_alias_resolution_for_faster_whisper_and_mlx():
 def test_accept_segment_keeps_soft_dysarthric_speech_and_drops_silence_hallucinations():
     # Soft single-word answer that Pipecat's default 0.4 / 0.6 filter used to drop:
     assert accept_segment(" tres ", no_speech_prob=0.68, avg_logprob=-0.55, compression_ratio=0.9) == "tres"
-    assert accept_segment("listo", no_speech_prob=0.78, avg_logprob=-0.65, compression_ratio=0.8) == "listo"
+    assert accept_segment("listo", no_speech_prob=0.72, avg_logprob=-0.65, compression_ratio=0.8) == "listo"
     # Genuine patient gratitude at low no_speech_prob stays untouched:
     assert accept_segment("Gracias.", no_speech_prob=0.2, avg_logprob=-0.3) == "Gracias."
-    # High no_speech_prob (>= 0.85) is dropped:
-    assert accept_segment("tres", no_speech_prob=0.88, avg_logprob=-0.5) is None
+    # High no_speech_prob (>= 0.75) is dropped:
+    assert accept_segment("tres", no_speech_prob=0.78, avg_logprob=-0.5) is None
     # Grey-zone segment with very low token confidence is dropped:
     assert accept_segment("mmm...", no_speech_prob=0.72, avg_logprob=-1.3) is None
     # Repetition hallucination loop is dropped:

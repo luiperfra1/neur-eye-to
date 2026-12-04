@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 HALLUCINATION_COMPRESSION_RATIO = 2.4
-LOW_CONFIDENCE_NO_SPEECH_FLOOR = 0.65
+LOW_CONFIDENCE_NO_SPEECH_FLOOR = 0.60
 LOW_CONFIDENCE_LOGPROB = -1.0
 
 # Known Whisper Spanish silence hallucinations (YouTube/subtitle corpus artifacts) that never belong in a therapy session.
@@ -40,7 +40,7 @@ def accept_segment(
     no_speech_prob: float,
     avg_logprob: float | None = None,
     compression_ratio: float | None = None,
-    no_speech_threshold: float = 0.85,
+    no_speech_threshold: float = 0.75,
 ) -> str | None:
     """Decide whether a decoded Whisper segment should be kept.
 
