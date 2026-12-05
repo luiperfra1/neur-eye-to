@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ShieldCheck, LockKeyhole, BrainCircuit, Database, Check, FileText } from 'lucide-react';
 import type { Settings as SettingsData, Audit } from '../shared/domain';
 import { api, formatDate } from './api';
+import { useCapabilities } from './hooks/useCapabilities';
 import { Button, PageTitle } from './components';
 
 export function Settings({
@@ -17,10 +18,16 @@ export function Settings({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [audit, setAudit] = useState<Audit[]>([]);
+  const [scales, setScales] = useState<{ id: string; title: string; version: string; mode: string }[]>([]);
+  const capabilities = useCapabilities();
+  const voiceMode = capabilities?.voiceAvailable === true;
   useEffect(() => {
     void api<Audit[]>('/audit')
       .then(setAudit)
       .catch((e) => setError(e.message));
+    void api<{ id: string; title: string; version: string; mode: string }[]>('/scales')
+      .then((list) => setScales(list.filter((x) => x.mode !== 'clinical')))
+      .catch(() => {});
   }, []);
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -98,8 +105,9 @@ export function Settings({
               <div className="info-box">
                 <strong>Sin grabaciones de audio</strong>
                 <p>
-                  Este prototipo no solicita acceso al micrófono. La conversación sin conservación
-                  es temporal y se descarta al cerrar la sesión.
+                  {voiceMode
+                    ? 'No se almacenan grabaciones de audio: el micrófono solo se activa bajo tu control dentro de la sesión y el audio se procesa en tiempo real sin guardarse. La conversación sin conservación se descarta al cerrar la sesión.'
+                    : 'En modo simulado no se solicita acceso al micrófono. La conversación sin conservación es temporal y se descarta al cerrar la sesión.'}
                 </p>
               </div>
               {error ? (
@@ -144,15 +152,22 @@ export function Settings({
               <BrainCircuit size={23} />
               <h2>Integración conversacional</h2>
             </div>
-            <span className="simulation-tag">Adaptador simulado</span>
+            <span className="simulation-tag">
+              {voiceMode ? 'Servicio de voz (Pipecat)' : 'Adaptador simulado'}
+            </span>
             <p>
-              Sin proveedor de IA conectado. La integración externa está preparada mediante una
-              interfaz independiente.
+              {voiceMode
+                ? 'Conectado al servicio local de voz y modelo conversacional bajo supervisión de la terapeuta.'
+                : 'Sin proveedor de IA conectado. La integración externa está preparada mediante una interfaz independiente.'}
             </p>
             <dl className="stacked-info">
               <div>
-                <dt>Escala disponible</dt>
-                <dd>Demostración técnica v1.0.0</dd>
+                <dt>Pruebas disponibles</dt>
+                <dd>
+                  {scales.length
+                    ? scales.map((s) => `${s.title} (v${s.version})`).join(' · ')
+                    : 'Demostración técnica v1.0.0'}
+                </dd>
               </div>
               <div>
                 <dt>Prompts</dt>

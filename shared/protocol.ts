@@ -288,6 +288,7 @@ export type ProtocolExecution = {
   protocolId: string;
   definitionVersion: string;
   definitionHash: string;
+  definitionStructureHash?: string;
   revision: number;
   taskEpoch: number;
   phaseId: string;

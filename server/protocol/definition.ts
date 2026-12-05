@@ -8,6 +8,7 @@ import {
   definitionSchema,
   interactionOverlaySchema,
   type ProtocolDefinition,
+  type ProtocolExecution,
   type ProtocolNode,
 } from '../../shared/protocol';
 
@@ -15,11 +16,58 @@ const root = resolve(import.meta.dirname, '../..');
 export type LoadedDefinition = {
   definition: ProtocolDefinition;
   hash: string;
+  /** Structural hash over nodes, phases, lanes, branches and marks (ignores strictMode/wording tweaks). */
+  structureHash: string;
   node(id: string): ProtocolNode;
   dual(parent: string): ProtocolDefinition['dualTasks'][number] | undefined;
   /** Effective strictMode for a given node (per-node override if present, otherwise protocol default). */
   strictMode(nodeId: string): boolean;
 };
+
+function computeStructureHash(def: ProtocolDefinition): string {
+  const skeleton = {
+    protocolId: def.protocolId,
+    version: def.version,
+    start: def.start,
+    dualTasks: def.dualTasks,
+    nodes: def.nodes.map((n) => ({
+      id: n.id,
+      phase: n.phase,
+      lane: n.lane,
+      type: n.type,
+      parent: n.parent ?? null,
+      next: n.next,
+      branches: n.branches.map((b) => ({
+        id: b.id,
+        trigger: b.trigger,
+        match: b.match ?? null,
+        to: b.to,
+        jump: b.jump,
+        marks: b.marks.map((m) => ({ variable: m.variable, weight: m.weight, condition: m.condition ?? null })),
+      })),
+    })),
+  };
+  return createHash('sha256').update(JSON.stringify(skeleton)).digest('hex');
+}
+
+/** True if `loaded` can safely interpret `ex` (exact hash, matching structureHash, or compatible legacy checkpoint). */
+export function matchesDefinition(loaded: LoadedDefinition, ex: ProtocolExecution): boolean {
+  if (loaded.hash === ex.definitionHash) return true;
+  if (ex.definitionStructureHash) return loaded.structureHash === ex.definitionStructureHash;
+  if (ex.definitionVersion !== loaded.definition.version) return false;
+  const ids = new Set(loaded.definition.nodes.map((n) => n.id));
+  const refs = [
+    ex.mainTaskId,
+    ...(ex.dialogueTaskId ? [ex.dialogueTaskId] : []),
+    ...ex.visitedMainTasks.map((v) => v.taskId),
+    ...ex.skipped.map((s) => s.nodeId),
+    ...(ex.answers ?? []).map((a) => a.nodeId),
+    ...ex.evidence.map((ev) => ev.nodeId),
+    ...ex.pain.map((p) => p.nodeId),
+    ...ex.exposures.map((x) => x.nodeId),
+  ];
+  return refs.every((id) => ids.has(id));
+}
 
 /** True when nothing from `from` to the end would be asked under communication support: only omitted or purely informative nodes remain. */
 export function omittedTail(loaded: LoadedDefinition, from: string): boolean {
@@ -125,6 +173,7 @@ export function parseDefinition(raw: string, overlayRaw?: string): LoadedDefinit
     hash: createHash('sha256')
       .update(overlayRaw === undefined ? raw : `${raw}\n${overlayRaw}`)
       .digest('hex'),
+    structureHash: computeStructureHash(definition),
     node: (id) => {
       const n = nodes.get(id);
       if (!n) throw new Error(`Unknown node ${id}`);

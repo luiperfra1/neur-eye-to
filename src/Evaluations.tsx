@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ProtocolResultView } from './components/ProtocolResultView';
 import {
   ArrowLeft,
@@ -103,10 +103,10 @@ export function History({
         </div>
       </section>
       <div className="info-box">
-        <strong>Resultados pendientes del protocolo</strong>
+        <strong>Puntuación clínica no configurada</strong>
         <p>
-          La escala de evaluación todavía no se ha incorporado. Este historial registra la actividad
-          técnica; no contiene puntuaciones clínicas.
+          Este historial registra la actividad y los resultados estructurados del recorrido guiado;
+          no genera puntuaciones clínicas validadas.
         </p>
       </div>
     </>
@@ -355,15 +355,17 @@ export function ActiveEvaluation({
   const voiceMode =
     capabilities?.voiceAvailable === true && evaluation?.conversationMode === 'pipecat';
   const conversationEnd = useRef<HTMLDivElement>(null);
+  const acceptEvaluation = useCallback((next: Evaluation) => {
+    setEvaluation((prev) => {
+      if (prev && prev.revision > next.revision) return prev;
+      lastUpdate.current = Date.now();
+      return next;
+    });
+  }, []);
   useEffect(() => {
     let alive = true;
     const accept = (e: Evaluation) => {
-      if (!alive) return;
-      setEvaluation((prev) => {
-        if (prev && prev.revision > e.revision) return prev;
-        lastUpdate.current = Date.now();
-        return e;
-      });
+      if (alive) acceptEvaluation(e);
     };
     api<Evaluation>(`/evaluations/${id}`)
       .then(accept)
@@ -393,7 +395,7 @@ export function ActiveEvaluation({
       source.close();
       clearInterval(tick);
     };
-  }, [id, refresh]);
+  }, [id, refresh, acceptEvaluation]);
   const voiceStopLocal = voice.stopLocal;
   const stoppedByState =
     !evaluation ||
@@ -439,8 +441,7 @@ export function ActiveEvaluation({
     setError('');
     try {
       const e = await api<Evaluation>(`/evaluations/${id}/control`, 'POST', { action });
-      setEvaluation(e);
-      lastUpdate.current = Date.now();
+      acceptEvaluation(e);
       await refresh();
       setConfirmation(null);
       if (terminal(e.status)) navigate(`/evaluations/${id}`);
@@ -457,8 +458,7 @@ export function ActiveEvaluation({
     setError('');
     try {
       const value = await api<Evaluation>(`/evaluations/${id}/messages`, 'POST', { text });
-      setEvaluation(value);
-      lastUpdate.current = Date.now();
+      acceptEvaluation(value);
       setText('');
     } catch (e) {
       setError((e as Error).message);
@@ -486,7 +486,10 @@ export function ActiveEvaluation({
     (evaluation.status === 'active'
       ? Math.max(0, Math.floor((now - lastUpdate.current) / 1000))
       : 0);
-  const canSend = connected && !busy && evaluation.status === 'active' && state === 'listening';
+  const voiceNeedsMic =
+    voiceMode && Boolean(evaluation.protocolExecution) && evaluation.captureState !== 'on';
+  const canSend =
+    connected && !busy && evaluation.status === 'active' && state === 'listening' && !voiceNeedsMic;
   const attention = evaluation.status === 'error' || state === 'disconnected';
   const assistantName = voiceMode ? 'Asistente conversacional' : 'Asistente simulado';
   const partial =
@@ -689,7 +692,9 @@ export function ActiveEvaluation({
               placeholder={
                 canSend
                   ? 'Escribe un mensaje para probar la interacción…'
-                  : 'La interacción está detenida o en proceso…'
+                  : voiceNeedsMic
+                    ? 'Activa la voz para iniciar o continuar el recorrido guiado…'
+                    : 'La interacción está detenida o en proceso…'
               }
               value={text}
               onChange={(e) => setText(e.target.value)}
@@ -701,7 +706,7 @@ export function ActiveEvaluation({
           </form>
           <p className="conversation-footnote">
             {voiceMode
-              ? `${evaluation.protocolExecution ? 'Recorrido guiado de investigación, pendiente de validación clínica; puntuación no configurada.' : 'Prototipo de investigación sin protocolo clínico ni puntuación.'} El micrófono solo funciona mientras la voz está activada y puedes escribir en cualquier momento.`
+              ? `${evaluation.protocolExecution ? 'Recorrido guiado de investigación, pendiente de validación clínica; puntuación no configurada.' : 'Prototipo de investigación sin protocolo clínico ni puntuación.'} El micrófono solo funciona mientras la voz está activada${evaluation.protocolExecution ? ' y puedes escribir cuando el asistente esté escuchando con la voz activa.' : ' y puedes escribir cuando el asistente esté escuchando.'}`
               : 'Sin micrófono ni grabación. «Escuchando» y «Hablando» representan estados simulados.'}
           </p>
         </section>
@@ -798,20 +803,22 @@ export function ActiveEvaluation({
         </div>
         <div className="control-buttons">
           {attention ? (
-            <Button
-              variant="secondary"
-              busy={busy}
-              disabled={!connected}
-              onClick={() => void control('reconnect')}
-            >
-              <RotateCcw size={19} />
-              Reconectar
-            </Button>
+            !evaluation.continuityLost ? (
+              <Button
+                variant="secondary"
+                busy={busy}
+                disabled={!connected || Boolean(evaluation.closure)}
+                onClick={() => void control('reconnect')}
+              >
+                <RotateCcw size={19} />
+                Reconectar
+              </Button>
+            ) : null
           ) : (
             <Button
               variant="secondary"
               busy={busy}
-              disabled={!connected}
+              disabled={!connected || Boolean(evaluation.closure)}
               onClick={() => void control(evaluation.status === 'paused' ? 'resume' : 'pause')}
             >
               {evaluation.status === 'paused' ? <Play size={19} /> : <Pause size={19} />}

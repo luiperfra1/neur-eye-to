@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Patient, Evaluation, User } from '../shared/domain';
 import { navigate } from './api';
+import { useCapabilities } from './hooks/useCapabilities';
 import { Avatar, Button, Empty, EvaluationRows, PageTitle, PanelLink } from './components';
 
 export function Dashboard({
@@ -31,6 +32,7 @@ export function Dashboard({
   const active = patients.filter((p) => !p.archived);
   const recent = evaluations.filter((e) => Date.parse(e.startedAt) > Date.now() - 30 * 86400000);
   const finished = evaluations.filter((e) => e.status === 'completed');
+  const voiceMode = useCapabilities()?.voiceAvailable === true;
   const stats = [
     {
       icon: UsersRound,
@@ -50,7 +52,7 @@ export function Dashboard({
       icon: Activity,
       value: finished.length,
       title: 'Sesiones finalizadas',
-      foot: 'Demostraciones técnicas',
+      foot: 'Evaluaciones completadas',
       color: 'amber',
     },
   ];
@@ -186,7 +188,11 @@ export function Dashboard({
           </span>
           <div>
             <h3>Un entorno de investigación, bajo tu control</h3>
-            <p>Asistente simulado · Sin audio · Sin resultados clínicos automáticos</p>
+            <p>
+              {voiceMode
+                ? 'Voz y protocolo guiado · Sin almacenamiento de audio · Sin resultados clínicos automáticos'
+                : 'Asistente simulado · Sin audio · Sin resultados clínicos automáticos'}
+            </p>
           </div>
           <span className="outline-pill">Prototipo v0.1</span>
         </section>

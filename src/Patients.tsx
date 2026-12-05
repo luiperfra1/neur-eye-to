@@ -607,7 +607,12 @@ export function StartEvaluation({
   const [scaleId, setScaleId] = useState('technical-demo');
   useEffect(() => {
     api<typeof scales>('/scales')
-      .then((list) => setScales(list.filter((x) => x.mode !== 'clinical')))
+      .then((list) => {
+        const available = list.filter((x) => x.mode !== 'clinical');
+        setScales(available);
+        const preferred = available.find((x) => x.mode === 'protocol') ?? available[0];
+        if (preferred) setScaleId(preferred.id);
+      })
       .catch(() => {});
   }, []);
   const isProtocol = scales.find((x) => x.id === scaleId)?.mode === 'protocol';
@@ -668,7 +673,7 @@ export function StartEvaluation({
         </strong>
         <p>
           {voiceMode
-            ? 'El micrófono se activa en todo momento dentro de la sesión.'
+            ? 'El micrófono permanece apagado hasta que pulses «Activar voz» dentro de la sesión.'
             : 'Prueba el intercambio de mensajes y los controles de sesión. No se capturará audio ni se generarán puntuaciones.'}
         </p>
       </div>

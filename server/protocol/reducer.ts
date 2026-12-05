@@ -42,6 +42,7 @@ export function createExecution(
     protocolId: d.protocolId,
     definitionVersion: d.version,
     definitionHash: loaded.hash,
+    definitionStructureHash: loaded.structureHash,
     revision: 0,
     taskEpoch: 0,
     phaseId: 'phase0',

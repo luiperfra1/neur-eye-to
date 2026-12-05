@@ -130,8 +130,8 @@ export function AuthScreen({
           <div className="research-note">
             <strong>Prototipo de investigación</strong>
             <p>
-              Utiliza exclusivamente datos ficticios. El asistente es simulado y la aplicación está
-              pendiente de validación clínica y de seguridad.
+              Utiliza exclusivamente datos ficticios. Prototipo de investigación pendiente de
+              validación clínica y de seguridad.
             </p>
           </div>
         </div>

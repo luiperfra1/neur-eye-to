@@ -304,9 +304,10 @@ export default function App() {
               <strong>NEUR-EYE TOS · Universidad de Sevilla</strong>
               <p>
                 Prototipo de investigación pendiente de validación clínica y de seguridad. Crea un
-                paciente ficticio, abre su ficha e inicia una demostración. El asistente trabaja por
-                texto y no administra una escala real. Al cerrar sesión se interrumpe cualquier
-                evaluación abierta.
+                paciente ficticio, abre su ficha e inicia una evaluación guiada o de demostración.
+                El micrófono solo se activa cuando lo habilitas en sesión y no se generan
+                puntuaciones clínicas validadas. Al cerrar sesión se interrumpe cualquier evaluación
+                abierta.
               </p>
               <button className="text-link" onClick={() => setHelp(false)}>
                 Cerrar información

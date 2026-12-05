@@ -24,7 +24,7 @@ import {
 import { MockAdapter } from './conversation/mock';
 import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
-import { loadDefinition, type LoadedDefinition } from './protocol/definition';
+import { loadDefinition, matchesDefinition, type LoadedDefinition } from './protocol/definition';
 import { buildProtocolResult } from './protocol/result';
 import { interactionSettingsSchema, type AnswerFacts, type DeliveryFailure, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
@@ -182,7 +182,7 @@ export class Sessions {
     if (e.result || !ex || !terminal(e.status) || ex.status === 'ready') return null;
     try {
       const loaded = loadDefinition(ex.protocolId);
-      if (loaded.hash !== ex.definitionHash) return null;
+      if (!matchesDefinition(loaded, ex)) return null;
       const outcome = e.status === 'completed' ? (ex.status === 'finished' ? 'completed' : 'partial') : e.status === 'cancelled' ? 'cancelled' : 'interrupted';
       return {
         ...buildProtocolResult(loaded, ex, outcome, e.endedAt ?? e.startedAt, true),
@@ -1731,7 +1731,7 @@ export class Sessions {
     let loaded = null;
     try {
       loaded = loadDefinition(execution.protocolId);
-      if (loaded.hash !== execution.definitionHash) loaded = null;
+      if (!matchesDefinition(loaded, execution)) loaded = null;
     } catch {
       loaded = null;
     }
@@ -2276,6 +2276,13 @@ export class Sessions {
       runtime.evaluation.assistantState !== 'listening'
     )
       throw new AppError(409, 'El asistente no está disponible para recibir mensajes.');
+    if (
+      runtime.protocol &&
+      isVoiceAdapter(runtime.adapter) &&
+      hasProtocolVoice(runtime.adapter) &&
+      !runtime.mediaCloser
+    )
+      throw new AppError(409, 'Activa la voz para continuar el recorrido guiado.');
     const turnId = randomUUID();
     const message: Message = {
       id: randomUUID(),
@@ -2291,6 +2298,7 @@ export class Sessions {
     this.publish(runtime);
     // Protocol sessions never get a free LLM reply: answers are classified and routed by the engine.
     if (runtime.protocol) {
+      runtime.assistNonce++;
       runtime.evaluation.assistantState = 'listening';
       this.publish(runtime);
       this.routePatientText(runtime, turnId, text);
