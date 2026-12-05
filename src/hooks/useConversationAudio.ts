@@ -5,13 +5,39 @@ import { FRAME_BYTES, INPUT_RATE, OUTPUT_RATE, Pcm16Decoder } from '../audio/pcm
 import { PlaybackQueue } from '../audio/playback';
 
 export const VOICE_STOP_EVENT = 'neur-eye-voice-stop';
+const NOISE_SUPPRESSION_KEY = 'neur-eye-noise-suppression';
 const READY_TIMEOUT_MS = 20000;
 // About two seconds of 16 kHz PCM16: beyond this the socket is not keeping up and audio would be lost.
 const MAX_BUFFERED_BYTES = 64 * 1024;
+const METER_INTERVAL_MS = 70;
 
 export type VoiceStatus = 'idle' | 'starting' | 'live';
+export type VoiceInputState = 'silent' | 'ambient' | 'speech';
 export type VoiceIssue = { code: string; message: string };
 export type VoiceFatal = { code: string; pause: boolean };
+
+function readNoiseSuppression(): boolean {
+  try {
+    const raw = window.localStorage.getItem(NOISE_SUPPRESSION_KEY);
+    if (raw === 'false') return false;
+    if (raw === 'true') return true;
+  } catch {
+    // Storage may be unavailable in restricted contexts.
+  }
+  return true;
+}
+
+function measurePcmRms(bytes: Uint8Array): number {
+  const count = bytes.byteLength >> 1;
+  if (!count) return 0;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let sumSq = 0;
+  for (let i = 0; i < count; i++) {
+    const sample = view.getInt16(i * 2, true) / 32768;
+    sumSq += sample * sample;
+  }
+  return Math.sqrt(sumSq / count);
+}
 
 const messages: Record<string, string> = {
   MIC_DENIED:
@@ -82,6 +108,12 @@ export function useConversationAudio(
   const [playing, setPlaying] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [partial, setPartial] = useState<{ turnId: string; text: string } | null>(null);
+  const [noiseSuppression, setNoiseSuppressionState] = useState<boolean>(readNoiseSuppression);
+  const [inputLevel, setInputLevel] = useState(0);
+  const [inputState, setInputState] = useState<VoiceInputState>('silent');
+  const noiseSuppressionRef = useRef(noiseSuppression);
+  noiseSuppressionRef.current = noiseSuppression;
+  const meterState = useRef({ level: 0, lastAt: 0 });
   const current = useRef<Run | null>(null);
   const mounted = useRef(true);
   const onFatal = useRef(options.onFatal);
@@ -153,7 +185,10 @@ export function useConversationAudio(
         setPlaying(false);
         setAudioBlocked(false);
         setPartial(null);
+        setInputLevel(0);
+        setInputState('silent');
       }
+      meterState.current = { level: 0, lastAt: 0 };
       return done;
     },
     [evaluationId],
@@ -324,7 +359,7 @@ export function useConversationAudio(
         audio: {
           channelCount: { ideal: 1 },
           echoCancellation: { ideal: true },
-          noiseSuppression: { ideal: true },
+          noiseSuppression: { ideal: noiseSuppressionRef.current },
           autoGainControl: { ideal: true },
         },
         video: false,
@@ -372,6 +407,19 @@ export function useConversationAudio(
         if (ws.bufferedAmount > MAX_BUFFERED_BYTES)
           return fail(run, 'BACKPRESSURE', { pause: true });
         ws.send(event.data);
+        const nowMs = performance.now();
+        const rms = measurePcmRms(event.data);
+        const scaled = Math.min(1, Math.sqrt(rms) * 2.4);
+        const prev = meterState.current.level;
+        const smoothed = scaled > prev ? scaled : prev * 0.72 + scaled * 0.28;
+        meterState.current.level = smoothed;
+        if (nowMs - meterState.current.lastAt >= METER_INTERVAL_MS) {
+          meterState.current.lastAt = nowMs;
+          if (mounted.current) {
+            setInputLevel(smoothed);
+            setInputState(rms >= 0.025 ? 'speech' : rms >= 0.004 ? 'ambient' : 'silent');
+          }
+        }
       };
 
       let lease: Lease;
@@ -459,6 +507,19 @@ export function useConversationAudio(
         () => {},
       );
   }, []);
+  const setNoiseSuppression = useCallback((enabled: boolean) => {
+    noiseSuppressionRef.current = enabled;
+    setNoiseSuppressionState(enabled);
+    try {
+      window.localStorage.setItem(NOISE_SUPPRESSION_KEY, String(enabled));
+    } catch {
+      // Ignore storage errors in private contexts.
+    }
+    const tracks = current.current?.stream?.getAudioTracks() ?? [];
+    for (const track of tracks) {
+      void track.applyConstraints({ noiseSuppression: { ideal: enabled } }).catch(() => {});
+    }
+  }, []);
   const dismissIssue = useCallback(() => setIssue(null), []);
 
   return {
@@ -468,6 +529,10 @@ export function useConversationAudio(
     playing,
     audioBlocked,
     partial,
+    inputLevel,
+    inputState,
+    noiseSuppression,
+    setNoiseSuppression,
     start,
     stop,
     stopLocal,

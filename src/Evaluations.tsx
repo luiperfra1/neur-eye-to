@@ -359,6 +359,8 @@ export function ActiveEvaluation({
   const voiceMode =
     capabilities?.voiceAvailable === true && evaluation?.conversationMode === 'pipecat';
   const conversationEnd = useRef<HTMLDivElement>(null);
+  const pinnedToBottom = useRef(true);
+  const [showJumpLatest, setShowJumpLatest] = useState(false);
   const acceptEvaluation = useCallback((next: Evaluation) => {
     setEvaluation((prev) => {
       if (prev && prev.revision > next.revision) return prev;
@@ -447,17 +449,34 @@ export function ActiveEvaluation({
   }, [stoppedByState, voiceStopLocal]);
   useEffect(() => {
     const container = conversationEnd.current?.parentElement;
-    if (container) container.scrollTop = container.scrollHeight;
+    if (!container) return;
+    if (pinnedToBottom.current) {
+      container.scrollTop = container.scrollHeight;
+      setShowJumpLatest(false);
+    } else if (evaluation?.messages.length) {
+      setShowJumpLatest(true);
+    }
   }, [evaluation?.messages.length, evaluation?.assistantState]);
   useEffect(() => {
     const container = conversationEnd.current?.parentElement;
     if (!container) return;
     const observer = new ResizeObserver(() => {
-      container.scrollTop = container.scrollHeight;
+      if (pinnedToBottom.current) container.scrollTop = container.scrollHeight;
     });
     observer.observe(container);
     return () => observer.disconnect();
   }, [evaluation?.id]);
+  function handleConversationScroll(el: HTMLDivElement) {
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+    pinnedToBottom.current = nearBottom;
+    if (nearBottom) setShowJumpLatest(false);
+  }
+  function jumpToLatest() {
+    const container = conversationEnd.current?.parentElement;
+    pinnedToBottom.current = true;
+    setShowJumpLatest(false);
+    if (container) container.scrollTop = container.scrollHeight;
+  }
   async function loadEarlier() {
     const first = earlier[0] ?? evaluation?.messages[0];
     if (!first || busy) return;
@@ -621,6 +640,7 @@ export function ActiveEvaluation({
             role="log"
             aria-live="polite"
             aria-relevant="additions"
+            onScroll={(e) => handleConversationScroll(e.currentTarget)}
           >
             {evaluation.earlierMessages === 'stored' && earlierMore !== false ? (
               <button className="text-link" disabled={busy} onClick={() => void loadEarlier()}>
@@ -703,6 +723,13 @@ export function ActiveEvaluation({
             ) : null}
             <div ref={conversationEnd} />
           </div>
+          {showJumpLatest ? (
+            <div className="scroll-latest">
+              <button type="button" className="text-link" onClick={jumpToLatest}>
+                Ir al último mensaje ↓
+              </button>
+            </div>
+          ) : null}
           {!connected || attention ? (
             <div className="connection-warning" role="status">
               <WifiOff size={17} />
@@ -728,6 +755,10 @@ export function ActiveEvaluation({
               supported={voice.supported}
               disabled={busy || attention || !connected || evaluation.status !== 'active'}
               disabledReason="La voz solo se puede activar con la sesión en curso."
+              inputLevel={voice.inputLevel}
+              inputState={voice.inputState}
+              noiseSuppression={voice.noiseSuppression}
+              onNoiseSuppressionChange={voice.setNoiseSuppression}
               onStart={() => void voice.start()}
               onStop={voice.stop}
               onResumeAudio={voice.resumeAudio}

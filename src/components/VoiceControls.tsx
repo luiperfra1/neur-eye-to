@@ -1,6 +1,12 @@
 import { Mic, MicOff, Volume2, VolumeX, CircleAlert } from 'lucide-react';
 import { Button } from '../components';
-import type { VoiceIssue, VoiceStatus } from '../hooks/useConversationAudio';
+import type { VoiceInputState, VoiceIssue, VoiceStatus } from '../hooks/useConversationAudio';
+
+const INPUT_STATE_LABEL: Record<VoiceInputState, string> = {
+  silent: 'Sin señal',
+  ambient: 'Ruido ambiente',
+  speech: 'Voz detectada',
+};
 
 export function VoiceControls({
   status,
@@ -10,6 +16,10 @@ export function VoiceControls({
   supported,
   disabled,
   disabledReason,
+  inputLevel,
+  inputState,
+  noiseSuppression,
+  onNoiseSuppressionChange,
   onStart,
   onStop,
   onResumeAudio,
@@ -21,12 +31,17 @@ export function VoiceControls({
   supported: boolean;
   disabled: boolean;
   disabledReason: string;
+  inputLevel: number;
+  inputState: VoiceInputState;
+  noiseSuppression: boolean;
+  onNoiseSuppressionChange: (enabled: boolean) => void;
   onStart: () => void;
   onStop: () => void;
   onResumeAudio: () => void;
 }) {
   const live = status === 'live';
   const starting = status === 'starting';
+  const levelPct = Math.round(Math.max(0, Math.min(1, inputLevel)) * 100);
   const summary = !supported
     ? 'Voz no disponible en este navegador · usa la entrada escrita'
     : starting
@@ -74,6 +89,37 @@ export function VoiceControls({
           </Button>
         )}
       </div>
+      {live ? (
+        <div className="voice-meter" data-state={inputState}>
+          <span className="voice-meter-label">Entrada de micrófono</span>
+          <div
+            className="voice-meter-track"
+            role="meter"
+            aria-label="Nivel de entrada del micrófono"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={levelPct}
+          >
+            <div className="voice-meter-fill" style={{ width: `${levelPct}%` }} />
+          </div>
+          <span className="voice-meter-badge" data-testid="voice-input-state">
+            {INPUT_STATE_LABEL[inputState]}
+          </span>
+        </div>
+      ) : null}
+      {supported ? (
+        <label className="voice-noise-toggle">
+          <input
+            type="checkbox"
+            checked={noiseSuppression}
+            onChange={(e) => onNoiseSuppressionChange(e.target.checked)}
+          />
+          <span>
+            Supresión de ruido del navegador{' '}
+            <small>(desactívala con voz suave o disartria en sala tranquila)</small>
+          </span>
+        </label>
+      ) : null}
       {audioBlocked ? (
         <p className="voice-note" role="alert">
           <CircleAlert size={16} />

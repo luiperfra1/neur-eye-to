@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Plus,
   Search,
@@ -605,13 +605,16 @@ export function StartEvaluation({
   const voiceMode = useCapabilities()?.voiceAvailable === true;
   const [scales, setScales] = useState<{ id: string; title: string; version: string; mode: string }[]>([]);
   const [scaleId, setScaleId] = useState('technical-demo');
+  const scaleTouched = useRef(false);
   useEffect(() => {
     api<typeof scales>('/scales')
       .then((list) => {
         const available = list.filter((x) => x.mode !== 'clinical');
         setScales(available);
-        const preferred = available.find((x) => x.mode === 'protocol') ?? available[0];
-        if (preferred) setScaleId(preferred.id);
+        if (!scaleTouched.current) {
+          const preferred = available.find((x) => x.mode === 'protocol') ?? available[0];
+          if (preferred) setScaleId(preferred.id);
+        }
       })
       .catch(() => {});
   }, []);
@@ -651,7 +654,10 @@ export function StartEvaluation({
         <select
           aria-label="Prueba disponible"
           value={scaleId}
-          onChange={(e) => setScaleId(e.target.value)}
+          onChange={(e) => {
+            scaleTouched.current = true;
+            setScaleId(e.target.value);
+          }}
           disabled={scales.length < 2}
         >
           {scales.length ? (
