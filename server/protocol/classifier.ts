@@ -23,7 +23,25 @@ const norm = (t: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 const NUMBERS: Record<string, number> = {
-  cero: 0, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10,
+  cero: 0,
+  uno: 1,
+  una: 1,
+  dos: 2,
+  tres: 3,
+  cuatro: 4,
+  cinco: 5,
+  seis: 6,
+  siete: 7,
+  ocho: 8,
+  nueve: 9,
+  diez: 10,
+  once: 11,
+  doce: 12,
+  trece: 13,
+  catorce: 14,
+  quince: 15,
+  veinte: 20,
+  cien: 100,
 };
 const DAY_WORDS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado', 'domingo'];
 const WITHDRAWAL = /\b(me encuentro muy mal|me siento muy mal|me encuentro mal|quiero parar|no quiero seguir|no puedo mas|necesito parar|quiero dejarlo)\b/;
@@ -37,6 +55,9 @@ const REFUSE = /\b(no quiero (hablar|contestar|responder|decir)|prefiero no|no m
 const UNKNOWN = /\b(no se|no recuerdo|no me acuerdo|ni idea|no sabria)\b/;
 const POSITIVE = /\b(bien|muy bien|genial|estupend\w*|fenomen\w*|contento|contenta|tranquil\w*|feliz|animad\w*|perfect\w*)\b/;
 const NEGATIVE = /\b(mal|fatal|triste|deprimid\w*|ansios\w*|agobiad\w*|asustad\w*|desanimad\w*)\b/;
+const CLARIFICATION =
+  /\b(no (?:te |le |lo |la )?entiendo|no comprendo|no se a que (?:te refieres|se refiere)|no me queda claro|que quieres decir|que quiere decir)\b/;
+export const isClarificationRequest = (text: string) => CLARIFICATION.test(norm(text));
 const NEGATED_POSITIVE = /\bno\b(\s+\w+){0,2}\s+(bien|contento|contenta|tranquil\w*|feliz|animad\w*)\b/;
 const NUM_WORDS = Object.keys(NUMBERS).join('|');
 const NUM_TOKEN = `\\d+(?:[.,]\\d+)?|${NUM_WORDS}`;
@@ -233,7 +254,11 @@ export function classifyAnswer(focus: ProtocolNode, text: string, confirmable?: 
     }
   }
   if (focus.type === 'motor') {
-    return motorVerbal(focus, t);
+    const motor = motorVerbal(focus, t);
+    if (motor.intent !== 'unclear') return motor;
+    const social = socialAct(text, assistantName, false);
+    if (social && !social.rest) return { intent: 'social' };
+    return motor;
   }
 
   const branches = focus.branches.filter(

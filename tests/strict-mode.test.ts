@@ -726,3 +726,81 @@ test('playback delivery: playback.begin extends delivery timeout for long uttera
     s.store.close();
   }
 });
+
+test('empathy & routing: regular mood strips canned opener, «doce por lo menos» gets empathy, «No te entiendo» and «¿cómo te llamabas?» are answered warmly', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    // 1. «Un poco regular....» on F0.1.saludo: empathetic reply + strips «Entendido, gracias por decírmelo.»
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'answer',
+      answerCode: 'F0.1.saludo.b01',
+      numericValue: null,
+      needsReview: false,
+      status: 'ok',
+      act: 'none',
+      candidate: 'valid',
+      reply: 'Siento que hoy esté un poco regular; iremos despacito y a su ritmo.',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    const beforeSaludo = s.voice.spoken.length;
+    await s.say('Un poco regular....');
+    const saludoSpoken = s.voice.spoken.slice(beforeSaludo).map((u) => u.text);
+    assert.ok(saludoSpoken.some((t) => /Siento que hoy esté un poco regular/.test(t)));
+    assert.ok(saludoSpoken.every((t) => !/^Entendido, gracias por decírmelo/i.test(t)), saludoSpoken.join(' | '));
+    assert.equal(s.state().current!.nodeId, 'F0.1.dolor');
+
+    // 2. «doce por lo menos» on F0.1.dolor: routed to unified LLM even without «?» for empathy + logs candidate 12.
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'unclear',
+      answerCode: null,
+      numericValue: 12,
+      needsReview: false,
+      status: 'ok',
+      act: 'comment',
+      candidate: 'invalid_format',
+      reply: 'Siento mucho que esté teniendo tanto dolor hoy; si necesita parar, dígamelo. En esta escala el máximo es 5, ¿qué número elegiría?',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    const beforePain = s.voice.spoken.length;
+    await s.say('doce por lo menos');
+    assert.match(s.voice.spoken[beforePain]!.text, /Siento mucho que esté teniendo tanto dolor/);
+    assert.equal(s.state().execution.invalidAttempts?.at(-1)?.candidate, 12);
+
+    // 3. «No te entiendo» is handled as clarification (never «Disculpe, no le estoy entendiendo bien»).
+    s.voice.assistImpl = async () => 'Es muy sencillo: del 0 si no le duele nada al 5 si es el dolor más fuerte. ¿Qué número pondría ahora?';
+    const beforeClarify = s.voice.spoken.length;
+    await s.say('No te entiendo');
+    assert.match(s.voice.spoken[beforeClarify]!.text, /Es muy sencillo/);
+
+    // 4. «¿cómo te llamabas?» on F0.3.dia (even after unclear «perro») answers with Marta, while 6.3 still protects it.
+    await s.goTo('F0.3.dia');
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'unclear',
+      answerCode: null,
+      numericValue: null,
+      needsReview: true,
+      status: 'ok',
+      act: 'incoherent',
+      candidate: 'none',
+      reply: 'No le he oído bien el día. ¿Sabe qué día de la semana es hoy?',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    await s.say('perro');
+    s.voice.assistImpl = async () => null; // fallback warm socialLead must still name Marta
+    const beforeName = s.voice.spoken.length;
+    await s.say('¿cómo te llamabas?');
+    assert.match(s.voice.spoken[beforeName]!.text, /Marta/);
+    assert.doesNotMatch(s.voice.spoken[beforeName]!.text, /no le estoy entendiendo bien/i);
+
+    const n63 = loadDefinition('urjc-actividad01').node('6.3');
+    assert.equal(classifyAnswer(n63, '¿cómo te llamabas?', undefined, 'Marta').intent, 'hint_request');
+  } finally {
+    s.store.close();
+  }
+});

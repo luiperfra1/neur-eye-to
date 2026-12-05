@@ -26,7 +26,8 @@ export const asksAssistantName = (question: string) => /\b(como me llamo|mi nomb
 export const isMemoryNode = (node: ProtocolNode) =>
   node.branches.some((b) => b.rule !== 'R5' && b.marks.some((m) => m.variable === 1)) ||
   /\b(recuerda|se acuerda)\b/.test(norm(node.utterance));
-const IDENTITY = /\b(como te llamas|como se llama usted|quien eres|quien es usted)\b/g;
+const IDENTITY =
+  /\b(como te llamas|como te llamabas|como se llama(?:ba)?(?: usted)?|cual (?:es|era) (?:tu|su) nombre|como era (?:tu|su) nombre|quien eres|quien es usted)\b/g;
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Thanks that close a courtesy exchange: never part of an answer. */
 const THANKS = /\b(muchas gracias|muy amable|de nada|gracias)\b/g;
@@ -79,12 +80,17 @@ export function socialAct(text: string, assistantName = 'Marta', wellbeingAsked 
 /** Local courtesy; it claims no personal experience and invents no data. Identity comes only from the configured name. */
 export function socialLead(act: SocialAct, assistantName = '') {
   if (act.identity) {
-    const own = assistantName ? `Soy ${assistantName}, su asistente en esta actividad.` : 'Soy el asistente de esta actividad.';
-    return 'claimed' in act.identity && assistantName ? `Sí, soy ${assistantName}. Estoy aquí para acompañarle.` : `${own} Estoy aquí para acompañarle.`;
+    const own = assistantName
+      ? `Me llamo ${assistantName} y estoy aquí para acompañarle en toda la actividad.`
+      : 'Soy su asistente y estoy aquí para acompañarle en toda la actividad.';
+    return 'claimed' in act.identity && assistantName
+      ? `Sí, soy ${assistantName}. Aquí sigo con usted para acompañarle.`
+      : own;
   }
-  if (act.kind === 'thanks') return 'De nada. Estoy aquí para acompañarle.';
-  if (act.kind === 'ask') return `${act.greeted ? 'Hola, g' : 'G'}racias por preguntar. Estoy aquí para acompañarle.`;
-  return 'Hola, estoy aquí para acompañarle.';
+  if (act.kind === 'thanks') return 'De nada, faltaría más. Aquí sigo con usted.';
+  if (act.kind === 'ask')
+    return `${act.greeted ? '¡Hola! Muchas g' : 'Muchas g'}racias por preguntar. Aquí sigo con usted para acompañarle.`;
+  return '¡Hola! Aquí sigo con usted, no se preocupe.';
 }
 
 /** A direct request for the answer itself: never revealed. */

@@ -486,7 +486,16 @@ class Machine {
     this.pace = source === 'patient';
     this.from = node.id;
     let reply = this.replyText(node, b);
-    if (opts.quiet && reply && reply.split(/\s+/).length <= 3) reply = null;
+    if (opts.quiet && reply) {
+      // A natural empathetic reply was already spoken before this transition: drop bare fillers and canned openers.
+      if (reply.split(/\s+/).length <= 4) reply = null;
+      else {
+        const trimmed = reply
+          .replace(/^(?:Entendido|Entiendo|Vale|Perfecto|Muy bien)[,.]?\s*(?:gracias por dec[ií]rmelo[,.]?\s*)?/i, '')
+          .trim();
+        reply = trimmed ? trimmed[0]!.toUpperCase() + trimmed.slice(1) : null;
+      }
+    }
     if (b.to === null) {
       // The node stays: a clarification reopens the answer window; a silent/observational row does nothing.
       if (reply) this.speak(reply, node.id, 'reply', true);

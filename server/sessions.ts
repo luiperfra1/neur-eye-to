@@ -32,7 +32,7 @@ import { historicalState } from './protocol/public';
 import { planFollowUp, type EngineNeed, type FollowUp, type FollowUpFacts } from './protocol/follow-up';
 import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
-import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, isLikelyUnreadable, numbersIn, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
+import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, isClarificationRequest, isLikelyUnreadable, numbersIn, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
 import { asksAssistantName, asksWellbeing, dayAck, isMemoryNode, norm, HINT_LEAD, noted, shortQuestion, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 
 type Runtime = {
@@ -1361,6 +1361,7 @@ export class Sessions {
         }
         case 'social':
         case 'hint_request': {
+          rd.unclearStreak = 0;
           const lead = p.intent === 'hint_request' ? HINT_LEAD : socialLead(socialAct(text, controller.state.assistantName, asksWellbeing(focus.utterance)) ?? { kind: 'greeting', greeted: true, rest: '' }, controller.state.assistantName);
           this.store.audit('system', `protocol.lateral.${p.intent}`, runtime.evaluation.id);
           // In conversational mode (`strictMode: false`), social turns can receive a natural reply while keeping the local phrase as fallback.
@@ -1451,12 +1452,18 @@ export class Sessions {
     );
     const otherAct = hasOtherAct(focus, text);
     const elaboration = !strict && hasElaboration(focus, text);
+    const clarification = isClarificationRequest(text);
     const unreadable = isLikelyUnreadable(text);
     // Several numbers are an ambiguous attempt only when nothing suggests they belong to a question («¿entre tres y cuatro?»).
-    if (first.intent === 'unclear' && !otherAct && !unreadable && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
+    if (first.intent === 'unclear' && !otherAct && !clarification && !unreadable && ambiguousNumber(focus, text)) return void apply({ intent: 'unclear', invalid: 'ambiguous' });
+    // Explicit clarification request («No te entiendo») is always coherent: re-explain simply, never treat as gibberish.
+    if (!strict && first.intent === 'unclear' && clarification && !unreadable && isVoiceAdapter(adapter) && hasProtocolVoice(adapter) && adapter.assistProtocolTurn) {
+      rd.unclearStreak = 0;
+      return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
+    }
     // Anti-starvation: if 2+ patient turns piled up without any assistant response (e.g., nonstop rambling or rapid VAD cuts),
     // redirect immediately without waiting for slow LLM round-trips that would get cancelled again.
-    if ((first.intent === 'unclear' || unreadable) && rd.unansweredTurns >= 2) {
+    if ((first.intent === 'unclear' || unreadable) && !clarification && rd.unansweredTurns >= 2) {
       rd.unclearStreak++;
       return void this.redirectPatient(runtime, controller, ref, 'starved');
     }
@@ -1475,17 +1482,18 @@ export class Sessions {
       hasProtocolVoice(adapter) &&
       adapter.assistProtocolTurn
     ) {
+      rd.unclearStreak = 0;
       return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
     }
     // In conversational mode (`strictMode: false`), catch-all branches (other/any/no_or_other without explicit «no») and
-    // out-of-range pain answers with an aside («8 y tú?») go through the unified LLM pass so gibberish never advances the protocol.
+    // out-of-range pain answers («doce por lo menos», «8 y tú?») go through the unified LLM pass for empathy and coherence.
     const genericNeedsLlm = !strict && first.intent === 'answer' && first.genericBranch === true;
     const invalidWithAside =
       !strict &&
       first.intent === 'answer' &&
       policyOn &&
       candidateFormat(focus, first) === 'invalid_format' &&
-      (otherAct || !!first.lateral);
+      (focus.type === 'pain' || otherAct || !!first.lateral);
     // A candidate with another act pending is held while that act is interpreted; a pure answer keeps the fast path.
     // A recognized local act (greeting, «¿es correcto?») does not cover a further question in the same turn.
     const residual = first.intent === 'answer' && first.lateral ? residualAct(focus, text, controller.state.assistantName) : null;
@@ -1628,6 +1636,7 @@ export class Sessions {
             }
             // In conversational mode (`strictMode: false`), a question or comment gets a natural reply in one pass when available.
             if (aside) {
+              rd.unclearStreak = 0;
               if (!strict) {
                 if (llmReply) return void this.speakNaturalReply(runtime, controller, ref, llmReply);
                 return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
