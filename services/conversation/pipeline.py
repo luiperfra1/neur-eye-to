@@ -59,9 +59,20 @@ class RealProviders:
             base_url=self.settings.llm_base_url, api_key="ollama", http_client=self._http_client
         )
         phonon_uri = self.settings.phonon_model_uri
-        self._tts_engine = await asyncio.to_thread(
-            lambda: ptts.TTS(phonon_uri, lang="es")
-        )
+        voice_name = self.settings.phonon_voice
+        voice_index = self.settings.phonon_voice_index
+
+        def _load_tts() -> Any:
+            engine = ptts.TTS(phonon_uri, lang="es")
+            # Validate and warm the configured voice at startup instead of failing on the first spoken turn.
+            if voice_name:
+                with engine.stream("Hola.", voice=voice_name) as stream:
+                    next(iter(stream), None)
+            elif not 0 <= voice_index < len(engine.voices):
+                raise ValueError(f"PHONON_VOICE_INDEX ({voice_index}) is out of range")
+            return engine
+
+        self._tts_engine = await asyncio.to_thread(_load_tts)
         await asyncio.to_thread(warm_stt, self.settings)
 
     async def complete(self, messages: list[dict[str, str]]) -> str:

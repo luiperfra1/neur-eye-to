@@ -35,7 +35,7 @@ export type FollowUpFacts = {
   grantRemainingMs: number;
   recoveries: number;
   maxRecoveries: number;
-  encourage: { enabled: boolean; count: number; max: number; delayMs: number; cooldownMs: number };
+  encourage: { enabled: boolean; count: number; max: number; delayMs: number; cooldownMs: number; since?: number };
   revision: string;
   now: number;
   /** Needs expressed by the engine for the delivered answer window. */
@@ -84,14 +84,16 @@ export function planFollowUp(f: FollowUpFacts): FollowUp | null {
     const neutral = !f.attention || NEUTRAL_ATTENTION.includes(f.attention);
     // A question the engine follows up with its own repetition never gets a competing phrase.
     const repeating = candidates.some((c) => c.kind === 'repeat') || (f.window && f.autoReprompt && !f.motor);
-    if (e.enabled && e.count < e.max && neutral && !repeating)
+    if (e.enabled && e.count < e.max && neutral && !repeating) {
+      const wait = e.count === 0 ? e.delayMs : e.cooldownMs;
       candidates.push({
         id: `encourage:${base}:${e.count}`,
         kind: 'encourage',
         priority: 1,
-        dueMs: e.count === 0 ? e.delayMs : e.cooldownMs,
+        dueMs: e.since !== undefined ? Math.max(0, e.since + wait - f.now) : wait,
         reason: f.motor ? 'motor_wait' : 'answer_wait',
       });
+    }
   }
   // The earliest due wins; a tie goes to the higher priority.
   candidates.sort((a, b) => a.dueMs - b.dueMs || b.priority - a.priority);

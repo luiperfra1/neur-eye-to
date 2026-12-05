@@ -55,9 +55,10 @@ class PhononTTSService(TTSService):
         )
         # The loaded ptts.TTS is injected so reconnections never reload the model.
         self._engine = engine
-        if voice_name:
+        cleaned_voice = voice_name.strip() if isinstance(voice_name, str) else ""
+        if cleaned_voice:
             # Phonon resolves a catalog voice by name (any case, accents optional) and fetches only that one.
-            self._voice = voice_name
+            self._voice = cleaned_voice
         else:
             voices = engine.voices
             if not 0 <= voice_index < len(voices):

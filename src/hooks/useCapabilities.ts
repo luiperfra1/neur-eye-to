@@ -3,12 +3,33 @@ import { api } from '../api';
 
 export type Capabilities = { mode: 'mock' | 'pipecat'; voiceAvailable: boolean };
 let cached: Capabilities | null = null;
+const listeners = new Set<(value: Capabilities | null) => void>();
+
+/** Clears cached capabilities (logout, auth expiry, login) so server mode changes take effect without reload. */
+export function resetCapabilitiesCache() {
+  cached = null;
+  for (const fn of listeners) fn(null);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('neur-eye-auth-expired', resetCapabilitiesCache);
+}
 
 /** Authenticated capability lookup. It never touches the microphone. */
 export function useCapabilities() {
   const [capabilities, setCapabilities] = useState<Capabilities | null>(cached);
   useEffect(() => {
-    if (cached) return;
+    listeners.add(setCapabilities);
+    return () => {
+      listeners.delete(setCapabilities);
+    };
+  }, []);
+  useEffect(() => {
+    if (capabilities !== null) return;
+    if (cached) {
+      setCapabilities(cached);
+      return;
+    }
     let alive = true;
     api<Capabilities>('/conversation/capabilities')
       .then((value) => {
@@ -19,6 +40,6 @@ export function useCapabilities() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [capabilities]);
   return capabilities;
 }

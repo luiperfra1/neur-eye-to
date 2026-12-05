@@ -16,6 +16,7 @@ import type { Evaluation, Patient, Settings as SettingsData, User } from '../sha
 import { terminal } from '../shared/domain';
 import { api, ApiError, navigate } from './api';
 import { VOICE_STOP_EVENT } from './hooks/useConversationAudio';
+import { resetCapabilitiesCache } from './hooks/useCapabilities';
 import { Avatar, Brand, Button, Empty } from './components';
 import { AuthScreen } from './Auth';
 import { Dashboard } from './Dashboard';
@@ -133,6 +134,7 @@ export default function App() {
     try {
       await Promise.allSettled(pending);
       await api('/auth/logout', 'POST', {});
+      resetCapabilitiesCache();
       setAuth({ configured: true, user: null });
       setData(null);
       navigate('/');
@@ -155,6 +157,7 @@ export default function App() {
       <AuthScreen
         configured={auth.configured}
         onUser={(user) => {
+          resetCapabilitiesCache();
           setAuth({ configured: true, user });
           setError('');
         }}

@@ -654,7 +654,15 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       // The person never heard this question: it is presented again (no answer window until it is delivered),
       // within a bound; after that the clinician is called. No repetition or mark is attributed to the person.
       const focusNode = focus();
-      if (w.promptId === focusNode.id && !s.stopped && s.status !== 'paused' && s.status !== 'finished' && m.deliveryRetry(focusNode.id)! <= MAX_DELIVERY_RETRIES) {
+      // An unconfirmed audio cut must never retry and speak over uncut audio: escalate to the clinician immediately.
+      if (
+        event.cause !== 'not_confirmed' &&
+        w.promptId === focusNode.id &&
+        !s.stopped &&
+        s.status !== 'paused' &&
+        s.status !== 'finished' &&
+        m.deliveryRetry(focusNode.id)! <= MAX_DELIVERY_RETRIES
+      ) {
         m.fx.push({ type: 'notify', code: 'presentation_retry' });
         m.speak(m.text(focusNode), focusNode.id, 'instruction', true);
         return;

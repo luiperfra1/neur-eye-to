@@ -7,6 +7,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app import create_app
 from config import ConfigError, Settings, load_settings
+from instance import INSTANCE_ID
 from phonon_tts_service import PhononTTSService, TTSCancelTimeout
 from session_state import MediaState
 from think_filter import ThinkFilter
@@ -69,6 +70,11 @@ def test_config_turn_timing_units():
     assert (s.vad_stop_secs, s.user_turn_grace_secs) == (0.5, 1.5)
 
 
+def test_config_tts_cancel_timeout():
+    s = load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN, "TTS_CANCEL_TIMEOUT_SECS": "6.5"})
+    assert s.tts_cancel_timeout_secs == 6.5 and s.cancel_timeout_secs == 7.5
+
+
 async def test_auth_required(client):
     r = await client.post("/internal/sessions", json={})
     assert r.status_code == 401
@@ -81,7 +87,7 @@ async def test_strict_schema_and_flow(client):
     r = await client.post(
         "/internal/sessions", headers=H, json={"evaluationId": EID, "generation": 1, "promptBundle": bundle()}
     )
-    assert r.json() == {"ready": True, "generation": 1}
+    assert r.json() == {"ready": True, "generation": 1, "instanceId": INSTANCE_ID}
     t = {"requestId": "t1", "turnId": "t1", "generation": 1, "text": SECRET_PHRASE}
     first = await client.post(f"/internal/sessions/{EID}/turns", headers=H, json=t)
     again = await client.post(f"/internal/sessions/{EID}/turns", headers=H, json=t)

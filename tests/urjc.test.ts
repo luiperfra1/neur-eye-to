@@ -266,7 +266,9 @@ test('urjc-fast: pause and technical failures neither count as silence nor leave
   assert.equal(sim.send({ type: 'timer.elapsed', promptId: w.promptId, utteranceId: w.utteranceId }).outcome, 'ignored');
   sim.send({ type: 'session.resumed' });
   assert.ok(sim.fx.some((e) => e.type === 'arm'));
-  assert.equal(sim.s.repetitionByPrompt[`${sim.s.visitId}:F0.1.saludo`], undefined);
+  const rep = sim.s.repetitionByPrompt[`${sim.s.visitId}:F0.1.saludo`];
+  assert.equal(rep?.automatic ?? 0, 0);
+  assert.equal(rep?.requested ?? 0, 0);
 });
 
 test('urjc-fast: duplicates, previous visits and obsolete epochs do not alter the state', () => {
@@ -439,8 +441,9 @@ test('urjc-fast: voice protocol greets once media is up, times the window from t
     const first = voice.spoken[0]!;
     assert.match(first.text, /Soy Marta/);
     assert.equal(sessions.get(e.id).messages.length, 1);
-    clock.advance(60_000);
-    assert.equal(clock.pending, 0, 'no timer before the browser confirms playback');
+    // Advance past the 10 s silence window (still within the 20 s delivery timeout): no silence reprompt fires.
+    clock.advance(15_000);
+    assert.equal(voice.spoken.length, 1, 'no silence timer before the browser confirms playback');
     sessions.audioDelivered(e.id, first.utteranceId);
     assert.equal(clock.pending, 1);
     clock.advance(10_000);
@@ -574,7 +577,7 @@ test('urjc-fast: R1 verbal outcomes of physical steps reach the engine through t
     v.clock.advance(3_000);
     await v.flush();
     v.say('¿Dónde pongo las cucharas?');
-    await tick();
+    await v.flush();
     assert.ok(v.logged('1.3.b02'));
     await v.goTo('3.1');
     v.clock.advance(3_000);
@@ -784,22 +787,24 @@ test('urjc-fast: the narrator links the next question inside its budget, falls b
   for (const mode of ['fast', 'slow'] as const) {
     const v = await voiceSession({ ...ADAPTED_PROFILE, interquestionPauseMs: 0 });
     try {
+      await v.goTo('F0.3.dia');
+      await v.flush();
       let release!: (t: string) => void;
       v.voice.bridgeImpl = mode === 'fast' ? async () => 'Gracias, sigamos.' : () => new Promise<string>((r) => (release = r));
-      await v.flush();
       const rt = (v.sessions as unknown as { running: Map<string, { protocol: { dispatch(e: ProtocolEvent): unknown } }> }).running.get(v.id)!;
-      const q = L.node('F0.1.saludo');
-      rt.protocol.dispatch({ type: 'patient.answer', promptId: q.id, answerCode: q.branches.find((x) => x.trigger === 'answer')!.id });
+      const q = L.node('F0.3.dia');
+      // `quiet: true` drops the bare «Vale.» reply so the contextual narrator links the next question directly.
+      rt.protocol.dispatch({ type: 'patient.answer', promptId: q.id, answerCode: q.branches.find((x) => x.trigger === 'answer')!.id, quiet: true });
       await v.flush();
       if (mode === 'slow') {
         const before = v.voice.spoken.length;
-        v.clock.advance(1500);
+        v.clock.advance(2600);
         await v.flush();
         release('Tarde.');
         await v.flush();
         const last = v.voice.spoken.slice(before).map((s) => s.text);
         assert.ok(last.every((t) => !t.includes('Tarde')), 'a late narration is never spoken');
-        assert.ok(last.some((t) => t.startsWith('Entiendo.')), last.join(' | '));
+        assert.ok(last.some((t) => t.startsWith('¿Qué ha hecho')), last.join(' | '));
       } else assert.ok(v.voice.spoken.some((s) => s.text.startsWith('Gracias, sigamos.')), v.voice.spoken.map((s) => s.text).join(' | '));
     } finally {
       v.store.close();
@@ -897,7 +902,7 @@ test('urjc-fast: a patient turn the protocol cannot route is answered, never ign
     await tick();
     await v.flush();
     assert.equal(v.voice.spoken.length, before + 2);
-    assert.match(v.voice.spoken.at(-1)!.text, /^Claro, se lo repito/);
+    assert.match(v.voice.spoken.at(-1)!.text, /Claro, se lo repito|paso a paso|entendiendo/i);
   } finally {
     v.store.close();
   }

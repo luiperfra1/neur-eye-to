@@ -26,6 +26,8 @@ export type AppOptions = {
   basePath?: string;
   /** Local first-run endpoint. Off by default in production or behind a public origin. */
   bootstrapEnabled?: boolean;
+  /** Demo patient seed endpoint. Off by default in production unless DEMO_SEED_ENABLED=true. */
+  demoSeedEnabled?: boolean;
 };
 export function createApp(store: Store, options: AppOptions = {}) {
   const app = express();
@@ -38,6 +40,9 @@ export function createApp(store: Store, options: AppOptions = {}) {
   const publicOrigin = options.publicOrigin || undefined;
   const bootstrapEnabled =
     options.bootstrapEnabled ?? !(process.env.NODE_ENV === 'production' || publicOrigin);
+  const demoSeedEnabled =
+    options.demoSeedEnabled ??
+    (process.env.NODE_ENV !== 'production' || process.env.DEMO_SEED_ENABLED === 'true');
   const auth = new Auth(store, options.secure ?? false, cookiePath(options.basePath));
   app.disable('x-powered-by');
   // Only a loopback proxy (Nginx on the same host) may set forwarded protocol and address.
@@ -104,7 +109,8 @@ export function createApp(store: Store, options: AppOptions = {}) {
   );
   app.use('/api', auth.require);
   app.post('/api/auth/logout', async (req, res) => {
-    await sessions.shutdown();
+    const user = res.locals.user as User;
+    await sessions.shutdown(user.name);
     auth.logout(req, res);
     res.json({ ok: true });
   });
@@ -300,6 +306,8 @@ export function createApp(store: Store, options: AppOptions = {}) {
   });
   app.get('/api/audit', (_req, res) => res.json(store.audits()));
   app.post('/api/demo/seed', (_req, res) => {
+    if (!demoSeedEnabled)
+      throw new AppError(404, 'Los datos de demostración no están habilitados en producción.');
     const examples = [
       {
         code: 'DEMO-001',

@@ -30,6 +30,7 @@ function verifyPassword(password: string, hash: string) {
   return computed.length === bytes.length && timingSafeEqual(computed, bytes);
 }
 export const SESSION_COOKIE = 'neur_eye_tos_session';
+const MAX_FAILURE_ENTRIES = 10_000;
 /** Normalizes PUBLIC_BASE_PATH ("/ocupacional", "/ocupacional/") to the cookie Path ("/ocupacional"). */
 export function cookiePath(basePath = '/') {
   const trimmed = basePath.trim().replace(/\/+$/, '');
@@ -69,6 +70,10 @@ export class Auth {
     const fallback = '00000000000000000000000000000000:' + '0'.repeat(128);
     if (!verifyPassword(input.password, row ? String(row.hash) : fallback) || !row) {
       record.count++;
+      if (!this.failures.has(key) && this.failures.size >= MAX_FAILURE_ENTRIES) {
+        const oldest = this.failures.keys().next().value;
+        if (oldest !== undefined) this.failures.delete(oldest);
+      }
       this.failures.set(key, record);
       throw new AppError(401, 'Usuario o contraseña incorrectos.');
     }

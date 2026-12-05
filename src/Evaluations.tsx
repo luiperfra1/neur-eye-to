@@ -346,6 +346,10 @@ export function ActiveEvaluation({
     null,
   );
   const lastUpdate = useRef(Date.now());
+  const lastDuration = useRef<number | null>(null);
+  const lastStatus = useRef<Evaluation['status'] | null>(null);
+  const earlierRef = useRef<import('../shared/domain').Message[]>([]);
+  earlierRef.current = earlier;
   const capabilities = useCapabilities();
   const voice = useConversationAudio(id, {
     onFatal: ({ pause }) => {
@@ -358,12 +362,34 @@ export function ActiveEvaluation({
   const acceptEvaluation = useCallback((next: Evaluation) => {
     setEvaluation((prev) => {
       if (prev && prev.revision > next.revision) return prev;
-      lastUpdate.current = Date.now();
+      // Preserve messages shifted out of the 200-message SSE window when earlier pages are open (F-10).
+      if (prev && earlierRef.current.length > 0 && next.messages.length > 0) {
+        const nextIds = new Set(next.messages.map((m) => m.id));
+        const evicted: import('../shared/domain').Message[] = [];
+        for (const m of prev.messages) {
+          if (nextIds.has(m.id)) break;
+          evicted.push(m);
+        }
+        if (evicted.length > 0) {
+          setEarlier((old) => {
+            const seen = new Set(old.map((m) => m.id));
+            const extra = evicted.filter((m) => !seen.has(m.id));
+            return extra.length ? [...old, ...extra] : old;
+          });
+        }
+      }
+      // Only reset the local sub-second timer anchor when durationSeconds or active status actually changes (F-15).
+      if (lastDuration.current !== next.durationSeconds || lastStatus.current !== next.status) {
+        lastDuration.current = next.durationSeconds;
+        lastStatus.current = next.status;
+        lastUpdate.current = Date.now();
+      }
       return next;
     });
   }, []);
   useEffect(() => {
     let alive = true;
+    let lastAuthProbe = 0;
     const accept = (e: Evaluation) => {
       if (alive) acceptEvaluation(e);
     };
@@ -387,7 +413,20 @@ export function ActiveEvaluation({
       }
     };
     source.onerror = () => {
-      if (alive) setConnected(false);
+      if (!alive) return;
+      setConnected(false);
+      // EventSource hides HTTP 401: probe /auth/status with backoff to detect expired sessions (F-11).
+      const nowMs = Date.now();
+      if (nowMs - lastAuthProbe < 3000) return;
+      lastAuthProbe = nowMs;
+      void api<{ configured: boolean; user: { id: string } | null }>('/auth/status')
+        .then((status) => {
+          if (alive && !status.user) {
+            source.close();
+            window.dispatchEvent(new Event('neur-eye-auth-expired'));
+          }
+        })
+        .catch(() => {});
     };
     const tick = setInterval(() => setNow(Date.now()), 1000);
     return () => {
@@ -427,7 +466,10 @@ export function ActiveEvaluation({
       const page = await api<{ messages: import('../shared/domain').Message[]; hasMore: boolean }>(
         `/evaluations/${id}/messages?before=${first.id}`,
       );
-      setEarlier((old) => [...page.messages, ...old]);
+      setEarlier((old) => {
+        const seen = new Set(old.map((m) => m.id));
+        return [...page.messages.filter((m) => !seen.has(m.id)), ...old];
+      });
       setEarlierMore(page.hasMore);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudieron cargar los mensajes anteriores.');
@@ -590,7 +632,16 @@ export function ActiveEvaluation({
                 Los mensajes anteriores ya no están disponibles: esta evaluación no conserva la transcripción y solo mantiene una ventana temporal.
               </p>
             ) : null}
-            {[...earlier, ...evaluation.messages].map((m) => (
+            {(() => {
+              const seen = new Set<string>();
+              const combined: import('../shared/domain').Message[] = [];
+              for (const m of [...earlier, ...evaluation.messages]) {
+                if (seen.has(m.id)) continue;
+                seen.add(m.id);
+                combined.push(m);
+              }
+              return combined;
+            })().map((m) => (
               <div key={m.id} className={`message ${m.role}`}>
                 <span className="message-avatar">
                   {m.role === 'assistant' ? (

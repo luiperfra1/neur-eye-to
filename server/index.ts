@@ -7,7 +7,8 @@ import { createApp } from './app';
 import { attachMediaGateway } from './conversation/media-gateway';
 import { MqttTransport, readMqttConfig } from './protocol/mqtt';
 
-if (existsSync('.env')) loadEnvFile('.env');
+const envFile = existsSync('.env') ? '.env' : resolve(import.meta.dirname, '../.env');
+if (existsSync(envFile)) loadEnvFile(envFile);
 const dev = process.argv.includes('--dev');
 const mqttTransport = new MqttTransport(readMqttConfig());
 const store = new Store(resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite'));

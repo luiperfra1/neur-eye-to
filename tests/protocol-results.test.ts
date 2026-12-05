@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
-import { loadDefinition } from '../server/protocol/definition';
+import { loadDefinition, matchesDefinition, parseDefinition } from '../server/protocol/definition';
 import { createExecution, reduce } from '../server/protocol/reducer';
 import { buildProtocolResult } from '../server/protocol/result';
 import { ADAPTED_PROFILE } from '../server/protocol/interaction-config';
@@ -107,4 +109,20 @@ test('result: the reducer records structured answers independently of the event 
   s.log = [];
   const r = reduce(L, s, { type: 'patient.answer', promptId: node.id, answerCode: b.id }, ctx());
   assert.equal(r.state.answers?.at(-1)?.branchId, b.id);
+});
+
+test('result: matchesDefinition accepts strictMode tweaks but rejects structural changes', () => {
+  const raw = readFileSync(resolve(import.meta.dirname, '../config/protocols/urjc-actividad01.v1.json'), 'utf8');
+  const overlay = readFileSync(resolve(import.meta.dirname, '../config/protocols/urjc-actividad01.interaction.v1.json'), 'utf8');
+  const s = run([{ type: 'start' }]);
+  const toggled = JSON.parse(raw);
+  toggled.strictMode = !toggled.strictMode;
+  const reloaded = parseDefinition(JSON.stringify(toggled), overlay);
+  assert.notEqual(reloaded.hash, L.hash);
+  assert.equal(matchesDefinition(reloaded, s), true);
+
+  const tampered = JSON.parse(raw);
+  tampered.nodes[0].next = 'F0.2';
+  const broken = parseDefinition(JSON.stringify(tampered), overlay);
+  assert.equal(matchesDefinition(broken, s), false);
 });

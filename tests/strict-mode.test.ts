@@ -693,3 +693,36 @@ test('unified LLM: out-of-range pain answer with aside («8 y tú?») gets natur
     s.store.close();
   }
 });
+
+test('playback delivery: playback.begin extends delivery timeout for long utterances beyond 20 s', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    await s.goTo('F0.1.dolor');
+    // Speak a long prompt via therapist next without draining immediately.
+    const prevCount = s.voice.spoken.length;
+    const st = s.state();
+    s.sessions.protocolControl(s.id, {
+      action: 'next',
+      requestId: randomUUID(),
+      expectedRevision: st.execution.revision,
+      expectedTaskEpoch: st.execution.taskEpoch,
+      expectedVisitId: st.execution.visitId,
+    });
+    await tick();
+    await tick();
+    const latest = s.voice.spoken[prevCount]!;
+    // Simulate playback.begin arriving with Node's utteranceId (turnId) before the 20 s budget expires.
+    s.clock.advance(5_000);
+    s.voice.emitEvent({ type: 'playback', phase: 'begin', generation: 1, utteranceId: latest.utteranceId });
+    // Advance past the initial 20 s deliveryTimeoutMs: utterance must NOT time out while playing.
+    s.clock.advance(22_000);
+    await tick();
+    const msg = s.sessions.get(s.id).messages.find((m) => m.turnId === latest.utteranceId);
+    assert.equal(msg?.audioFailure, undefined);
+    s.voice.emitEvent({ type: 'playback', phase: 'end', generation: 1, utteranceId: latest.utteranceId });
+    s.sessions.audioDelivered(s.id, latest.utteranceId);
+    assert.equal(s.state().execution.status, 'waiting_answer');
+  } finally {
+    s.store.close();
+  }
+});

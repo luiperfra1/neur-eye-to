@@ -89,7 +89,7 @@ type Runtime = {
    */
   settingsRequests: Map<string, { hash: string; enabled: boolean }>;
   /** Supportive phrases during long waits: own identity, never an answer window or a repetition. */
-  encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; planned: string; fired: string; speaking: string | null; delivered: string[] };
+  encourage: { timer: { cancel(): void } | null; key: string; count: number; total: number; planned: string; fired: string; speaking: string | null; delivered: string[]; since: number };
   /** Extra wait granted on request for one node/visit: the single planner stays silent until it ends. */
   grant: { until: number; key: string } | null;
   /** Follow-up needs expressed by the engine; the planner alone schedules them (one programme, `encourage.timer`). */
@@ -325,7 +325,7 @@ export class Sessions {
       closing: null,
       control: null,
       settingsRevision: 0,
-      encourage: { timer: null, key: '', count: 0, total: 0, planned: '', fired: '', speaking: null, delivered: [] },
+      encourage: { timer: null, key: '', count: 0, total: 0, planned: '', fired: '', speaking: null, delivered: [], since: 0 },
       grant: null,
       needs: new Map(),
       sttWait: new Map(),
@@ -510,6 +510,7 @@ export class Sessions {
         max: p.encouragementMaxPerPrompt ?? 0,
         delayMs: p.encouragementDelayMs ?? 35_000,
         cooldownMs: p.encouragementCooldownMs ?? 60_000,
+        ...(enc.since > 0 ? { since: enc.since } : {}),
       },
       now,
       needs: [...runtime.needs.values()],
@@ -529,6 +530,7 @@ export class Sessions {
       enc.key = key;
       enc.count = 0;
       enc.delivered = [];
+      enc.since = this.clock.now().getTime();
     }
     const facts = this.followUpFacts(runtime);
     const plan = facts ? planFollowUp(facts) : null;
@@ -1910,12 +1912,17 @@ export class Sessions {
     const enc = runtime.encourage;
     if (d.kind === 'support') {
       if (enc.speaking === id) enc.speaking = null;
+      enc.since = this.clock.now().getTime();
       const settled = runtime.supportDone.get(id);
       runtime.supportDone.delete(id);
       // The real outcome, once; each consumer decides what it may do with it.
       settled?.({ kind: result, ...(cause ? { cause } : {}), floor: this.openTurns(runtime) > 0 });
+      this.replanFollowUp(runtime);
     } else if (runtime.protocol) {
-      if (result === 'delivered') runtime.paceAnchor = this.clock.now().getTime();
+      if (result === 'delivered') {
+        runtime.paceAnchor = this.clock.now().getTime();
+        enc.since = runtime.paceAnchor;
+      }
       runtime.protocol.dispatch(
         result === 'failed'
           ? { type: 'presentation.failed', utteranceId: id, ...(cause ? { cause } : {}) }
@@ -2491,8 +2498,10 @@ export class Sessions {
       }
     };
   }
-  async shutdown() {
-    for (const id of [...this.running.keys()])
+  async shutdown(therapist?: string) {
+    for (const [id, runtime] of [...this.running.entries()]) {
+      if (therapist && runtime.evaluation.therapist !== therapist) continue;
       await this.action(id, 'interrupt', 'system').catch(() => {}); // a control already in flight
+    }
   }
 }

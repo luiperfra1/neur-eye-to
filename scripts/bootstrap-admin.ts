@@ -1,10 +1,12 @@
 import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import { Store } from '../server/database';
 import { Auth, credentials } from '../server/auth';
 // Local administrative initialisation: the public /api/auth/bootstrap route is off in production.
 // Usage: NEUR_EYE_ADMIN_PASSWORD=... tsx scripts/bootstrap-admin.ts <usuario> "<nombre>"
-if (existsSync('.env')) loadEnvFile('.env');
+const envFile = existsSync('.env') ? '.env' : resolve(import.meta.dirname, '../.env');
+if (existsSync(envFile)) loadEnvFile(envFile);
 const [username, name] = process.argv.slice(2);
 const store = new Store(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite');
 try {
