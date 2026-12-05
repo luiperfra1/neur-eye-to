@@ -42,8 +42,8 @@ class Settings:
     allow_barge_in: bool = False
     user_turn_grace_secs: float = 1.0
     max_context_messages: int = 40
-    tts_cancel_timeout_secs: float = 2.5
-    cancel_timeout_secs: float = 4.0  # total budget of a control; Node waits 5 s
+    tts_cancel_timeout_secs: float = 3.5
+    cancel_timeout_secs: float = 4.5  # total budget of a control; stays above tts_cancel_timeout_secs
     ready_timeout_secs: float = 20.0
     turn_timeout_secs: float = 40.0
     # Declared, not verified against the real endpoint/model yet (see docs/conversation-integration.md).
@@ -102,6 +102,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         if raw_prompt is None
         else (raw_prompt.strip() or None)
     )
+    tts_cancel_timeout_secs = _float(
+        env, "TTS_CANCEL_TIMEOUT_SECS", Settings.tts_cancel_timeout_secs, 0.5, 30.0
+    )
+    cancel_timeout_secs = max(Settings.cancel_timeout_secs, tts_cancel_timeout_secs + 1.0)
     return Settings(
         token=token,
         llm_base_url=env.get("LLM_BASE_URL", Settings.llm_base_url),
@@ -123,4 +127,6 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         # Same unit and range (0–30000 ms) as the Node profile.
         user_turn_grace_secs=_float(env, "PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000, 0, 30_000) / 1000,
         max_context_messages=_int(env, "MAX_CONTEXT_MESSAGES", 40, 4, 200),
+        tts_cancel_timeout_secs=tts_cancel_timeout_secs,
+        cancel_timeout_secs=cancel_timeout_secs,
     )

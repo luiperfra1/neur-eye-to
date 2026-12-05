@@ -50,9 +50,9 @@ async function shutdown() {
   if (closing) return;
   closing = true;
   clearInterval(retention);
+  await sessions.shutdown();
   gateway.close();
   await mqttTransport.close();
-  await sessions.shutdown();
   server.closeAllConnections();
   server.close(() => {
     store.close();

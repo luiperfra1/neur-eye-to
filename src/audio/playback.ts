@@ -27,6 +27,7 @@ export class PlaybackQueue {
 
   begin(utteranceId: string) {
     if (this.stopped) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
     const segment: Segment = {
       id: utteranceId,
       decode: this.makeDecoder(),
@@ -41,6 +42,7 @@ export class PlaybackQueue {
   push(bytes: Uint8Array) {
     const segment = this.open;
     if (this.stopped || !segment) return;
+    if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
     const samples = segment.decode(bytes);
     if (!samples.length) return;
     const buffer = this.ctx.createBuffer(1, samples.length, this.rate);

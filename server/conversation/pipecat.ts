@@ -445,7 +445,12 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
         break; // private: consumed by the handshake, never forwarded
       case 'playback.begin':
       case 'playback.end':
-        this.emit({ type: 'playback', phase: event.type === 'playback.begin' ? 'begin' : 'end', generation: event.generation, utteranceId: event.utteranceId });
+        this.emit({
+          type: 'playback',
+          phase: event.type === 'playback.begin' ? 'begin' : 'end',
+          generation: event.generation,
+          utteranceId: event.turnId,
+        });
         this.sink?.event(event);
         break;
       default:

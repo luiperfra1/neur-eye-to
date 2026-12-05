@@ -93,6 +93,8 @@ class PhononTTSService(TTSService):
 
         def produce() -> None:
             try:
+                if stop.is_set():
+                    return
                 with self._engine.stream(speech, voice=self._voice) as stream:
                     sr = int(getattr(stream, "sample_rate", self._target_sr))
                     for pcm in stream:
@@ -135,6 +137,7 @@ class PhononTTSService(TTSService):
                 yield ErrorFrame(error="TTS_FAILED")
         finally:
             stop.set()
+            slots.release()  # wake a producer waiting on backpressure immediately
             try:
                 await asyncio.wait_for(finished.wait(), self._cancel_timeout)
             except asyncio.TimeoutError:

@@ -108,8 +108,17 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
       if (!technicalReasons.has(reason)) send({ type: 'media.error', generation, code: reason });
       ws.close(1000);
       setTimeout(() => ws.terminate(), 1000).unref();
-      void adapter.detachMedia().catch(() => {});
-      if (pause) void sessions.action(id, 'pause', 'system').catch(() => {});
+      if (pause) {
+        // Detach media with the current generation first; pausing bumps generation and would race with detach.
+        void adapter
+          .detachMedia()
+          .catch(() => {})
+          .finally(() => {
+            void sessions.action(id, 'pause', 'system').catch(() => {});
+          });
+      } else if (!['paused', 'stopped', 'disabled', 'server'].includes(reason)) {
+        void adapter.detachMedia().catch(() => {});
+      }
     }
     conns.set(id, { shutdown: (reason) => shutdown(reason) });
     unbind = sessions.bindMedia(id, (reason) => shutdown(reason));

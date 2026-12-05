@@ -140,6 +140,7 @@ export function useConversationAudio(
         track.onended = null;
         track.stop();
       }
+      if (run.ctxOut) run.ctxOut.onstatechange = null;
       void run.ctxIn?.close().catch(() => {});
       void run.ctxOut?.close().catch(() => {});
       let done: Promise<void> = Promise.resolve();
@@ -398,6 +399,18 @@ export function useConversationAudio(
       )
         throw new VoiceError('PROTOCOL');
       const out = run.ctxOut;
+      // Autoplay policy: monitor output context state before the socket opens so early greetings are covered.
+      out.onstatechange = () => {
+        if (!run.cancelled && mounted.current) setAudioBlocked(out.state === 'suspended');
+      };
+      if (out.state === 'suspended') {
+        await Promise.race([
+          out.resume().catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 300)),
+        ]);
+      }
+      if (run.cancelled) return;
+      if (out.state === 'suspended') setAudioBlocked(true);
       run.playback = new PlaybackQueue(
         out,
         OUTPUT_RATE,
@@ -425,11 +438,7 @@ export function useConversationAudio(
       );
       await openSocket(run, lease);
       if (run.cancelled) return;
-      // Autoplay policy: a suspended output context is reported, with an explicit way to resume.
-      out.onstatechange = () => {
-        if (!run.cancelled && mounted.current) setAudioBlocked(out.state === 'suspended');
-      };
-      if (out.state === 'suspended') setAudioBlocked(true);
+      if (mounted.current) setAudioBlocked(out.state === 'suspended');
       run.node.port.postMessage({ type: 'start' });
       setStatus('live');
     } catch (error) {
@@ -440,9 +449,13 @@ export function useConversationAudio(
 
   const resumeAudio = useCallback(() => {
     const out = current.current?.ctxOut;
+    const input = current.current?.ctxIn;
+    if (input?.state === 'suspended') void input.resume().catch(() => {});
     if (out)
       void out.resume().then(
-        () => setAudioBlocked(false),
+        () => {
+          if (mounted.current) setAudioBlocked(out.state === 'suspended');
+        },
         () => {},
       );
   }, []);
