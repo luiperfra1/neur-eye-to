@@ -22,7 +22,7 @@ from pipecat.utils.types import assert_given, require_given
 from typing_extensions import override
 
 from config import Settings
-from whisper_tuning import accept_segment, resolve_whisper_model
+from whisper_tuning import accept_segment, has_speech_energy, resolve_whisper_model
 
 ModelKey = tuple[str, str, str]  # model, device, compute_type
 
@@ -88,12 +88,18 @@ class SharedWhisperSTT(WhisperSTTService):
 
         await self.start_processing_metrics()
         audio_float = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
+        duration_secs = len(audio_float) / 16000.0
+        audio_rms = float(np.sqrt(np.mean(audio_float * audio_float))) if len(audio_float) else 0.0
+        audio_peak = float(np.max(np.abs(audio_float))) if len(audio_float) else 0.0
+        if not has_speech_energy(audio_rms, audio_peak, duration_secs):
+            await self.stop_processing_metrics()
+            return
         language = cast("Language | None", assert_given(self._settings.language))
         model = self._model
         hotwords = assert_given(self._settings.hotwords)
         initial_prompt = assert_given(self._settings.initial_prompt)
         threshold = assert_given(self._settings.no_speech_prob)
-        no_speech_threshold = threshold if threshold is not None else 0.85
+        no_speech_threshold = threshold if threshold is not None else 0.75
 
         def transcribe() -> list[Any]:
             segments, _ = model.transcribe(
@@ -101,6 +107,7 @@ class SharedWhisperSTT(WhisperSTTService):
                 language=language,
                 hotwords=hotwords,
                 initial_prompt=initial_prompt,
+                temperature=0.0,
                 condition_on_previous_text=False,
                 no_speech_threshold=no_speech_threshold,
             )
@@ -115,6 +122,8 @@ class SharedWhisperSTT(WhisperSTTService):
                 avg_logprob=getattr(segment, "avg_logprob", None),
                 compression_ratio=getattr(segment, "compression_ratio", None),
                 no_speech_threshold=no_speech_threshold,
+                audio_rms=audio_rms,
+                duration_secs=duration_secs,
             )
             if kept:
                 parts.append(kept)
@@ -148,14 +157,20 @@ class PromptedWhisperSTTMLX(WhisperSTTServiceMLX):
 
             await self.start_processing_metrics()
             audio_float = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768.0
+            duration_secs = len(audio_float) / 16000.0
+            audio_rms = float(np.sqrt(np.mean(audio_float * audio_float))) if len(audio_float) else 0.0
+            audio_peak = float(np.max(np.abs(audio_float))) if len(audio_float) else 0.0
+            if not has_speech_energy(audio_rms, audio_peak, duration_secs):
+                await self.stop_processing_metrics()
+                return
             model_path = require_given(self._settings.model, "Whisper model")
             language = cast("Language | None", assert_given(self._settings.language))
             threshold = assert_given(self._settings.no_speech_prob)
-            no_speech_threshold = threshold if threshold is not None else 0.85
+            no_speech_threshold = threshold if threshold is not None else 0.75
 
             kwargs: dict[str, Any] = {
                 "path_or_hf_repo": model_path,
-                "temperature": (0.0, 0.2),
+                "temperature": 0.0,
                 "language": language,
                 "condition_on_previous_text": False,
                 "no_speech_threshold": no_speech_threshold,
@@ -172,6 +187,8 @@ class PromptedWhisperSTTMLX(WhisperSTTServiceMLX):
                     avg_logprob=segment.get("avg_logprob"),
                     compression_ratio=segment.get("compression_ratio"),
                     no_speech_threshold=no_speech_threshold,
+                    audio_rms=audio_rms,
+                    duration_secs=duration_secs,
                 )
                 if kept:
                     parts.append(kept)

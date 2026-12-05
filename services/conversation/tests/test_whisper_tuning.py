@@ -4,7 +4,7 @@ import pytest
 
 from config import ConfigError, DEFAULT_WHISPER_INITIAL_PROMPT, load_settings
 from tests.fakes import TOKEN
-from whisper_tuning import accept_segment, resolve_whisper_model
+from whisper_tuning import accept_segment, has_speech_energy, resolve_whisper_model
 
 
 def test_defaults_use_large_v3_project_prompt_and_dysarthria_friendly_vad():
@@ -84,3 +84,25 @@ def test_accept_segment_keeps_soft_dysarthric_speech_and_drops_silence_hallucina
     assert accept_segment("¡Suscríbete!", no_speech_prob=0.1, avg_logprob=-0.4) is None
     assert accept_segment("¡Ah! ¡Ah! ¡Ah!", no_speech_prob=0.1, avg_logprob=-0.4) is None
     assert accept_segment("Subtítulos realizados por la comunidad de Amara.org", no_speech_prob=0.5) is None
+
+
+def test_ambient_gracias_hallucination_filter_and_energy_gate():
+    # Real patient saying «Muchas gracias» clearly (low no_speech_prob, high logprob, real RMS & duration) is kept:
+    assert (
+        accept_segment("Muchas gracias.", no_speech_prob=0.12, avg_logprob=-0.28, audio_rms=0.04, duration_secs=0.9)
+        == "Muchas gracias."
+    )
+    # Typical Whisper noise-induced «Gracias.» with moderate no_speech_prob, poor logprob, weak RMS, or short burst is dropped:
+    assert accept_segment("Gracias.", no_speech_prob=0.35, avg_logprob=-0.30, audio_rms=0.04, duration_secs=0.8) is None
+    assert accept_segment("Gracias.", no_speech_prob=0.15, avg_logprob=-0.72, audio_rms=0.04, duration_secs=0.8) is None
+    assert accept_segment("Gracias.", no_speech_prob=0.10, avg_logprob=-0.25, audio_rms=0.007, duration_secs=0.8) is None
+    assert accept_segment("Gracias.", no_speech_prob=0.10, avg_logprob=-0.25, audio_rms=0.04, duration_secs=0.28) is None
+    assert accept_segment("Hasta luego.", no_speech_prob=0.40, avg_logprob=-0.30) is None
+    # Non-hallucination dysarthric words still pass even at soft RMS / moderate no_speech_prob:
+    assert accept_segment("cuatro", no_speech_prob=0.62, avg_logprob=-0.70, audio_rms=0.008, duration_secs=0.4) == "cuatro"
+
+    # Pre-Whisper energy gate drops near-silent tails / ultra-short clicks while keeping quiet speech:
+    assert has_speech_energy(audio_rms=0.001, peak=0.005, duration_secs=1.0) is False
+    assert has_speech_energy(audio_rms=0.03, peak=0.15, duration_secs=0.18) is False
+    assert has_speech_energy(audio_rms=0.006, peak=0.015, duration_secs=0.5) is True
+    assert has_speech_energy(audio_rms=0.003, peak=0.04, duration_secs=0.5) is True
