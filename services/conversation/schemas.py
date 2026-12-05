@@ -68,6 +68,7 @@ class SpeakUtterance(Strict):
     visitId: str = Field(pattern=OPAQUE_ID)
     taskEpoch: int = Field(ge=0, le=1_000_000)
     text: str = Field(min_length=1, max_length=1200)
+    answerLength: Literal["short", "open"] | None = None
 
 
 class HistoryTurn(Strict):

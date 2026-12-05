@@ -39,6 +39,8 @@ class Settings:
     vad_start_secs: float = 0.3
     vad_stop_secs: float = 1.4
     vad_min_volume: float = 0.5
+    vad_max_speech_short_secs: float = 8.0  # cap for closed/short answers (pain, yes/no, day, word) under ambient noise
+    vad_max_speech_open_secs: float = 16.0  # cap for open-ended answers under continuous background noise
     allow_barge_in: bool = False
     user_turn_grace_secs: float = 1.0
     max_context_messages: int = 40
@@ -123,6 +125,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         vad_start_secs=_float(env, "VAD_START_SECS", Settings.vad_start_secs, 0.05, 2.0),
         vad_stop_secs=_float(env, "VAD_STOP_SECS", Settings.vad_stop_secs, 0.1, 5.0),
         vad_min_volume=_float(env, "VAD_MIN_VOLUME", Settings.vad_min_volume, 0.0, 1.0),
+        vad_max_speech_short_secs=_float(
+            env, "VAD_MAX_SPEECH_SHORT_SECS", Settings.vad_max_speech_short_secs, 0.0, 60.0
+        ),
+        vad_max_speech_open_secs=_float(
+            env, "VAD_MAX_SPEECH_OPEN_SECS", Settings.vad_max_speech_open_secs, 0.0, 120.0
+        ),
         allow_barge_in=_bool(env, "PROTOCOL_ALLOW_BARGE_IN", Settings.allow_barge_in),
         # Same unit and range (0–30000 ms) as the Node profile.
         user_turn_grace_secs=_float(env, "PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000, 0, 30_000) / 1000,

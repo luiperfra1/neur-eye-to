@@ -105,7 +105,7 @@ export type ClassifyArgs = ProtocolRef & {
 /** Private operations of the guided protocol. Node picks every word that is spoken. */
 export interface ProtocolVoice {
   speakProtocolUtterance(
-    args: ProtocolRef & { utteranceId: string; promptId: string; text: string },
+    args: ProtocolRef & { utteranceId: string; promptId: string; text: string; answerLength?: 'short' | 'open' },
   ): Promise<void>;
   /** Narrator: a brief link sentence for the next literal question, or null. */
   bridgeProtocolTransition?(args: BridgeArgs): Promise<string | null>;

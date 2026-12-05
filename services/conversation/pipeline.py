@@ -193,11 +193,22 @@ class PipecatEngine:
             from pipecat.turns.user_start import VADUserTurnStartStrategy
             from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
             from pipecat.turns.user_turn_strategies import UserTurnStrategies
+            from vad_limiter import BoundedVADAnalyzer
+
+            bounded_vad = BoundedVADAnalyzer(
+                vad,
+                get_limit=lambda: (
+                    state.max_speech_secs
+                    if state.max_speech_secs is not None
+                    else self.settings.vad_max_speech_open_secs
+                ),
+                cooldown_secs=max(1.5, self.settings.user_turn_grace_secs + 0.5),
+            )
 
             # Disable raw-VAD barge-in by default so ambient room noises (dishes, chairs, coughs, speaker bleed)
             # never cut off Marta mid-instruction; therapist controls still interrupt via ControlInterruptionFrame.
             user_params = LLMUserAggregatorParams(
-                vad_analyzer=vad,
+                vad_analyzer=bounded_vad,
                 user_turn_strategies=UserTurnStrategies(
                     start=[VADUserTurnStartStrategy(enable_interruptions=self.settings.allow_barge_in)],
                     stop=[

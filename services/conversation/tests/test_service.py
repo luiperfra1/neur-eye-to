@@ -198,3 +198,39 @@ async def test_tts_cancellation_stops_producer():
 def test_phonon_voice_is_selected_by_name():
     tts = PhononTTSService(FakeTTS("ok"), 0, voice_name="Nerea")
     assert tts._voice == "Nerea"
+
+
+def test_config_vad_max_speech_limits():
+    s = load_settings(
+        {
+            "CONVERSATION_INTERNAL_TOKEN": TOKEN,
+            "VAD_MAX_SPEECH_SHORT_SECS": "6.5",
+            "VAD_MAX_SPEECH_OPEN_SECS": "14.0",
+        }
+    )
+    assert (s.vad_max_speech_short_secs, s.vad_max_speech_open_secs) == (6.5, 14.0)
+
+
+async def test_bounded_vad_caps_continuous_noise_and_enforces_cooldown():
+    from pipecat.audio.vad.vad_analyzer import VADState
+    from vad_limiter import BoundedVADAnalyzer
+
+    class AlwaysSpeakingVAD:
+        async def analyze_audio(self, _buf: bytes) -> VADState:
+            return VADState.SPEAKING
+
+    now = [0.0]
+    limit = [8.0]
+    vad = BoundedVADAnalyzer(AlwaysSpeakingVAD(), get_limit=lambda: limit[0], cooldown_secs=1.5, clock=lambda: now[0])
+    assert await vad.analyze_audio(b"\x00\x00") == VADState.SPEAKING
+    now[0] = 7.9
+    assert await vad.analyze_audio(b"\x00\x00") == VADState.SPEAKING
+    # At 8.0 s continuous speech/noise, VAD forces native QUIET to trigger transcription.
+    now[0] = 8.0
+    assert await vad.analyze_audio(b"\x00\x00") == VADState.QUIET
+    # During cooldown, persistent background noise stays QUIET so the turn closes cleanly.
+    now[0] = 9.0
+    assert await vad.analyze_audio(b"\x00\x00") == VADState.QUIET
+    # After cooldown expires, new speech is detected normally.
+    now[0] = 9.6
+    assert await vad.analyze_audio(b"\x00\x00") == VADState.SPEAKING

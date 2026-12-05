@@ -710,6 +710,7 @@ test('urjc-fast: R5 a provider failure is a technical notice, not an absent answ
 test('urjc-fast: R4 a late transcript belongs to the step where the person began to speak', async () => {
   const v = await voiceSession();
   try {
+    v.voice.classifyImpl = async (a) => proposal(a, 'F0.3.manana.b01');
     await v.goTo('F0.3.dia');
     const a = v.start();
     await v.control('next');
@@ -729,6 +730,7 @@ test('urjc-fast: R4 a late transcript belongs to the step where the person began
 test('urjc-fast: R4b a delayed transcript of speech A is not applied to the question where speech B began', async () => {
   const v = await voiceSession();
   try {
+    v.voice.classifyImpl = async (a) => proposal(a, 'F0.3.manana.b01');
     await v.goTo('F0.3.dia');
     const a = v.start();
     await v.control('next');

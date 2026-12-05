@@ -110,6 +110,15 @@ type Delivery = { kind: 'protocol' | 'support'; state: DeliveryState; chars: num
 /** Questions about seeing or noticing something: the assistant has no confirmed vision to answer them. */
 const PERCEPTION = /\b(ve|ves|ha visto|observa|se fija|fijado|mira)\b/;
 const SETTLED: DeliveryState[] = ['delivered', 'interrupted', 'failed'];
+/** Short/closed questions cap continuous VAD listening aggressively under background noise; open questions allow longer turns. */
+function answerLengthOf(node: { type: string; branches: Array<{ trigger: string; evidence: string; match?: string | null; placeholder?: boolean }> }): 'short' | 'open' {
+  if (node.type === 'pain') return 'short';
+  if (node.type === 'motor') return 'open';
+  const openBranch = node.branches.some(
+    (b) => ['answer', 'clarify'].includes(b.trigger) && b.evidence !== 'vision' && !b.placeholder && (b.match === 'other' || b.match === 'any'),
+  );
+  return openBranch ? 'open' : 'short';
+}
 /** The instruction the person actually heard: the adapted variant while communication support is on. */
 function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
   return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
@@ -766,6 +775,7 @@ export class Sessions {
           utteranceId,
           promptId: live.focusNodeId(),
           text,
+          answerLength: answerLengthOf(live.loaded.node(live.focusNodeId())),
         });
         this.accepted(runtime, utteranceId);
       } catch (error) {
@@ -1244,6 +1254,7 @@ export class Sessions {
               utteranceId: fx.utteranceId,
               promptId: fx.promptId,
               text: link ? `${link} ${fx.text}` : fx.text,
+              answerLength: answerLengthOf(runtime.protocol!.loaded.node(fx.promptId)),
             });
             this.accepted(runtime, fx.utteranceId);
             return true;
@@ -1461,9 +1472,12 @@ export class Sessions {
       rd.unclearStreak = 0;
       return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
     }
-    // Anti-starvation: if 2+ patient turns piled up without any assistant response (e.g., nonstop rambling or rapid VAD cuts),
-    // redirect immediately without waiting for slow LLM round-trips that would get cancelled again.
-    if ((first.intent === 'unclear' || unreadable) && !clarification && rd.unansweredTurns >= 2) {
+    // In conversational mode (`strictMode: false`), catch-all branches (other/any/no_or_other without explicit «no») and
+    // out-of-range pain answers («doce por lo menos», «8 y tú?») go through the unified LLM pass for empathy and relevance.
+    const genericNeedsLlm = !strict && first.intent === 'answer' && first.genericBranch === true;
+    // Anti-starvation: if 2+ patient turns piled up without any assistant response (e.g., nonstop rambling, background chatter
+    // or rapid VAD cuts — including open catch-all steps), redirect immediately instead of cancelling slow LLM calls repeatedly.
+    if ((first.intent === 'unclear' || genericNeedsLlm || unreadable) && !clarification && rd.unansweredTurns >= 2) {
       rd.unclearStreak++;
       return void this.redirectPatient(runtime, controller, ref, 'starved');
     }
@@ -1485,9 +1499,6 @@ export class Sessions {
       rd.unclearStreak = 0;
       return void this.answerPatient(runtime, controller, effectiveUtterance(controller, focus), text, ref);
     }
-    // In conversational mode (`strictMode: false`), catch-all branches (other/any/no_or_other without explicit «no») and
-    // out-of-range pain answers («doce por lo menos», «8 y tú?») go through the unified LLM pass for empathy and coherence.
-    const genericNeedsLlm = !strict && first.intent === 'answer' && first.genericBranch === true;
     const invalidWithAside =
       !strict &&
       first.intent === 'answer' &&
@@ -1534,16 +1545,15 @@ export class Sessions {
       budget.cancel();
       if (fresh()) fn();
     };
-    // A failed interpretation never discards a held candidate or a real open-ended answer (unless it looked unreadable).
+    // A failed interpretation never discards a held candidate, and never blindly advances an open catch-all branch
+    // (random background chatter must not close «¿Cómo se encuentra hoy?» on LLM timeout or contract error).
     const fail = () =>
       held
         ? void this.answerWithAside(runtime, controller, ref, transcriptId, held, asideText, elaboration ? 'comment' : 'question', true)
-        : genericNeedsLlm && !unreadable
+        : invalidWithAside && first.intent === 'answer'
           ? void apply(first)
-          : invalidWithAside && first.intent === 'answer'
-            ? void apply(first)
-            : apply({ intent: 'unclear', technical: true });
-    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 5000, () => decide(fail));
+          : apply({ intent: 'unclear', technical: true });
+    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 9000, () => decide(fail));
     void adapter
       .classifyProtocolAnswer({
         executionId: controller.state.id,
@@ -1600,7 +1610,6 @@ export class Sessions {
             return void apply(held);
           }
           if (status === 'technical_error') {
-            if (genericNeedsLlm && !unreadable) return void apply(first);
             if (invalidWithAside) return void apply(first);
             return void apply({ intent: 'unclear', technical: true });
           }

@@ -509,7 +509,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     socket.send(chunk, { binary: true });
   }
   async speakProtocolUtterance(
-    args: ProtocolRef & { utteranceId: string; promptId: string; text: string },
+    args: ProtocolRef & { utteranceId: string; promptId: string; text: string; answerLength?: 'short' | 'open' },
   ) {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();

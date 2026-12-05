@@ -389,6 +389,10 @@ class SessionManager:
                 raise ServiceError(409, "MEDIA_NOT_READY")
             state.response_turns.append(body.utteranceId)
             state.audio_outstanding[body.utteranceId] = None
+            if body.answerLength == "short":
+                state.max_speech_secs = self.settings.vad_max_speech_short_secs
+            elif body.answerLength == "open":
+                state.max_speech_secs = self.settings.vad_max_speech_open_secs
         try:
             await self.engine.speak(state, body.utteranceId, body.text)
         except Exception:

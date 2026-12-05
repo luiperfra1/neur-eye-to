@@ -27,7 +27,7 @@ function definitionWith(patch: { strictMode?: boolean; nodeOverrides?: Record<st
   return parseDefinition(JSON.stringify(obj), RAW_OVERLAY);
 }
 
-type Spoken = { utteranceId: string; text: string };
+type Spoken = { utteranceId: string; text: string; answerLength?: 'short' | 'open' };
 class FakeVoice implements VoiceConversationAdapter, ProtocolVoice {
   readonly voice = true as const;
   readonly generation = 1;
@@ -800,6 +800,37 @@ test('empathy & routing: regular mood strips canned opener, «doce por lo menos�
 
     const n63 = loadDefinition('urjc-actividad01').node('6.3');
     assert.equal(classifyAnswer(n63, '¿cómo te llamabas?', undefined, 'Marta').intent, 'hint_request');
+  } finally {
+    s.store.close();
+  }
+});
+
+test('open-branch safety & answerLength: off-topic chatter on timeout never advances F0.1.saludo, and closed steps use short VAD cap', async () => {
+  const s = await startVoiceSession(definitionWith({ strictMode: false }));
+  try {
+    // F0.1.saludo is open-ended -> answerLength='open'.
+    assert.equal(s.voice.spoken[0]!.answerLength, 'open');
+    // Simulate LLM contract error / failure on off-topic background chatter.
+    s.voice.classifyImpl = async (a) => ({
+      intent: 'unclear',
+      answerCode: null,
+      numericValue: null,
+      needsReview: true,
+      status: 'technical_error',
+      act: 'none',
+      candidate: 'none',
+      taskId: a.taskId,
+      visitId: a.visitId,
+      taskEpoch: a.taskEpoch,
+    });
+    await s.say('Bueno. Pero me meto desde aquí ya.');
+    assert.equal(s.state().current!.nodeId, 'F0.1.saludo', 'technical_error on open branch must NOT advance the protocol');
+
+    // Moving to F0.1.dolor (pain) and F0.3.dia (closed day question) tags utterances as answerLength='short'.
+    await s.goTo('F0.1.dolor');
+    assert.equal(s.voice.spoken.at(-1)!.answerLength, 'short');
+    await s.goTo('F0.3.dia');
+    assert.equal(s.voice.spoken.at(-1)!.answerLength, 'short');
   } finally {
     s.store.close();
   }
