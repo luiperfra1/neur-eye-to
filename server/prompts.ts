@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import type { Patient, Scale } from '../shared/domain';
+import { loadDefinition } from './protocol/definition';
 
 export const promptVersion = '1.1.0';
 const root = resolve(import.meta.dirname, '..');
@@ -19,9 +20,18 @@ const schema = z
 export function loadScales(): Scale[] {
   return readdirSync(resolve(root, 'config/scales'))
     .filter((f) => f.endsWith('.json'))
-    .map((file) =>
-      schema.parse(JSON.parse(readFileSync(resolve(root, 'config/scales', file), 'utf8'))),
-    );
+    .map((file) => {
+      const parsed = schema.parse(JSON.parse(readFileSync(resolve(root, 'config/scales', file), 'utf8')));
+      if (parsed.mode === 'protocol' && parsed.protocol) {
+        try {
+          const def = loadDefinition(parsed.protocol).definition;
+          return { ...parsed, strictMode: def.strictMode, protocolVersion: def.version };
+        } catch {
+          return parsed;
+        }
+      }
+      return parsed;
+    });
 }
 export function composePrompt(patient: Patient, scale: Scale, sessionId: string) {
   const modules = ['base', 'protocol', 'adaptations', 'context', 'session'].map((name) => ({

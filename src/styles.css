@@ -4288,3 +4288,61 @@ tbody tr:hover {
   .protocol-panel { padding: 0.75rem; }
   .protocol-instruction { font-size: 1rem; }
 }
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.result-actions .button {
+  min-height: 38px;
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+.settings-scale-list {
+  margin: 4px 0 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 4px;
+}
+.settings-scale-list li {
+  line-height: 1.45;
+}
+
+@media print {
+  .sidebar,
+  .topbar,
+  .app-footer,
+  .skip-link,
+  .back-link,
+  .result-actions,
+  .menu-backdrop,
+  .detail-person .button,
+  .profile-grid aside form,
+  .profile-grid aside button {
+    display: none !important;
+  }
+  .app-shell,
+  .app-content,
+  .main-content {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    background: #fff !important;
+  }
+  .profile-grid {
+    display: block !important;
+  }
+  .panel {
+    box-shadow: none !important;
+    border: 1px solid #ccc !important;
+    margin-bottom: 14px !important;
+    break-inside: avoid;
+  }
+  .protocol-result details {
+    display: block !important;
+  }
+}

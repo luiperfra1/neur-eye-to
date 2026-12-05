@@ -17,6 +17,9 @@ import {
   CircleAlert,
   X,
   OctagonPause,
+  Download,
+  FileSpreadsheet,
+  Printer,
 } from 'lucide-react';
 import {
   labels,
@@ -26,6 +29,12 @@ import {
   type Patient,
 } from '../shared/domain';
 import { api, duration, formatDate, navigate, publicUrl } from './api';
+import {
+  buildResultExportCsv,
+  buildResultExportJson,
+  downloadTextFile,
+  exportFilename,
+} from './protocolExport';
 import { useConversationAudio } from './hooks/useConversationAudio';
 import { useCapabilities } from './hooks/useCapabilities';
 import { ProtocolTaskPanel } from './components/ProtocolTaskPanel';
@@ -276,7 +285,43 @@ export function EvaluationDetail({
             </span>
             <h2>Resultados</h2>
             {evaluation.result ? (
-              <ProtocolResultView result={evaluation.result} />
+              <>
+                <div className="result-actions">
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() =>
+                      downloadTextFile(
+                        exportFilename(evaluation, 'json'),
+                        buildResultExportJson(evaluation, evaluation.result!),
+                        'application/json;charset=utf-8',
+                      )
+                    }
+                  >
+                    <Download size={16} />
+                    Exportar JSON
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    type="button"
+                    onClick={() =>
+                      downloadTextFile(
+                        exportFilename(evaluation, 'csv'),
+                        buildResultExportCsv(evaluation, evaluation.result!),
+                        'text/csv;charset=utf-8',
+                      )
+                    }
+                  >
+                    <FileSpreadsheet size={16} />
+                    Exportar CSV
+                  </Button>
+                  <Button variant="ghost" type="button" onClick={() => window.print()}>
+                    <Printer size={16} />
+                    Imprimir
+                  </Button>
+                </div>
+                <ProtocolResultView result={evaluation.result} />
+              </>
             ) : evaluation.protocolExecution ? (
               <p>Dato no disponible: esta evaluación se guardó sin resumen de resultado y no se pudo reconstruir. La ausencia de datos no es un resultado negativo.</p>
             ) : (

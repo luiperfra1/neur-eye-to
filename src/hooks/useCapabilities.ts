@@ -1,7 +1,21 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 
-export type Capabilities = { mode: 'mock' | 'pipecat'; voiceAvailable: boolean };
+export type MqttCapability = {
+  enabled: boolean;
+  status: 'disabled' | 'connecting' | 'connected' | 'error';
+  processingEnabled: false;
+  received?: number;
+  oversized?: number;
+  lastReceivedAt?: string | null;
+};
+export type Capabilities = {
+  mode: 'mock' | 'pipecat';
+  voiceAvailable: boolean;
+  inputRate?: number;
+  outputRate?: number;
+  mqtt?: MqttCapability;
+};
 let cached: Capabilities | null = null;
 const listeners = new Set<(value: Capabilities | null) => void>();
 

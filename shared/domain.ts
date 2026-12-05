@@ -73,6 +73,8 @@ export type Scale = {
   mode: 'simulation' | 'clinical' | 'protocol';
   enabled: boolean;
   protocol: string | null;
+  strictMode?: boolean;
+  protocolVersion?: string;
 };
 export type Evaluation = {
   id: string;

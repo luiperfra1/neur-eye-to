@@ -1,9 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ShieldCheck, LockKeyhole, BrainCircuit, Database, Check, FileText } from 'lucide-react';
-import type { Settings as SettingsData, Audit } from '../shared/domain';
+import type { Scale, Settings as SettingsData, Audit } from '../shared/domain';
 import { api, formatDate } from './api';
 import { useCapabilities } from './hooks/useCapabilities';
 import { Button, PageTitle } from './components';
+
+const MQTT_STATUS_LABELS: Record<'disabled' | 'connecting' | 'connected' | 'error', string> = {
+  disabled: 'Desactivado',
+  connecting: 'Conectando…',
+  connected: 'Conectado',
+  error: 'Error de conexión',
+};
 
 export function Settings({
   settings,
@@ -18,14 +25,14 @@ export function Settings({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [audit, setAudit] = useState<Audit[]>([]);
-  const [scales, setScales] = useState<{ id: string; title: string; version: string; mode: string }[]>([]);
+  const [scales, setScales] = useState<Scale[]>([]);
   const capabilities = useCapabilities();
   const voiceMode = capabilities?.voiceAvailable === true;
   useEffect(() => {
     void api<Audit[]>('/audit')
       .then(setAudit)
       .catch((e) => setError(e.message));
-    void api<{ id: string; title: string; version: string; mode: string }[]>('/scales')
+    void api<Scale[]>('/scales')
       .then((list) => setScales(list.filter((x) => x.mode !== 'clinical')))
       .catch(() => {});
   }, []);
@@ -153,25 +160,56 @@ export function Settings({
               <h2>Integración conversacional</h2>
             </div>
             <span className="simulation-tag">
-              {voiceMode ? 'Servicio de voz (Pipecat)' : 'Adaptador simulado'}
+              {voiceMode ? 'Servicio de voz (Pipecat)' : 'Adaptador simulado (Mock)'}
             </span>
             <p>
               {voiceMode
-                ? 'Conectado al servicio local de voz y modelo conversacional bajo supervisión de la terapeuta.'
+                ? `Conectado al servicio local de voz (${capabilities?.inputRate ?? 16000} Hz entrada / ${capabilities?.outputRate ?? 24000} Hz salida) y modelo conversacional bajo supervisión de la terapeuta.`
                 : 'Sin proveedor de IA conectado. La integración externa está preparada mediante una interfaz independiente.'}
             </p>
             <dl className="stacked-info">
               <div>
-                <dt>Pruebas disponibles</dt>
+                <dt>Modo conversacional</dt>
+                <dd>{capabilities ? (voiceMode ? 'pipecat (voz y texto)' : 'mock (simulador por texto)') : 'Comprobando…'}</dd>
+              </div>
+              <div>
+                <dt>Transporte MQTT</dt>
                 <dd>
-                  {scales.length
-                    ? scales.map((s) => `${s.title} (v${s.version})`).join(' · ')
-                    : 'Demostración técnica v1.0.0'}
+                  {capabilities?.mqtt ? (
+                    <>
+                      {MQTT_STATUS_LABELS[capabilities.mqtt.status]}
+                      {capabilities.mqtt.enabled
+                        ? ` · ${capabilities.mqtt.received ?? 0} recibidos`
+                        : ''}
+                      {' · procesamiento de eventos desactivado'}
+                    </>
+                  ) : (
+                    'Desactivado'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Protocolos y pruebas cargadas</dt>
+                <dd>
+                  {scales.length ? (
+                    <ul className="settings-scale-list">
+                      {scales.map((s) => (
+                        <li key={s.id}>
+                          <strong>{s.title}</strong> · v{s.protocolVersion ?? s.version}
+                          {s.mode === 'protocol'
+                            ? ` · ${s.strictMode === false ? 'Conversación natural (strictMode: false)' : 'Modo estricto (strictMode: true)'}`
+                            : ' · Simulación'}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    'Demostración técnica v1.0.0'
+                  )}
                 </dd>
               </div>
               <div>
                 <dt>Prompts</dt>
-                <dd>Cinco módulos · versión 1.0.0</dd>
+                <dd>Cinco módulos · versión 1.1.0</dd>
               </div>
               <div>
                 <dt>Puntuaciones clínicas</dt>
