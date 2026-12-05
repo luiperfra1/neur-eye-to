@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from loguru import logger
+
+GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+_GEMINI_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+_PLACEHOLDER_MARKERS = ("your-", "your_", "changeme", "placeholder", "tu_token", "tu-token", "api_key", "api-key")
 
 
 DEFAULT_WHISPER_INITIAL_PROMPT = (
@@ -24,8 +32,12 @@ class ConfigError(ValueError):
 @dataclass(frozen=True)
 class Settings:
     token: str
+    llm_provider: str = "ollama"
     llm_base_url: str = "http://127.0.0.1:11434/v1"
     llm_model: str = "qwen3.5:9b"
+    llm_api_key: str = field(default="ollama", repr=False)
+    ollama_base_url: str = "http://127.0.0.1:11434/v1"
+    ollama_model: str = "qwen3.5:9b"
     llm_max_tokens: int = 280
     whisper_device: str = "cuda"
     whisper_model: str = "large-v3"
@@ -89,6 +101,24 @@ def _bool(env: Mapping[str, str], name: str, default: bool) -> bool:
     raise ConfigError(f"{name} must be true or false")
 
 
+def _is_gemini_model(model: str) -> bool:
+    return model.strip().lower().startswith("gemini")
+
+
+def _valid_gemini_key(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    key = raw.strip()
+    if not _GEMINI_KEY_RE.fullmatch(key):
+        return None
+    low = key.lower()
+    if any(word in low for word in _PLACEHOLDER_MARKERS):
+        return None
+    if len(set(key)) < 6:
+        return None
+    return key
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = os.environ if env is None else env
     token = env.get("CONVERSATION_INTERNAL_TOKEN", "")
@@ -104,14 +134,48 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         if raw_prompt is None
         else (raw_prompt.strip() or None)
     )
+    provider_cfg = env.get("LLM_PROVIDER", "auto").strip().lower() or "auto"
+    if provider_cfg not in {"auto", "ollama", "gemini"}:
+        raise ConfigError("LLM_PROVIDER must be auto, ollama or gemini")
+    ollama_base_url = env.get("LLM_BASE_URL", Settings.llm_base_url).strip() or Settings.llm_base_url
+    raw_model = env.get("LLM_MODEL", Settings.llm_model).strip() or Settings.llm_model
+    ollama_model = (
+        env.get("OLLAMA_MODEL", "").strip()
+        or (Settings.llm_model if _is_gemini_model(raw_model) else raw_model)
+    )
+    gemini_base_url = env.get("GEMINI_BASE_URL", GEMINI_OPENAI_BASE_URL).strip() or GEMINI_OPENAI_BASE_URL
+    gemini_key = _valid_gemini_key(env.get("GEMINI_API_KEY"))
+
+    want_gemini = provider_cfg == "gemini" or (provider_cfg == "auto" and _is_gemini_model(raw_model))
+    if want_gemini and gemini_key:
+        llm_provider = "gemini"
+        llm_base_url = gemini_base_url
+        llm_api_key = gemini_key
+        llm_model = (
+            raw_model
+            if _is_gemini_model(raw_model)
+            else (env.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL)
+        )
+    else:
+        if want_gemini and not gemini_key:
+            logger.warning("Gemini model selected without a valid GEMINI_API_KEY; falling back to Ollama")
+        llm_provider = "ollama"
+        llm_base_url = ollama_base_url
+        llm_api_key = "ollama"
+        llm_model = ollama_model
+
     tts_cancel_timeout_secs = _float(
         env, "TTS_CANCEL_TIMEOUT_SECS", Settings.tts_cancel_timeout_secs, 0.5, 30.0
     )
     cancel_timeout_secs = max(Settings.cancel_timeout_secs, tts_cancel_timeout_secs + 1.0)
     return Settings(
         token=token,
-        llm_base_url=env.get("LLM_BASE_URL", Settings.llm_base_url),
-        llm_model=env.get("LLM_MODEL", Settings.llm_model),
+        llm_provider=llm_provider,
+        llm_base_url=llm_base_url,
+        llm_model=llm_model,
+        llm_api_key=llm_api_key,
+        ollama_base_url=ollama_base_url,
+        ollama_model=ollama_model,
         llm_max_tokens=_int(env, "LLM_MAX_TOKENS", Settings.llm_max_tokens, 16, 2048),
         whisper_device=device,
         whisper_model=env.get("WHISPER_MODEL", Settings.whisper_model),

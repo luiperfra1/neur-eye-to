@@ -234,3 +234,90 @@ async def test_bounded_vad_caps_continuous_noise_and_enforces_cooldown():
     # After cooldown expires, new speech is detected normally.
     now[0] = 9.6
     assert await vad.analyze_audio(b"\x00\x00") == VADState.SPEAKING
+
+
+def test_config_selects_gemini_only_when_model_and_valid_key_present():
+    fake_key = "AIzaSyD-9kLmN0pQrStUvWxYz1234567890ab"
+    # Gemini model + valid key -> Gemini provider, key hidden from repr.
+    g = load_settings(
+        {
+            "CONVERSATION_INTERNAL_TOKEN": TOKEN,
+            "LLM_MODEL": "gemini-2.5-flash",
+            "GEMINI_API_KEY": fake_key,
+            "OLLAMA_MODEL": "qwen2.5:7b-instruct",
+        }
+    )
+    assert g.llm_provider == "gemini"
+    assert g.llm_model == "gemini-2.5-flash"
+    assert "generativelanguage.googleapis.com" in g.llm_base_url
+    assert g.llm_api_key == fake_key
+    assert fake_key not in repr(g)
+
+    # Gemini model + missing/invalid/placeholder key -> falls back cleanly to Ollama.
+    for bad_key in ("", "short", "your-gemini-api-key-placeholder", "x" * 32):
+        fb = load_settings(
+            {
+                "CONVERSATION_INTERNAL_TOKEN": TOKEN,
+                "LLM_MODEL": "gemini-2.5-flash",
+                "GEMINI_API_KEY": bad_key,
+                "OLLAMA_MODEL": "qwen2.5:7b-instruct",
+            }
+        )
+        assert fb.llm_provider == "ollama"
+        assert fb.llm_model == "qwen2.5:7b-instruct"
+        assert fb.llm_api_key == "ollama"
+
+    # Ollama model stays on Ollama even when GEMINI_API_KEY is present.
+    ol = load_settings(
+        {
+            "CONVERSATION_INTERNAL_TOKEN": TOKEN,
+            "LLM_MODEL": "qwen2.5:7b-instruct",
+            "GEMINI_API_KEY": fake_key,
+        }
+    )
+    assert ol.llm_provider == "ollama"
+    assert ol.llm_model == "qwen2.5:7b-instruct"
+
+
+async def test_real_providers_falls_back_to_ollama_when_gemini_rejects_token():
+    import httpx
+    from pipeline import RealProviders, _llm_extra_body
+
+    assert _llm_extra_body("gemini", "gemini-2.5-flash", "none") == {"reasoning_effort": "none"}
+    assert _llm_extra_body("gemini", "gemini-2.5-pro", "none") is None
+    assert _llm_extra_body("gemini", "gemini-2.0-flash", "none") is None
+    assert _llm_extra_body("ollama", "qwen2.5:7b-instruct", "none") == {"reasoning_effort": "none"}
+
+    fake_key = "AIzaSyD-9kLmN0pQrStUvWxYz1234567890ab"
+    settings = load_settings(
+        {
+            "CONVERSATION_INTERNAL_TOKEN": TOKEN,
+            "LLM_MODEL": "gemini-2.5-flash",
+            "GEMINI_API_KEY": fake_key,
+            "OLLAMA_MODEL": "qwen2.5:7b-instruct",
+        }
+    )
+    # 1. Valid 200 OK keeps Gemini active.
+    ok_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"object": "list", "data": []}))
+    )
+    try:
+        p_ok = RealProviders(settings, http_client=ok_client)
+        await p_ok._init_llm_client()
+        assert p_ok._active_provider == "gemini"
+        assert p_ok._active_model == "gemini-2.5-flash"
+    finally:
+        await ok_client.aclose()
+
+    # 2. Rejected 401 falls back seamlessly to local Ollama.
+    bad_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(401, json={"error": {"message": "API key not valid"}}))
+    )
+    try:
+        p_bad = RealProviders(settings, http_client=bad_client)
+        await p_bad._init_llm_client()
+        assert p_bad._active_provider == "ollama"
+        assert p_bad._active_model == "qwen2.5:7b-instruct"
+        assert p_bad._active_api_key == "ollama"
+    finally:
+        await bad_client.aclose()

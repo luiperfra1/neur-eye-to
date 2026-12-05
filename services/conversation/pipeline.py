@@ -40,6 +40,18 @@ class Engine(Protocol):
     async def cancel(self) -> None: ...
 
 
+def _llm_extra_body(provider: str, model: str, reasoning_effort: str) -> dict[str, Any] | None:
+    if not reasoning_effort:
+        return None
+    if provider == "gemini":
+        low = model.lower()
+        # Gemini 2.5/3 Flash models accept reasoning_effort="none" on the OpenAI endpoint to avoid thinking latency.
+        if "flash" in low and ("2.5" in low or "gemini-3" in low):
+            return {"reasoning_effort": reasoning_effort}
+        return None
+    return {"reasoning_effort": reasoning_effort}
+
+
 class RealProviders:
     """The real models. Tests replace this object with fakes while the pipeline stays Pipecat's."""
 
@@ -48,16 +60,47 @@ class RealProviders:
         self._http_client = http_client
         self._tts_engine: Any = None
         self._client: Any = None
+        self._active_provider = settings.llm_provider
+        self._active_base_url = settings.llm_base_url
+        self._active_model = settings.llm_model
+        self._active_api_key = settings.llm_api_key
+
+    async def _init_llm_client(self) -> None:
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(
+            base_url=self._active_base_url,
+            api_key=self._active_api_key,
+            http_client=self._http_client,
+        )
+        if self._active_provider == "gemini":
+            try:
+                # Free metadata call: confirms the Gemini API key is accepted before serving sessions.
+                await client.models.list(timeout=5.0)
+            except Exception as error:
+                logger.warning(
+                    "Gemini token check failed ({}); falling back to Ollama model={}",
+                    type(error).__name__,
+                    self.settings.ollama_model,
+                )
+                self._active_provider = "ollama"
+                self._active_base_url = self.settings.ollama_base_url
+                self._active_model = self.settings.ollama_model
+                self._active_api_key = "ollama"
+                client = AsyncOpenAI(
+                    base_url=self._active_base_url,
+                    api_key=self._active_api_key,
+                    http_client=self._http_client,
+                )
+        self._client = client
+        logger.info("LLM provider ready: provider={} model={}", self._active_provider, self._active_model)
 
     async def prepare(self) -> None:
         import ptts
-        from openai import AsyncOpenAI
 
         from stt_factory import warm_stt
 
-        self._client = AsyncOpenAI(
-            base_url=self.settings.llm_base_url, api_key="ollama", http_client=self._http_client
-        )
+        await self._init_llm_client()
         phonon_uri = self.settings.phonon_model_uri
         voice_name = self.settings.phonon_voice
         voice_index = self.settings.phonon_voice_index
@@ -78,13 +121,16 @@ class RealProviders:
     async def complete(self, messages: list[dict[str, str]]) -> str:
         from think_filter import ThinkFilter
 
-        response = await self._client.chat.completions.create(
-            model=self.settings.llm_model,
-            messages=messages,
-            max_tokens=self.settings.llm_max_tokens,
-            extra_body={"reasoning_effort": self.settings.reasoning_effort},
-            timeout=self.settings.turn_timeout_secs,
-        )
+        extra_body = _llm_extra_body(self._active_provider, self._active_model, self.settings.reasoning_effort)
+        kwargs: dict[str, Any] = {
+            "model": self._active_model,
+            "messages": messages,
+            "max_tokens": self.settings.llm_max_tokens,
+            "timeout": self.settings.turn_timeout_secs,
+        }
+        if extra_body:
+            kwargs["extra_body"] = extra_body
+        response = await self._client.chat.completions.create(**kwargs)
         text = response.choices[0].message.content or ""
         filt = ThinkFilter()
         return (filt.feed(text) + filt.flush()).strip()
@@ -98,13 +144,15 @@ class RealProviders:
         from pipecat.services.openai.llm import OpenAILLMService
 
         s = self.settings
+        extra_body = _llm_extra_body(self._active_provider, self._active_model, s.reasoning_effort)
+        extra = {"extra_body": extra_body} if extra_body else {}
         return OpenAILLMService(
-            api_key="ollama",
-            base_url=s.llm_base_url,
+            api_key=self._active_api_key,
+            base_url=self._active_base_url,
             settings=OpenAILLMService.Settings(
-                model=s.llm_model,
+                model=self._active_model,
                 max_completion_tokens=s.llm_max_tokens,
-                extra={"extra_body": {"reasoning_effort": s.reasoning_effort}},
+                extra=extra,
             ),
         )
 
