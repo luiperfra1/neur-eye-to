@@ -10,6 +10,7 @@ const READY_TIMEOUT_MS = 20000;
 // About two seconds of 16 kHz PCM16: beyond this the socket is not keeping up and audio would be lost.
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const METER_INTERVAL_MS = 70;
+const SILENT_FRAME = new Uint8Array(FRAME_BYTES);
 
 export type VoiceStatus = 'idle' | 'starting' | 'live';
 export type VoiceInputState = 'silent' | 'ambient' | 'speech';
@@ -109,10 +110,13 @@ export function useConversationAudio(
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [partial, setPartial] = useState<{ turnId: string; text: string } | null>(null);
   const [noiseSuppression, setNoiseSuppressionState] = useState<boolean>(readNoiseSuppression);
+  const [micMuted, setMicMutedState] = useState(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [inputState, setInputState] = useState<VoiceInputState>('silent');
   const noiseSuppressionRef = useRef(noiseSuppression);
   noiseSuppressionRef.current = noiseSuppression;
+  const micMutedRef = useRef(false);
+  micMutedRef.current = micMuted;
   const meterState = useRef({ level: 0, lastAt: 0 });
   const current = useRef<Run | null>(null);
   const mounted = useRef(true);
@@ -185,9 +189,11 @@ export function useConversationAudio(
         setPlaying(false);
         setAudioBlocked(false);
         setPartial(null);
+        setMicMutedState(false);
         setInputLevel(0);
         setInputState('silent');
       }
+      micMutedRef.current = false;
       meterState.current = { level: 0, lastAt: 0 };
       return done;
     },
@@ -348,6 +354,8 @@ export function useConversationAudio(
       lastSeq: -1,
     };
     current.current = run;
+    micMutedRef.current = false;
+    setMicMutedState(false);
     setStatus('starting');
     try {
       // Contexts are created inside the click handler so the browser accepts them as user-initiated.
@@ -406,6 +414,11 @@ export function useConversationAudio(
         if (!(event.data instanceof Uint8Array) || event.data.byteLength !== FRAME_BYTES) return;
         if (ws.bufferedAmount > MAX_BUFFERED_BYTES)
           return fail(run, 'BACKPRESSURE', { pause: true });
+        if (micMutedRef.current) {
+          // Keep sending pure silence frames so VAD closes cleanly and TTS playback stays live without pausing.
+          ws.send(SILENT_FRAME);
+          return;
+        }
         ws.send(event.data);
         const nowMs = performance.now();
         const rms = measurePcmRms(event.data);
@@ -520,6 +533,24 @@ export function useConversationAudio(
       void track.applyConstraints({ noiseSuppression: { ideal: enabled } }).catch(() => {});
     }
   }, []);
+  const setMicMuted = useCallback((muted: boolean) => {
+    micMutedRef.current = muted;
+    setMicMutedState(muted);
+    const tracks = current.current?.stream?.getAudioTracks() ?? [];
+    for (const track of tracks) {
+      track.enabled = !muted;
+    }
+    if (muted) {
+      meterState.current = { level: 0, lastAt: 0 };
+      if (mounted.current) {
+        setInputLevel(0);
+        setInputState('silent');
+      }
+    }
+  }, []);
+  const toggleMicMute = useCallback(() => {
+    setMicMuted(!micMutedRef.current);
+  }, [setMicMuted]);
   const dismissIssue = useCallback(() => setIssue(null), []);
 
   return {
@@ -529,6 +560,9 @@ export function useConversationAudio(
     playing,
     audioBlocked,
     partial,
+    micMuted,
+    setMicMuted,
+    toggleMicMute,
     inputLevel,
     inputState,
     noiseSuppression,

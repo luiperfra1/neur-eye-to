@@ -492,7 +492,7 @@ test('redirection: stray empty noise burst does not kill in-flight LLM classific
   const s = await startVoiceSession(definitionWith({ strictMode: false }));
   try {
     assert.equal(s.state().current!.nodeId, 'F0.1.saludo');
-    let resolveClassify!: (out: unknown) => void;
+    let resolveClassify!: (out: Awaited<ReturnType<NonNullable<typeof s.voice.classifyImpl>>>) => void;
     s.voice.classifyImpl = () => new Promise((r) => (resolveClassify = r));
 
     // Patient sends a real answer (spoken or typed) while local LLM takes several seconds.

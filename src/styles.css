@@ -4108,6 +4108,9 @@ tbody tr:hover {
 .voice-controls.is-live {
   background: #eaf6f4;
 }
+.voice-controls.is-live.is-muted {
+  background: #fdf6ea;
+}
 .voice-status {
   display: flex;
   align-items: center;
@@ -4140,6 +4143,10 @@ tbody tr:hover {
 }
 .is-live .voice-indicator {
   background: var(--teal);
+  color: #fff;
+}
+.is-live.is-muted .voice-indicator {
+  background: #b9832f;
   color: #fff;
 }
 .voice-actions {

@@ -800,6 +800,8 @@ export function ActiveEvaluation({
               supported={voice.supported}
               disabled={busy || attention || !connected || evaluation.status !== 'active'}
               disabledReason="La voz solo se puede activar con la sesión en curso."
+              micMuted={voice.micMuted}
+              onToggleMicMute={voice.toggleMicMute}
               inputLevel={voice.inputLevel}
               inputState={voice.inputState}
               noiseSuppression={voice.noiseSuppression}
@@ -818,7 +820,9 @@ export function ActiveEvaluation({
               maxLength={4000}
               placeholder={
                 canSend
-                  ? 'Escribe un mensaje para probar la interacción…'
+                  ? voiceMode && voice.status === 'live' && voice.micMuted
+                    ? 'Micrófono silenciado · escribe aquí tu respuesta…'
+                    : 'Escribe un mensaje para probar la interacción…'
                   : voiceNeedsMic
                     ? 'Activa la voz para iniciar o continuar el recorrido guiado…'
                     : 'La interacción está detenida o en proceso…'

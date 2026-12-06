@@ -16,6 +16,8 @@ export function VoiceControls({
   supported,
   disabled,
   disabledReason,
+  micMuted,
+  onToggleMicMute,
   inputLevel,
   inputState,
   noiseSuppression,
@@ -31,6 +33,8 @@ export function VoiceControls({
   supported: boolean;
   disabled: boolean;
   disabledReason: string;
+  micMuted: boolean;
+  onToggleMicMute: () => void;
   inputLevel: number;
   inputState: VoiceInputState;
   noiseSuppression: boolean;
@@ -41,25 +45,31 @@ export function VoiceControls({
 }) {
   const live = status === 'live';
   const starting = status === 'starting';
-  const levelPct = Math.round(Math.max(0, Math.min(1, inputLevel)) * 100);
+  const levelPct = micMuted ? 0 : Math.round(Math.max(0, Math.min(1, inputLevel)) * 100);
   const summary = !supported
     ? 'Voz no disponible en este navegador · usa la entrada escrita'
     : starting
       ? 'Activando voz · responde a la solicitud del navegador si aparece'
       : live
-        ? 'Micrófono activo'
+        ? micMuted
+          ? 'Micrófono silenciado · voz del asistente activa'
+          : 'Micrófono activo'
         : 'Voz preparada · micrófono apagado';
   return (
-    <div className={`voice-controls ${live ? 'is-live' : ''}`}>
+    <div className={`voice-controls ${live ? 'is-live' : ''} ${live && micMuted ? 'is-muted' : ''}`}>
       <div className="voice-status" role="status" aria-live="polite">
         <span className="voice-indicator" aria-hidden="true">
-          {live ? <Mic size={18} /> : <MicOff size={18} />}
+          {live && !micMuted ? <Mic size={18} /> : <MicOff size={18} />}
         </span>
         <div>
           <strong data-testid="voice-status">{summary}</strong>
           {live ? (
             <small data-testid="voice-playback">
-              {playing ? 'Reproduciendo respuesta' : 'Sin reproducción en curso'}
+              {playing
+                ? 'Reproduciendo respuesta'
+                : micMuted
+                  ? 'Solo entrada por texto · TTS activo'
+                  : 'Sin reproducción en curso'}
             </small>
           ) : (
             <small>
@@ -77,9 +87,20 @@ export function VoiceControls({
             Reactivar audio
           </Button>
         ) : null}
+        {live ? (
+          <Button
+            variant={micMuted ? 'primary' : 'secondary'}
+            onClick={onToggleMicMute}
+            aria-pressed={micMuted}
+            data-testid="voice-mute-toggle"
+          >
+            {micMuted ? <Mic size={18} /> : <MicOff size={18} />}
+            {micMuted ? 'Activar micro' : 'Silenciar micro'}
+          </Button>
+        ) : null}
         {live || starting ? (
           <Button variant="secondary" onClick={onStop}>
-            <MicOff size={18} />
+            <VolumeX size={18} />
             {live ? 'Detener voz' : 'Cancelar activación'}
           </Button>
         ) : (
@@ -90,7 +111,7 @@ export function VoiceControls({
         )}
       </div>
       {live ? (
-        <div className="voice-meter" data-state={inputState}>
+        <div className="voice-meter" data-state={micMuted ? 'muted' : inputState}>
           <span className="voice-meter-label">Entrada de micrófono</span>
           <div
             className="voice-meter-track"
@@ -103,7 +124,7 @@ export function VoiceControls({
             <div className="voice-meter-fill" style={{ width: `${levelPct}%` }} />
           </div>
           <span className="voice-meter-badge" data-testid="voice-input-state">
-            {INPUT_STATE_LABEL[inputState]}
+            {micMuted ? 'Silenciado' : INPUT_STATE_LABEL[inputState]}
           </span>
         </div>
       ) : null}
