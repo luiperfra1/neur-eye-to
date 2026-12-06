@@ -10,8 +10,8 @@ const INPUT_STATE_LABEL: Record<VoiceInputState, string> = {
 
 const TTS_PACE_PRESETS = [
   { id: 'normal', label: 'Normal', delta: 0.0 },
-  { id: 'calm', label: 'Pausada', delta: 0.3 },
-  { id: 'slow', label: 'Muy pausada', delta: 0.8 },
+  { id: 'calm', label: 'Pausada', delta: 0.5 },
+  { id: 'slow', label: 'Muy pausada', delta: 1.0 },
 ] as const;
 
 function activePaceId(delta: number): (typeof TTS_PACE_PRESETS)[number]['id'] {
