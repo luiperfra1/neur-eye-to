@@ -47,13 +47,16 @@ class Engine(Protocol):
 def _llm_extra_body(provider: str, model: str, reasoning_effort: str) -> dict[str, Any] | None:
     if not reasoning_effort:
         return None
+    low = model.lower()
     if provider == "gemini":
-        low = model.lower()
         # Gemini 2.5/3 Flash models accept reasoning_effort="none" on the OpenAI endpoint to avoid thinking latency.
         if "flash" in low and ("2.5" in low or "gemini-3" in low):
             return {"reasoning_effort": reasoning_effort}
         return None
-    return {"reasoning_effort": reasoning_effort}
+    # On Ollama, only send reasoning_effort to thinking model families (not qwen2.5 / llama / gemma).
+    if any(fam in low for fam in ("qwen3", "deepseek-r1", "gpt-oss", "qwq")):
+        return {"reasoning_effort": reasoning_effort}
+    return None
 
 
 class RealProviders:
@@ -69,6 +72,7 @@ class RealProviders:
         self._active_model = settings.llm_model
         self._active_api_key = settings.llm_api_key
         self._disable_extra_body = False
+        self._disable_json_mode = False
 
     async def _init_llm_client(self) -> None:
         from openai import AsyncOpenAI
@@ -137,7 +141,13 @@ class RealProviders:
         self._tts_engine = await asyncio.to_thread(_load_tts)
         await asyncio.to_thread(warm_stt, self.settings)
 
-    async def complete(self, messages: list[dict[str, str]]) -> str:
+    async def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        json_mode: bool = False,
+        temperature: float | None = None,
+    ) -> str:
         from openai import BadRequestError
         from think_filter import ThinkFilter
 
@@ -152,16 +162,24 @@ class RealProviders:
             "max_tokens": self.settings.llm_max_tokens,
             "timeout": self.settings.turn_timeout_secs,
         }
+        if temperature is not None:
+            kwargs["temperature"] = temperature
+        if json_mode and not self._disable_json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
         if extra_body:
             kwargs["extra_body"] = extra_body
         try:
             response = await self._client.chat.completions.create(**kwargs)
         except BadRequestError:
-            if not extra_body:
+            if not extra_body and "response_format" not in kwargs:
                 raise
-            # Some Gemini models reject reasoning_effort="none"; disable it for this process and retry cleanly.
-            self._disable_extra_body = True
-            kwargs.pop("extra_body", None)
+            # Retry without optional parameters if the backend/model rejects them.
+            if extra_body:
+                self._disable_extra_body = True
+                kwargs.pop("extra_body", None)
+            if "response_format" in kwargs:
+                self._disable_json_mode = True
+                kwargs.pop("response_format", None)
             response = await self._client.chat.completions.create(**kwargs)
         text = response.choices[0].message.content or ""
         filt = ThinkFilter()
@@ -239,7 +257,18 @@ class PipecatEngine:
     async def prepare(self) -> None:
         await self.providers.prepare()
 
-    async def complete(self, messages: list[dict[str, str]]) -> str:
+    async def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        json_mode: bool = False,
+        temperature: float | None = None,
+    ) -> str:
+        if json_mode or temperature is not None:
+            try:
+                return await self.providers.complete(messages, json_mode=json_mode, temperature=temperature)
+            except TypeError:
+                pass
         return await self.providers.complete(messages)
 
     async def run_pipeline(self, websocket: Any, state: MediaState, context: SessionContext) -> None:

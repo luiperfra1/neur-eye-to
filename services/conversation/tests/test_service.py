@@ -298,9 +298,11 @@ async def test_real_providers_falls_back_to_ollama_when_gemini_rejects_token():
     from pipeline import RealProviders, _llm_extra_body
 
     assert _llm_extra_body("gemini", "gemini-2.5-flash", "none") == {"reasoning_effort": "none"}
+    assert _llm_extra_body("gemini", "gemini-3.5-flash", "none") == {"reasoning_effort": "none"}
     assert _llm_extra_body("gemini", "gemini-2.5-pro", "none") is None
     assert _llm_extra_body("gemini", "gemini-2.0-flash", "none") is None
-    assert _llm_extra_body("ollama", "qwen2.5:7b-instruct", "none") == {"reasoning_effort": "none"}
+    assert _llm_extra_body("ollama", "qwen2.5:7b-instruct", "none") is None
+    assert _llm_extra_body("ollama", "qwen3:8b", "none") == {"reasoning_effort": "none"}
 
     fake_key = "AIzaSyD-9kLmN0pQrStUvWxYz1234567890ab"
     settings = load_settings(

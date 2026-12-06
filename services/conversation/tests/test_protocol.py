@@ -297,3 +297,26 @@ def test_unified_classifier_parses_incoherent_and_sanitizes_reply():
         set(ALLOWED),
     )
     assert ok_ack["intent"] == "answer" and ok_ack["reply"] == "Gracias, lo tengo anotado."
+
+
+def test_parse_proposal_normalizes_benign_7b_json_quirks_without_weakening_contract():
+    # JSON null for act/candidate and «code: label» echoed by 7B models are normalized safely.
+    quirky = parse_proposal(
+        raw(
+            intent="answer",
+            answerCode="F0.3.dia.b01: Dice un día",
+            needsReview=False,
+            act=None,
+            candidate=None,
+            reply="Perfecto.",
+        ),
+        set(ALLOWED),
+    )
+    assert quirky["status"] == "ok"
+    assert quirky["answerCode"] == "F0.3.dia.b01"
+    assert quirky["act"] == "none"
+    assert quirky["candidate"] == "valid"
+
+    # Unknown codes with colons are STILL rejected strictly.
+    bad = parse_proposal(raw(intent="answer", answerCode="INVENTADO.b01: Dice un día", needsReview=False), set(ALLOWED))
+    assert bad["status"] == "technical_error"
