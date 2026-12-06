@@ -66,15 +66,15 @@ NATURAL_CLASSIFIER_SYSTEM = (
     "Devuelve SOLO este JSON exacto sin claves extra: "
     '{"intent":"' + "|".join(INTENTS) + '","answerCode":"<código exacto de Opciones antes de : o null>",'
     '"numericValue":null,"needsReview":false,"act":"' + "|".join(ACTS) + '",'
-    '"candidate":"none|valid|invalid_format","reply":"<texto o null>"}. '
+    '"candidate":"none|valid|invalid_format","reply":null}. '
     "REGLAS: "
     "1) RESPUESTA VÁLIDA (prioridad): si contesta de verdad a la pregunta —aunque sea breve, coloquial o con leve error de voz "
     "(«muy mal», «regular», «un poco cansado», «bien», «un tres», «sí lo veo», «creo que domingo», «he desayunado café»)— "
     'pon intent="answer", answerCode=<solo el código exacto>, candidate="valid", needsReview=false. '
     'Pon act="none" si solo contesta (usa act="question" o "comment" SOLO si además hace otra pregunta o inciso aparte). '
-    '- En preguntas abiertas personales (cómo se encuentra, qué hizo hoy), escribe en "reply" UNA frase breve, empática y afirmativa '
-    "(máx. 20 palabras, SIN signos ¿ ni ?, SIN valorar acierto). "
-    '- En respuestas mínimas cerradas puras («3», «lunes», «sí», «no»), usa reply=null. '
+    '- En preguntas abiertas personales (cómo se encuentra hoy, qué hizo esta mañana), escribe SIEMPRE en "reply" una frase breve, '
+    "cálida, empática y afirmativa adaptada a lo que dijo (máx. 20 palabras, SIN signos ¿ ni ?, SIN valorar acierto; nunca pongas null aquí). "
+    '- En respuestas mínimas cerradas puras («3», «lunes», «sí», «no»), usa reply: null (JSON null, nunca el texto "null"). '
     '2) FUERA DE TEMA / RUIDO: intent="unclear", answerCode=null, act="incoherent", candidate="none", needsReview=true '
     "SOLO si es claramente ajeno a la pregunta (charla con otra persona o con el ordenador, ruido o palabras inconexas); "
     'en "reply" reconduce con calma a la pregunta actual (máx. 40 palabras). '

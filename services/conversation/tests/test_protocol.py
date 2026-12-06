@@ -310,6 +310,13 @@ def test_unified_classifier_parses_incoherent_and_sanitizes_reply():
     )
     assert ok_ack["intent"] == "answer" and ok_ack["reply"] == "Gracias, lo tengo anotado."
 
+    # Literal string "null" / "None" emitted by local 7B/8B models must never be spoken to the patient.
+    str_null = parse_proposal(
+        raw(intent="answer", answerCode="F0.3.dia.b01", needsReview=False, reply="null"),
+        set(ALLOWED),
+    )
+    assert str_null["intent"] == "answer" and str_null["reply"] is None
+
 
 def test_parse_proposal_normalizes_benign_7b_json_quirks_without_weakening_contract():
     # JSON null for act/candidate and «code: label» echoed by 7B models are normalized safely.

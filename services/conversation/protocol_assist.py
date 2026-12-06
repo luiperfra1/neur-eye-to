@@ -131,9 +131,12 @@ def build_messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": "\n".join(parts)}]
 
 
+_NULL_LITERALS = {"null", "none", "n/a", "nil", "undefined"}
+
+
 def parse_reply(raw: str, max_words: int = MAX_WORDS) -> str | None:
     text = re.sub(r"\s+", " ", (raw or "")).strip().strip('"«»').strip()
-    if not text or _FORBIDDEN.search(text) or len(text.split()) > max_words:
+    if not text or text.rstrip(".!,").lower() in _NULL_LITERALS or _FORBIDDEN.search(text) or len(text.split()) > max_words:
         return None
     return text
 
