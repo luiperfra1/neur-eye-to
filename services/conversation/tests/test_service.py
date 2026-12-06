@@ -353,3 +353,65 @@ async def test_real_providers_falls_back_to_ollama_when_gemini_rejects_token():
         assert p_bad._active_api_key == "ollama"
     finally:
         await bad_client.aclose()
+
+
+async def test_phonon_duration_delta_config_and_live_pace_endpoint():
+    import httpx
+
+    from app import create_app
+    from config import load_settings
+    from pipeline import RealProviders
+
+    settings = load_settings(
+        {
+            "CONVERSATION_INTERNAL_TOKEN": TOKEN,
+            "PHONON_DURATION_DELTA": "0.35",
+        }
+    )
+    assert settings.phonon_duration_delta == 0.35
+
+    seen_conditions: list[dict[str, float]] = []
+
+    class FakeTts:
+        def set_conditions(self, conditions: dict[str, float]) -> None:
+            seen_conditions.append(conditions)
+
+    providers = RealProviders(settings)
+    providers._tts_engine = FakeTts()
+    assert providers.tts_duration_delta == 0.35
+    assert providers.set_tts_duration_delta(0.8) == 0.8
+    assert seen_conditions == [{"duration_delta": 0.8}]
+
+    class PaceEngine(FakeEngine):
+        def __init__(self) -> None:
+            super().__init__()
+            self.tts_duration_delta = 0.35
+
+        def set_tts_duration_delta(self, delta: float) -> float:
+            self.tts_duration_delta = round(delta, 2)
+            return self.tts_duration_delta
+
+    app = create_app(settings=settings, engine=PaceEngine(), prepare=False)
+    await app.state.manager.prepare()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        ready = await client.get("/health/ready")
+        assert ready.status_code == 200
+        assert ready.json()["ttsDurationDelta"] == 0.35
+
+        unauth = await client.post("/internal/tts/pace", json={"durationDelta": 0.5})
+        assert unauth.status_code == 401
+
+        ok = await client.post(
+            "/internal/tts/pace",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={"durationDelta": 0.8},
+        )
+        assert ok.status_code == 200
+        assert ok.json() == {"durationDelta": 0.8}
+
+        bad = await client.post(
+            "/internal/tts/pace",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={"durationDelta": 5.0},
+        )
+        assert bad.status_code == 422

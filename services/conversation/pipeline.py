@@ -74,6 +74,7 @@ class RealProviders:
         self._active_api_key = settings.llm_api_key
         self._disable_extra_body = False
         self._disable_json_mode = False
+        self._tts_duration_delta = round(float(settings.phonon_duration_delta), 2)
 
     async def _init_llm_client(self) -> None:
         from openai import AsyncOpenAI
@@ -119,6 +120,22 @@ class RealProviders:
     def active_llm(self) -> tuple[str, str]:
         return (self._active_provider, self._active_model)
 
+    @property
+    def tts_duration_delta(self) -> float:
+        return self._tts_duration_delta
+
+    def set_tts_duration_delta(self, delta: float) -> float:
+        clamped = round(max(-1.0, min(1.5, float(delta))), 2)
+        if self._tts_engine is not None and hasattr(self._tts_engine, "set_conditions"):
+            try:
+                self._tts_engine.set_conditions({"duration_delta": clamped})
+            except Exception as error:
+                logger.warning("Phonon set_conditions failed: {}", type(error).__name__)
+                raise
+        self._tts_duration_delta = clamped
+        logger.info("Phonon TTS pace updated: duration_delta={:.2f}", clamped)
+        return clamped
+
     async def prepare(self) -> None:
         import ptts
 
@@ -130,13 +147,24 @@ class RealProviders:
         voice_index = self.settings.phonon_voice_index
 
         def _load_tts() -> Any:
-            engine = ptts.TTS(phonon_uri, lang="es")
+            delta = self._tts_duration_delta
+            try:
+                engine = (
+                    ptts.TTS(phonon_uri, lang="es", conditions={"duration_delta": delta})
+                    if delta != 0.0
+                    else ptts.TTS(phonon_uri, lang="es")
+                )
+            except Exception as error:
+                logger.warning("Phonon duration_delta init fallback ({}): using default pace", type(error).__name__)
+                engine = ptts.TTS(phonon_uri, lang="es")
+                self._tts_duration_delta = 0.0
             # Validate and warm the configured voice at startup instead of failing on the first spoken turn.
             if voice_name:
                 with engine.stream("Hola.", voice=voice_name) as stream:
                     next(iter(stream), None)
             elif not 0 <= voice_index < len(engine.voices):
                 raise ValueError(f"PHONON_VOICE_INDEX ({voice_index}) is out of range")
+            logger.info("Phonon TTS ready: voice={} duration_delta={:.2f}", voice_name or voice_index, self._tts_duration_delta)
             return engine
 
         self._tts_engine = await asyncio.to_thread(_load_tts)
@@ -271,6 +299,16 @@ class PipecatEngine:
     @property
     def active_llm(self) -> tuple[str, str]:
         return (self._active_provider, self._active_model)
+
+    @property
+    def tts_duration_delta(self) -> float:
+        return float(getattr(self.providers, "tts_duration_delta", self.settings.phonon_duration_delta))
+
+    def set_tts_duration_delta(self, delta: float) -> float:
+        setter = getattr(self.providers, "set_tts_duration_delta", None)
+        if callable(setter):
+            return float(setter(delta))
+        return round(max(-1.0, min(1.5, float(delta))), 2)
 
     async def prepare(self) -> None:
         await self.providers.prepare()

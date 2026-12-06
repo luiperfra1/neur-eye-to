@@ -8,6 +8,18 @@ const INPUT_STATE_LABEL: Record<VoiceInputState, string> = {
   speech: 'Voz detectada',
 };
 
+const TTS_PACE_PRESETS = [
+  { id: 'normal', label: 'Normal', delta: 0.0 },
+  { id: 'calm', label: 'Pausada', delta: 0.3 },
+  { id: 'slow', label: 'Muy pausada', delta: 0.8 },
+] as const;
+
+function activePaceId(delta: number): (typeof TTS_PACE_PRESETS)[number]['id'] {
+  if (delta < 0.15) return 'normal';
+  if (delta < 0.55) return 'calm';
+  return 'slow';
+}
+
 export function VoiceControls({
   status,
   issue,
@@ -22,6 +34,9 @@ export function VoiceControls({
   inputState,
   noiseSuppression,
   onNoiseSuppressionChange,
+  ttsDurationDelta,
+  ttsPaceBusy,
+  onTtsDurationDeltaChange,
   onStart,
   onStop,
   onResumeAudio,
@@ -39,12 +54,16 @@ export function VoiceControls({
   inputState: VoiceInputState;
   noiseSuppression: boolean;
   onNoiseSuppressionChange: (enabled: boolean) => void;
+  ttsDurationDelta: number;
+  ttsPaceBusy?: boolean;
+  onTtsDurationDeltaChange: (delta: number) => void;
   onStart: () => void;
   onStop: () => void;
   onResumeAudio: () => void;
 }) {
   const live = status === 'live';
   const starting = status === 'starting';
+  const paceId = activePaceId(ttsDurationDelta);
   const levelPct = micMuted ? 0 : Math.round(Math.max(0, Math.min(1, inputLevel)) * 100);
   const summary = !supported
     ? 'Voz no disponible en este navegador · usa la entrada escrita'
@@ -128,6 +147,27 @@ export function VoiceControls({
           </span>
         </div>
       ) : null}
+      <div className="voice-pace" role="group" aria-label="Velocidad de la voz del asistente">
+        <span className="voice-pace-label">Ritmo de voz</span>
+        <div className="voice-pace-pills">
+          {TTS_PACE_PRESETS.map((preset) => {
+            const active = paceId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={`voice-pace-pill ${active ? 'is-active' : ''}`}
+                aria-pressed={active}
+                disabled={ttsPaceBusy}
+                data-testid={`voice-pace-${preset.id}`}
+                onClick={() => onTtsDurationDeltaChange(preset.delta)}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       {supported ? (
         <label className="voice-noise-toggle">
           <input

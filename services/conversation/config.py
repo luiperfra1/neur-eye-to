@@ -48,6 +48,7 @@ class Settings:
     phonon_model_uri: str = "hf://gradium/phonon-40m-es"
     phonon_voice_index: int = 0
     phonon_voice: str = "Nerea"  # Castilian Spanish female voice of the Phonon catalog; empty uses the index
+    phonon_duration_delta: float = 0.25  # Phonon native speaking pace: 0.0 normal, >0 slower (0.25–0.50 calm), <0 faster
     vad_confidence: float = 0.68
     vad_start_secs: float = 0.3
     vad_stop_secs: float = 1.4
@@ -192,6 +193,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         phonon_model_uri=env.get("PHONON_MODEL_URI", Settings.phonon_model_uri),
         phonon_voice=env.get("PHONON_VOICE", Settings.phonon_voice).strip(),
         phonon_voice_index=_int(env, "PHONON_VOICE_INDEX", 0, 0, 1000),
+        phonon_duration_delta=_float(
+            env, "PHONON_DURATION_DELTA", Settings.phonon_duration_delta, -1.0, 1.5
+        ),
         vad_confidence=_float(env, "VAD_CONFIDENCE", Settings.vad_confidence, 0.1, 0.95),
         vad_start_secs=_float(env, "VAD_START_SECS", Settings.vad_start_secs, 0.05, 2.0),
         vad_stop_secs=_float(env, "VAD_STOP_SECS", Settings.vad_stop_secs, 0.1, 5.0),

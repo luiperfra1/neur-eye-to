@@ -113,6 +113,15 @@ class SessionManager:
         # Never reset: a stuck synthesizer thread cannot be reclaimed, the process must be restarted.
         self.unhealthy = True
 
+    def set_tts_pace(self, delta: float) -> float:
+        setter = getattr(self.engine, "set_tts_duration_delta", None)
+        if callable(setter):
+            try:
+                return float(setter(delta))
+            except Exception:
+                raise ServiceError(502, "TTS_PACE_FAILED") from None
+        return round(max(-1.0, min(1.5, float(delta))), 2)
+
     async def prepare(self) -> None:
         await self.engine.prepare()
         self._prepared = True

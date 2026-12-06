@@ -4219,6 +4219,48 @@ tbody tr:hover {
 .voice-meter[data-state='speech'] .voice-meter-badge {
   color: var(--teal);
 }
+.voice-pace {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 0.75rem;
+  color: var(--navy);
+}
+.voice-pace-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+.voice-pace-pills {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  background: rgba(15, 45, 62, 0.06);
+  border-radius: 999px;
+}
+.voice-pace-pill {
+  border: 0;
+  background: transparent;
+  color: var(--navy);
+  font: inherit;
+  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.voice-pace-pill:hover:not(:disabled) {
+  background: rgba(15, 45, 62, 0.08);
+}
+.voice-pace-pill.is-active {
+  background: var(--teal);
+  color: #fff;
+}
+.voice-pace-pill:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
 .voice-noise-toggle {
   flex-basis: 100%;
   display: flex;

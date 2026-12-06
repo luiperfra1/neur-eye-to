@@ -17,7 +17,7 @@ from instance import INSTANCE_HEADER, INSTANCE_ID
 from logging_setup import configure_logging
 from context import SessionContext
 from pipeline import Engine, PipecatEngine, PipelineBuildError
-from schemas import OPAQUE_ID, AssistRequest, BridgeRequest, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
+from schemas import OPAQUE_ID, AssistRequest, BridgeRequest, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, TtsPaceRequest, Turn
 from session_manager import ServiceError, SessionManager
 
 
@@ -72,10 +72,15 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
         providers = getattr(manager.engine, "providers", None)
         active = getattr(providers, "active_llm", None)
         provider, model = active if isinstance(active, tuple) and len(active) == 2 else (settings.llm_provider, settings.llm_model)
+        delta = getattr(manager.engine, "tts_duration_delta", settings.phonon_duration_delta)
         return JSONResponse(
-            {"ready": ok, "llmProvider": provider, "llmModel": model},
+            {"ready": ok, "llmProvider": provider, "llmModel": model, "ttsDurationDelta": delta},
             status_code=200 if ok else 503,
         )
+
+    @app.post("/internal/tts/pace")
+    async def tts_pace(body: TtsPaceRequest) -> dict[str, float]:
+        return {"durationDelta": manager.set_tts_pace(body.durationDelta)}
 
     @app.post("/internal/sessions")
     async def create(body: CreateSession) -> dict[str, Any]:

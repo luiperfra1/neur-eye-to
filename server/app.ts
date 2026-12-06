@@ -131,16 +131,54 @@ export function createApp(store: Store, options: AppOptions = {}) {
       ),
     ),
   );
+  const initialDelta = Number(process.env.PHONON_DURATION_DELTA);
+  let ttsDurationDelta =
+    Number.isFinite(initialDelta) && initialDelta >= -1 && initialDelta <= 1.5
+      ? Math.round(initialDelta * 100) / 100
+      : 0.25;
   app.get('/api/conversation/capabilities', (_req, res) =>
     res.json({
       mode: config.mode,
       voiceAvailable: config.mode === 'pipecat',
       inputRate: PCM.inputRate,
       outputRate: PCM.outputRate,
+      ttsDurationDelta,
       protocolResearchEnabled: false,
       mqtt: options.mqtt?.status() ?? { enabled: false, status: 'disabled', processingEnabled: false },
     }),
   );
+  app.post('/api/conversation/tts-pace', async (req, res) => {
+    const { durationDelta } = z
+      .object({ durationDelta: z.number().min(-1).max(1.5) })
+      .strict()
+      .parse(req.body);
+    const rounded = Math.round(durationDelta * 100) / 100;
+    if (config.mode === 'pipecat') {
+      let response: globalThis.Response;
+      try {
+        response = await fetch(`${config.serviceUrl}/internal/tts/pace`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${config.token}`,
+          },
+          body: JSON.stringify({ durationDelta: rounded }),
+          signal: AbortSignal.timeout(config.controlTimeoutMs),
+        });
+      } catch {
+        throw new AppError(502, 'No se pudo conectar con el servicio de voz para ajustar el ritmo.');
+      }
+      if (!response.ok) {
+        throw new AppError(502, 'No se pudo ajustar la velocidad de la voz en el servicio.');
+      }
+      const data = z.object({ durationDelta: z.number() }).parse(await response.json());
+      ttsDurationDelta = Math.round(data.durationDelta * 100) / 100;
+    } else {
+      ttsDurationDelta = rounded;
+    }
+    store.audit(actor(res), 'conversation.tts_pace', 'tts');
+    res.json({ durationDelta: ttsDurationDelta });
+  });
   app.get('/api/scales', (_req, res) => res.json(loadScales()));
   app.get('/api/evaluations', (_req, res) =>
     res.json(

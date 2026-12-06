@@ -129,6 +129,10 @@ class AssistRequest(Strict):
     history: list[HistoryTurn] = Field(default_factory=list, max_length=8)
 
 
+class TtsPaceRequest(Strict):
+    durationDelta: float = Field(ge=-1.0, le=1.5)
+
+
 class DrainedMessage(Strict):
     version: Literal[1]
     generation: int

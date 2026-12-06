@@ -396,6 +396,29 @@ export function ActiveEvaluation({
   const earlierRef = useRef<import('../shared/domain').Message[]>([]);
   earlierRef.current = earlier;
   const capabilities = useCapabilities();
+  const [ttsDurationDelta, setTtsDurationDelta] = useState<number>(
+    capabilities?.ttsDurationDelta ?? 0.25,
+  );
+  const [ttsPaceBusy, setTtsPaceBusy] = useState(false);
+  useEffect(() => {
+    if (typeof capabilities?.ttsDurationDelta === 'number') {
+      setTtsDurationDelta(capabilities.ttsDurationDelta);
+    }
+  }, [capabilities?.ttsDurationDelta]);
+  const updateTtsPace = useCallback(async (delta: number) => {
+    setTtsPaceBusy(true);
+    setError('');
+    try {
+      const updated = await api<{ durationDelta: number }>('/conversation/tts-pace', 'POST', {
+        durationDelta: delta,
+      });
+      setTtsDurationDelta(updated.durationDelta);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo cambiar el ritmo de la voz.');
+    } finally {
+      setTtsPaceBusy(false);
+    }
+  }, []);
   const voice = useConversationAudio(id, {
     onFatal: ({ pause }) => {
       if (pause) void control('pause');
@@ -806,6 +829,9 @@ export function ActiveEvaluation({
               inputState={voice.inputState}
               noiseSuppression={voice.noiseSuppression}
               onNoiseSuppressionChange={voice.setNoiseSuppression}
+              ttsDurationDelta={ttsDurationDelta}
+              ttsPaceBusy={ttsPaceBusy}
+              onTtsDurationDeltaChange={(delta) => void updateTtsPace(delta)}
               onStart={() => void voice.start()}
               onStop={voice.stop}
               onResumeAudio={voice.resumeAudio}

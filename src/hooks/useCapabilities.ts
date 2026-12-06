@@ -14,6 +14,7 @@ export type Capabilities = {
   voiceAvailable: boolean;
   inputRate?: number;
   outputRate?: number;
+  ttsDurationDelta?: number;
   mqtt?: MqttCapability;
 };
 let cached: Capabilities | null = null;
