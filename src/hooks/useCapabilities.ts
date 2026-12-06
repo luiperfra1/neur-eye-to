@@ -4,8 +4,13 @@ import { api } from '../api';
 export type MqttCapability = {
   enabled: boolean;
   status: 'disabled' | 'connecting' | 'connected' | 'error';
-  processingEnabled: false;
+  processingEnabled: boolean;
+  topics?: string[];
+  stateTopic?: string | null;
   received?: number;
+  processed?: number;
+  ignored?: number;
+  malformed?: number;
   oversized?: number;
   lastReceivedAt?: string | null;
 };

@@ -36,6 +36,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
     options.adapterFactory ??
     (config.mode === 'pipecat' ? () => new PipecatAdapter(config) : () => new MockAdapter());
   const sessions = new Sessions(store, factory, config.mode);
+  if (options.mqtt) sessions.attachMqtt(options.mqtt);
   const leases = new MediaLeases(config.mediaLeaseTtlMs);
   const publicOrigin = options.publicOrigin || undefined;
   const bootstrapEnabled =

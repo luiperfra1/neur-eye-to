@@ -365,6 +365,15 @@
         "pdfPages": [
           2
         ]
+      },
+      "vision": {
+        "phases": [
+          "F0.1"
+        ],
+        "detectors": [
+          "HAR(sitting)",
+          "POSE(initial_chair)"
+        ]
       }
     },
     {
@@ -529,6 +538,15 @@
         "pdfPages": [
           2
         ]
+      },
+      "vision": {
+        "phases": [
+          "F0.1"
+        ],
+        "detectors": [
+          "HAR(sitting)",
+          "POSE(initial_chair)"
+        ]
       }
     },
     {
@@ -548,7 +566,7 @@
           "trigger": "observation",
           "evidence": "vision",
           "match": null,
-          "description": "",
+          "description": "No dirige la mirada hacia la nevera",
           "reply": "",
           "silent": false,
           "placeholder": false,
@@ -723,7 +741,18 @@
         "pdfPages": [
           2
         ]
-      }
+      },
+      "vision": {
+        "phases": [
+          "F0.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE",
+          "GE(fridge)"
+        ]
+      },
+      "noAutoRepeat": true
     },
     {
       "id": "F0.3.dia",
@@ -939,6 +968,15 @@
         "pdfPages": [
           2
         ]
+      },
+      "vision": {
+        "phases": [
+          "F0.3"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
+        ]
       }
     },
     {
@@ -1118,6 +1156,15 @@
         "locutionTable": 13,
         "pdfPages": [
           3
+        ]
+      },
+      "vision": {
+        "phases": [
+          "F0.3"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
         ]
       }
     },
@@ -1306,6 +1353,16 @@
         "pdfPages": [
           3
         ]
+      },
+      "vision": {
+        "phases": [
+          "F0.4.1"
+        ],
+        "detectors": [
+          "HAR(eat_gesture)",
+          "POSE"
+        ],
+        "rescueMs": 20000
       }
     },
     {
@@ -1505,6 +1562,16 @@
         "pdfPages": [
           3
         ]
+      },
+      "vision": {
+        "phases": [
+          "F0.4.2"
+        ],
+        "detectors": [
+          "HAR(cutting_gesture)",
+          "POSE"
+        ],
+        "rescueMs": 20000
       }
     },
     {
@@ -1677,6 +1744,15 @@
         "locutionTable": 19,
         "pdfPages": [
           3
+        ]
+      },
+      "vision": {
+        "phases": [
+          "F0.4"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
         ]
       }
     },
@@ -1972,6 +2048,17 @@
         "pdfPages": [
           4
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.1.1"
+        ],
+        "detectors": [
+          "HAR",
+          "HOI(raise,chair)",
+          "OD"
+        ],
+        "rescueMs": 30000
       }
     },
     {
@@ -2254,6 +2341,17 @@
         "pdfPages": [
           4
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.1.2"
+        ],
+        "detectors": [
+          "HAR",
+          "HOI(lower,chair)",
+          "OD"
+        ],
+        "rescueMs": 30000
       }
     },
     {
@@ -2490,6 +2588,18 @@
         "pdfPages": [
           4
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.1.3"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE",
+          "GE(drawer_3)",
+          "HOI"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -2768,6 +2878,18 @@
         "pdfPages": [
           5
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.2.1"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE",
+          "GE(drawer_1)",
+          "HOI"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -4158,6 +4280,19 @@
         "pdfPages": [
           5
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.3.1"
+        ],
+        "detectors": [
+          "GE(cabinet_2)",
+          "HAR",
+          "POSE",
+          "HOI",
+          "OD"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -4325,8 +4460,8 @@
       "lane": "main",
       "type": "motor",
       "parent": null,
-      "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo para cada persona. Los platos hondos están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
-      "repetition1": "Coloque un plato hondo en cada sitio de la mesa, están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo encima de cada plato llano. Los platos hondos están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "repetition1": "Coloque un plato hondo encima de cada plato llano, están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
       "repetition2": "Por favor, ponga ahora un plato hondo para cada persona.",
       "next": "4.1",
       "branches": [
@@ -4538,6 +4673,19 @@
         "pdfPages": [
           5
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.4.1"
+        ],
+        "detectors": [
+          "GE(cabinet_2)",
+          "HAR",
+          "POSE",
+          "HOI",
+          "OD"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -4745,6 +4893,20 @@
         "pdfPages": [
           6
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.5.1",
+          "F1.5.2"
+        ],
+        "detectors": [
+          "GE(drawer_3)",
+          "HAR",
+          "POSE",
+          "HOI",
+          "OD"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -5634,6 +5796,17 @@
         "pdfPages": [
           6
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.6.1"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE",
+          "HOI(open,drawer_1)"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -5643,8 +5816,8 @@
       "lane": "main",
       "type": "motor",
       "parent": null,
-      "utterance": "Ahora, desdoble completamente las servilletas y dóblelas por la mitad. Después, coloque una en cada sitio de la mesa. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado. Cuando termine dígame ‘listo’ o ‘ya está’.",
-      "repetition1": "Por favor, desdoble las servilletas, dóblelas por la mitad y coloque una en cada sitio de la mesa, sin levantarse. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "utterance": "Ahora, doble las servilletas por la mitad y colóquelas encima de cada plato hondo. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "repetition1": "Por favor, doble las servilletas por la mitad y colóquelas encima de cada plato hondo, sin levantarse. Cuando termine dígame ‘listo’ o ‘ya está’.",
       "repetition2": "Por favor, doble ahora las servilletas y póngalas en la mesa sin levantarse.",
       "next": "6.1",
       "branches": [
@@ -5850,6 +6023,18 @@
         "pdfPages": [
           6
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.6.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE",
+          "HOI(fold,napkin)",
+          "OD"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -6084,6 +6269,19 @@
         "pdfPages": [
           7
         ]
+      },
+      "vision": {
+        "phases": [
+          "F1.7.1"
+        ],
+        "detectors": [
+          "GE(cabinet_2)",
+          "HAR",
+          "POSE",
+          "HOI",
+          "OD"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -6593,12 +6791,12 @@
     {
       "id": "7.1",
       "phase": 1,
-      "title": "Volver a sentarse",
+      "title": "Revisión de la mesa y volver a sentarse",
       "lane": "main",
       "type": "motor",
       "parent": null,
-      "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, siéntese en la silla en la que estaba cuando empezamos. Cuando termine dígame ‘listo’ o ‘ya está’.",
-      "repetition1": "Por favor, siéntese en la silla en la que estaba al principio.",
+      "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, dé una vuelta alrededor de la mesa y revise si todo está correcto; si ve algo erróneo, puede corregirlo. Si ya está todo bien, siéntese en la silla en la que estaba cuando empezamos y dígame ‘listo’ o ‘ya está’.",
+      "repetition1": "Por favor, dé una vuelta alrededor de la mesa para revisar si todo está correcto y después siéntese en la silla en la que estaba al principio.",
       "repetition2": "Por favor, siéntese ahora.",
       "next": "F2.1",
       "branches": [
@@ -6774,6 +6972,19 @@
         "pdfPages": [
           7
         ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.1"
+        ],
+        "detectors": [
+          "HAR(table_review)",
+          "POSE(initial_chair)",
+          "GE(table)",
+          "HOI",
+          "OD"
+        ],
+        "rescueMs": 90000
       }
     },
     {
@@ -6917,6 +7128,15 @@
         "locutionTable": 75,
         "pdfPages": [
           12
+        ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
         ]
       }
     },
@@ -7098,6 +7318,15 @@
         "pdfPages": [
           12
         ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
+        ]
       }
     },
     {
@@ -7270,6 +7499,15 @@
         "locutionTable": 79,
         "pdfPages": [
           12
+        ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
         ]
       }
     },
@@ -7450,6 +7688,15 @@
         "pdfPages": [
           13
         ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
+        ]
       }
     },
     {
@@ -7578,6 +7825,15 @@
         "locutionTable": 83,
         "pdfPages": [
           13
+        ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
         ]
       }
     },
@@ -7758,6 +8014,15 @@
         "pdfPages": [
           13
         ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
+        ]
       }
     },
     {
@@ -7932,6 +8197,15 @@
         "locutionTable": 87,
         "pdfPages": [
           14
+        ]
+      },
+      "vision": {
+        "phases": [
+          "F2.8.2"
+        ],
+        "detectors": [
+          "HAR",
+          "POSE"
         ]
       }
     },
@@ -8112,6 +8386,14 @@
         "locutionTable": 90,
         "pdfPages": [
           15
+        ]
+      },
+      "vision": {
+        "phases": [
+          "F2.9.1"
+        ],
+        "detectors": [
+          "GE(fridge)"
         ]
       }
     }

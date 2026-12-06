@@ -34,6 +34,13 @@ import { MAX_RECOVERIES } from './protocol/reducer';
 import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './protocol/support-catalog';
 import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, isClarificationRequest, isLikelyUnreadable, numbersIn, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
 import { asksAssistantName, asksWellbeing, dayAck, isMemoryNode, norm, HINT_LEAD, noted, shortQuestion, socialAct, socialLead, usefulLink } from './protocol/dialogue';
+import type { MqttTransport } from './protocol/mqtt';
+import {
+  buildAssistantVisionState,
+  NODE_VISION_SPECS,
+  visionMessageSchema,
+  VisionSessionTracker,
+} from './protocol/mqtt-vision';
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -104,6 +111,10 @@ type Runtime = {
   deferredResult: (() => void) | null;
   /** Tracks unanswered and consecutive unclear patient turns on the active step to prevent starvation and redirect regularly. */
   redirect: { key: string; unansweredTurns: number; unclearStreak: number; timer: { cancel(): void } | null };
+  /** Per-session ENG-UAH Vision state accumulator and MQTT motor-inactivity rescue timer. */
+  visionTracker: VisionSessionTracker;
+  motorRescue: { key: string; timer: { cancel(): void } | null };
+  lastVisionSignature: string;
   /** One outcome per utterance: accepted by Python, playing, sent, then delivered / interrupted / failed. */
   deliveries: Map<string, Delivery>;
 };
@@ -156,6 +167,8 @@ const SEEN_LIMIT = 500;
 type PatientTranscript = Extract<AdapterEvent, { type: 'patient-transcript' }>;
 export class Sessions {
   private running = new Map<string, Runtime>();
+  private mqtt: MqttTransport | null = null;
+  private detachMqtt: (() => void) | null = null;
   constructor(
     readonly store: Store,
     private factory: AdapterFactory = () => new MockAdapter(),
@@ -344,6 +357,9 @@ export class Sessions {
       classifying: 0,
       deferredResult: null,
       redirect: { key: '', unansweredTurns: 0, unclearStreak: 0, timer: null },
+      visionTracker: new VisionSessionTracker(),
+      motorRescue: { key: '', timer: null },
+      lastVisionSignature: '',
       deliveries: new Map(),
       subscribers: new Set(),
       disconnectTimer: null,
@@ -369,12 +385,18 @@ export class Sessions {
     };
     if (loadedProtocol) {
       const reference = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(this.clock.now());
+      const visionMode =
+        this.mqtt?.cfg.processEvents || process.env.PROTOCOL_VISION_MODE === 'mqtt'
+          ? 'mqtt'
+          : 'manual';
       runtime.protocol = new ProtocolController(loadedProtocol, this.clock, this.protocolHooks(runtime), {
         id,
         referenceDate: reference,
+        visionMode,
         profile: this.profile,
       });
       evaluation.protocolExecution = runtime.protocol.state;
+      this.syncVisionState(runtime);
     }
     this.running.set(id, runtime);
     runtime.disconnectTimer = setTimeout(() => {
@@ -468,12 +490,15 @@ export class Sessions {
   }
   /** Releases every timer of every live runtime (shutdown and test fixtures). */
   dispose() {
+    this.detachMqtt?.();
+    this.detachMqtt = null;
     for (const runtime of this.running.values()) {
       runtime.protocol?.dispose();
       runtime.heldReply?.timer?.cancel();
       runtime.heldReply = null;
       runtime.encourage.timer?.cancel();
       runtime.redirect.timer?.cancel();
+      runtime.motorRescue.timer?.cancel();
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
       runtime.gap?.abort();
@@ -582,6 +607,12 @@ export class Sessions {
     if (plan.need) {
       // Rule repetition or clinician notice: the engine decides what it means; the need is consumed once.
       runtime.needs.delete(plan.need.kind);
+      if (plan.need.kind === 'silence') {
+        this.flushVisionExitObservation(runtime, c, plan.need.promptId, {
+          visitId: c.state.visitId,
+          taskEpoch: c.state.taskEpoch,
+        });
+      }
       c.dispatch(
         { type: 'timer.elapsed', promptId: plan.need.promptId, utteranceId: plan.need.utteranceId, kind: plan.need.kind },
         { visitId: c.state.visitId, taskEpoch: c.state.taskEpoch },
@@ -1306,6 +1337,7 @@ export class Sessions {
       stopActivity: () => this.store.audit('system', 'protocol.stop_activity', id()),
       changed: (execution: Evaluation['protocolExecution']) => {
         runtime.evaluation.protocolExecution = execution;
+        this.syncVisionState(runtime);
         if (!terminal(runtime.evaluation.status)) this.publish(runtime);
         this.replanFollowUp(runtime);
       },
@@ -1365,8 +1397,9 @@ export class Sessions {
           rd.unclearStreak = 0;
           // Format is checked before any acknowledgement or held continuation; the reducer still defends the same rule.
           if (policyOn && candidateFormat(focus, p) === 'invalid_format') return apply({ intent: 'unclear', invalid: 'invalid_format' });
-          const give = (quiet: boolean, continuationId = '') =>
-            controller.dispatch(
+          const give = (quiet: boolean, continuationId = '') => {
+            this.flushVisionExitObservation(runtime, controller, focusId, target);
+            return controller.dispatch(
               {
                 type: 'patient.answer',
                 promptId: focusId,
@@ -1379,6 +1412,7 @@ export class Sessions {
               },
               target,
             );
+          };
           // The reply to the remark comes first; the answer and its transition are applied once, after it is delivered.
           const name = controller.state.assistantName;
           const ack =
@@ -1620,12 +1654,13 @@ export class Sessions {
                 ...(held.facts ? { facts: held.facts } : {}),
               };
               this.store.audit('system', 'protocol.aside.unified', runtime.evaluation.id);
-              return void this.continueAfter(runtime, controller, ref, transcriptId, candidate, llmReply, (cid) =>
-                controller.dispatch(
+              return void this.continueAfter(runtime, controller, ref, transcriptId, candidate, llmReply, (cid) => {
+                this.flushVisionExitObservation(runtime, controller, focusId, { ...ref });
+                return controller.dispatch(
                   { type: 'patient.answer', promptId: focusId, ...candidate, quiet: true, ...(cid ? { continuationId: cid } : {}), inputTurnId: transcriptId },
                   { ...ref },
-                ),
-              );
+                );
+              });
             }
             // The local candidate is already valid: only the aside was uncertain, never the answer.
             if (status !== 'ok' || aside || residual !== null || elaboration)
@@ -1730,12 +1765,13 @@ export class Sessions {
                 ...(answer.facts ? { facts: answer.facts } : {}),
               };
               this.store.audit('system', 'protocol.answer.unified_reply', runtime.evaluation.id);
-              return void this.continueAfter(runtime, controller, ref, transcriptId, candidate, llmReply, (cid) =>
-                controller.dispatch(
+              return void this.continueAfter(runtime, controller, ref, transcriptId, candidate, llmReply, (cid) => {
+                this.flushVisionExitObservation(runtime, controller, focusId, { ...ref });
+                return controller.dispatch(
                   { type: 'patient.answer', promptId: focusId, ...candidate, quiet: true, ...(cid ? { continuationId: cid } : {}), inputTurnId: transcriptId },
                   { ...ref },
-                ),
-              );
+                );
+              });
             }
             // Fallback when model returned aside without a unified reply.
             if (aside && !strict) return void this.answerWithAside(runtime, controller, ref, transcriptId, answer, text, act);
@@ -2527,14 +2563,191 @@ export class Sessions {
       this.publish(runtime);
     }
     if (terminal(e.status)) {
+      this.syncVisionState(runtime);
       if (runtime.disconnectTimer) clearTimeout(runtime.disconnectTimer);
       runtime.encourage.timer?.cancel();
       runtime.redirect.timer?.cancel();
+      runtime.motorRescue.timer?.cancel();
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
       this.running.delete(id);
+    } else {
+      this.syncVisionState(runtime);
     }
     return this.get(id);
+  }
+  /** Connects the ENG-UAH Vision MQTT transport so incoming observables drive active protocol sessions. */
+  attachMqtt(mqtt: MqttTransport) {
+    this.detachMqtt?.();
+    this.mqtt = mqtt;
+    this.detachMqtt = mqtt.onMessage((_topic, payload) => this.handleVisionPayload(payload));
+  }
+  private flushVisionExitObservation(
+    runtime: Runtime,
+    controller: NonNullable<Runtime['protocol']>,
+    nodeId: string,
+    target: { visitId: string; taskEpoch: number },
+  ) {
+    if (controller.state.visionMode !== 'mqtt') return;
+    const obs = runtime.visionTracker.pendingExitObservation(nodeId);
+    if (!obs) return;
+    controller.dispatch(
+      { type: 'observation', eventId: obs.eventId, kind: obs.kind, code: obs.code, source: 'mqtt' },
+      target,
+    );
+  }
+  private motorRescueMs(controller: NonNullable<Runtime['protocol']>, nodeId: string): number {
+    const envRaw = process.env.PROTOCOL_MOTOR_RESCUE_MS;
+    if (envRaw !== undefined && envRaw.trim() !== '') {
+      const parsed = Number(envRaw);
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 600_000) return parsed;
+    }
+    const node = controller.loaded.node(nodeId);
+    if (typeof node.vision?.rescueMs === 'number') return node.vision.rescueMs;
+    return NODE_VISION_SPECS[nodeId]?.defaultRescueMs ?? 0;
+  }
+  private rearmMotorRescue(runtime: Runtime, reset = false) {
+    const c = runtime.protocol;
+    const mr = runtime.motorRescue;
+    if (!c || terminal(runtime.evaluation.status)) {
+      mr.timer?.cancel();
+      mr.timer = null;
+      mr.key = '';
+      return;
+    }
+    const st = c.state;
+    const eligible =
+      st.visionMode === 'mqtt' &&
+      runtime.evaluation.status === 'active' &&
+      st.status === 'waiting_observation' &&
+      st.motorStatus === 'waiting' &&
+      st.dialogueStatus !== 'active' &&
+      st.pendingUtterances.length === 0;
+    const rescueMs = eligible ? this.motorRescueMs(c, st.mainTaskId) : 0;
+    const rep = st.repetitionByPrompt[`${st.visitId}:${st.mainTaskId}`]?.automatic ?? 0;
+    const key = eligible && rescueMs > 0 ? `${st.visitId}:${st.mainTaskId}:${rep}` : '';
+    if (!key) {
+      mr.timer?.cancel();
+      mr.timer = null;
+      mr.key = '';
+      return;
+    }
+    if (!reset && mr.timer && mr.key === key) return;
+    mr.timer?.cancel();
+    mr.key = key;
+    const visitId = st.visitId;
+    const taskEpoch = st.taskEpoch;
+    const handle = this.clock.after(rescueMs, () => {
+      if (mr.timer !== handle) return;
+      mr.timer = null;
+      mr.key = '';
+      if (!runtime.protocol || runtime.evaluation.status !== 'active') return;
+      this.store.audit('system', `protocol.vision.rescue_timeout.${st.mainTaskId}`, runtime.evaluation.id);
+      runtime.protocol.dispatch(
+        {
+          type: 'observation',
+          eventId: randomUUID(),
+          kind: 'task_not_completed',
+          code: 'motor_inactivity_timeout',
+          source: 'mqtt',
+        },
+        { visitId, taskEpoch },
+      );
+    });
+    mr.timer = handle;
+  }
+  private syncVisionState(runtime: Runtime) {
+    const c = runtime.protocol;
+    if (!c) return;
+    const st = c.state;
+    const nowMs = this.clock.now().getTime();
+    runtime.visionTracker.syncVisit(st.mainTaskId, st.visitId, nowMs);
+    this.rearmMotorRescue(runtime, false);
+    if (!this.mqtt) return;
+    const evalStatus = terminal(runtime.evaluation.status)
+      ? runtime.evaluation.status === 'completed'
+        ? 'completed'
+        : 'cancelled'
+      : runtime.evaluation.status === 'paused' || st.status === 'paused'
+        ? 'paused'
+        : runtime.evaluation.status === 'error' || st.status === 'error'
+          ? 'error'
+          : 'active';
+    const isFinished = st.status === 'finished' || evalStatus === 'completed' || evalStatus === 'cancelled';
+    const sig = `${evalStatus}:${isFinished ? 'DONE' : st.mainTaskId}:${st.dialogueTaskId ?? '-'}:${st.dialogueStatus}:${st.visitId}`;
+    if (sig === runtime.lastVisionSignature) return;
+    runtime.lastVisionSignature = sig;
+    this.mqtt.publishState(
+      buildAssistantVisionState({
+        evaluationId: runtime.evaluation.id,
+        status: isFinished && evalStatus === 'active' ? 'completed' : evalStatus,
+        mainTaskId: isFinished ? null : st.mainTaskId,
+        dialogueTaskId: isFinished ? null : st.dialogueTaskId,
+        dialogueStatus: st.dialogueStatus,
+        visitId: isFinished ? null : st.visitId,
+        at: this.clock.now().toISOString(),
+      }),
+    );
+  }
+  private findVisionTarget(evaluationId?: string): Runtime | null {
+    if (evaluationId) {
+      const exact = this.running.get(evaluationId);
+      return exact && exact.protocol && exact.evaluation.status === 'active' ? exact : null;
+    }
+    const candidates = [...this.running.values()].filter(
+      (r) =>
+        r.protocol &&
+        r.evaluation.status === 'active' &&
+        r.protocol.state.status !== 'paused' &&
+        r.protocol.state.status !== 'finished',
+    );
+    return candidates.length === 1 ? candidates[0]! : null;
+  }
+  private handleVisionPayload(payload: Buffer): 'processed' | 'ignored' | 'malformed' {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(payload.toString('utf8'));
+    } catch {
+      return 'malformed';
+    }
+    const parsed = visionMessageSchema.safeParse(raw);
+    if (!parsed.success) return 'malformed';
+    const msg = parsed.data;
+    const runtime = this.findVisionTarget(msg.evaluationId ?? msg.sessionId);
+    if (!runtime || !runtime.protocol) return 'ignored';
+    const c = runtime.protocol;
+    const st = c.state;
+    const nowMs = this.clock.now().getTime();
+    const out = runtime.visionTracker.translate(msg, st.mainTaskId, st.visitId, nowMs);
+    if (!out.matched) return 'ignored';
+    if (out.firstActivityLatencyMs !== null) {
+      this.store.audit(
+        'system',
+        `protocol.vision.first_activity.${st.mainTaskId}.${out.firstActivityLatencyMs}ms`,
+        runtime.evaluation.id,
+      );
+    }
+    for (const code of out.auditCodes) {
+      this.store.audit('system', `protocol.${code}`, runtime.evaluation.id);
+    }
+    if (out.activityDetected) {
+      this.rearmMotorRescue(runtime, true);
+    }
+    const target = { visitId: st.visitId, taskEpoch: st.taskEpoch };
+    for (const ev of out.events) {
+      c.dispatch(
+        {
+          type: 'observation',
+          eventId: ev.eventId,
+          kind: ev.kind,
+          code: ev.code,
+          source: 'mqtt',
+          ...(ev.observedAt ? { observedAt: ev.observedAt } : {}),
+        },
+        target,
+      );
+    }
+    return 'processed';
   }
   subscribe(id: string, fn: (evaluation: Evaluation) => void) {
     const runtime = this.running.get(id);

@@ -43,6 +43,13 @@ export const branchSchema = z
     sourceRef,
   })
   .strict();
+export const nodeVisionSchema = z
+  .object({
+    phases: z.array(z.string().min(1)).min(1),
+    detectors: z.array(z.string().min(1)),
+    rescueMs: z.number().int().min(0).max(600_000).optional(),
+  })
+  .strict();
 export const nodeSchema = z
   .object({
     id: z.string(),
@@ -70,6 +77,10 @@ export const nodeSchema = z
       .optional(),
     /** Optional per-node override for strict scripted flow (true) vs. natural conversational freedom (false). */
     strictMode: z.boolean().optional(),
+    /** When true (e.g. F0.2 prospective memory), silence never repeats the instruction aloud (test condition). */
+    noAutoRepeat: z.boolean().optional(),
+    /** ENG-UAH Vision subsystem metadata (phase codes, active detectors and motor rescue window). */
+    vision: nodeVisionSchema.optional(),
   })
   .strict();
 export const definitionSchema = z

@@ -147,7 +147,11 @@ export function ProtocolTaskPanel({
         Si se activa, la guía omite preguntas verbales no esenciales y da las instrucciones físicas sin pedir
         confirmación oral. Se aplica a las siguientes intervenciones de la guía y no abre el micrófono.
       </p>
-      <p className="protocol-vision">Visión: simulación manual</p>
+      <p className="protocol-vision">
+        {execution.visionMode === 'mqtt'
+          ? 'Visión: subsistema MQTT activo (controles manuales disponibles como supervisión)'
+          : 'Visión: simulación manual'}
+      </p>
       <div className="protocol-buttons">
         <Button variant="secondary" disabled={off || !state.canPrevious} onClick={() => void act('previous')}>
           Tarea anterior

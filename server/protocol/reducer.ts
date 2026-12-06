@@ -544,7 +544,7 @@ class Machine {
   silenceStep(node: ProtocolNode, source: EventSource) {
     const r = this.rep(node.id);
     const pick = (t: Branch['trigger']) => node.branches.find((b) => b.trigger === t)!;
-    if (r.automatic >= 2) return this.takeBranch(node, pick('silence_final'), source);
+    if (node.noAutoRepeat || r.automatic >= 2) return this.takeBranch(node, pick('silence_final'), source);
     const b = pick(r.automatic === 0 ? 'silence1' : 'silence2');
     r.automatic++;
     this.log(b.trigger, b.id, source);
@@ -972,6 +972,15 @@ function observation(
     if (!dual || dual.trigger !== event.code) return reject('no_milestone');
     if (s.dialogueStatus !== 'not_started' || s.motorStatus !== 'waiting') return reject('duplicate_milestone');
     return m.activateDialogueFrom(event.source);
+  }
+  if (event.kind === 'observation') {
+    const b = node.branches.find((x) => x.id === event.code);
+    if (b && b.trigger === 'observation' && b.evidence !== 'verbal' && b.to === null) {
+      if (node.type === 'motor' && s.motorStatus !== 'waiting') return reject('no_motor_step');
+      if (s.log.some((l) => l.visitId === s.visitId && l.nodeId === node.id && l.code === b.id))
+        return reject('duplicate_observation');
+      return m.takeBranch(node, b, event.source);
+    }
   }
   if (node.type !== 'motor' || s.motorStatus !== 'waiting') return reject('no_motor_step');
   if (event.kind === 'task_completed') return m.takeBranch(node, node.branches[0]!, event.source);

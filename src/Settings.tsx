@@ -179,9 +179,11 @@ export function Settings({
                     <>
                       {MQTT_STATUS_LABELS[capabilities.mqtt.status]}
                       {capabilities.mqtt.enabled
-                        ? ` · ${capabilities.mqtt.received ?? 0} recibidos`
+                        ? ` · ${capabilities.mqtt.received ?? 0} recibidos (${capabilities.mqtt.processed ?? 0} procesados)`
                         : ''}
-                      {' · procesamiento de eventos desactivado'}
+                      {capabilities.mqtt.processingEnabled
+                        ? ' · procesamiento de eventos activo'
+                        : ' · procesamiento de eventos desactivado'}
                     </>
                   ) : (
                     'Desactivado'
