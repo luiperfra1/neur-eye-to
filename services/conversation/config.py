@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from loguru import logger
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 _GEMINI_KEY_RE = re.compile(r"^[A-Za-z0-9._\-]{20,300}$")
 _PLACEHOLDER_MARKERS = ("your-", "your_", "changeme", "placeholder", "tu_token", "tu-token", "api_key", "api-key")
 _INLINE_COMMENT_RE = re.compile(r"\s+#.*$")

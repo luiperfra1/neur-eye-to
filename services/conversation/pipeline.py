@@ -68,6 +68,7 @@ class RealProviders:
         self._active_base_url = settings.llm_base_url
         self._active_model = settings.llm_model
         self._active_api_key = settings.llm_api_key
+        self._disable_extra_body = False
 
     async def _init_llm_client(self) -> None:
         from openai import AsyncOpenAI
@@ -137,9 +138,14 @@ class RealProviders:
         await asyncio.to_thread(warm_stt, self.settings)
 
     async def complete(self, messages: list[dict[str, str]]) -> str:
+        from openai import BadRequestError
         from think_filter import ThinkFilter
 
-        extra_body = _llm_extra_body(self._active_provider, self._active_model, self.settings.reasoning_effort)
+        extra_body = (
+            None
+            if self._disable_extra_body
+            else _llm_extra_body(self._active_provider, self._active_model, self.settings.reasoning_effort)
+        )
         kwargs: dict[str, Any] = {
             "model": self._active_model,
             "messages": messages,
@@ -148,7 +154,15 @@ class RealProviders:
         }
         if extra_body:
             kwargs["extra_body"] = extra_body
-        response = await self._client.chat.completions.create(**kwargs)
+        try:
+            response = await self._client.chat.completions.create(**kwargs)
+        except BadRequestError:
+            if not extra_body:
+                raise
+            # Some Gemini models reject reasoning_effort="none"; disable it for this process and retry cleanly.
+            self._disable_extra_body = True
+            kwargs.pop("extra_body", None)
+            response = await self._client.chat.completions.create(**kwargs)
         text = response.choices[0].message.content or ""
         filt = ThinkFilter()
         return (filt.feed(text) + filt.flush()).strip()
