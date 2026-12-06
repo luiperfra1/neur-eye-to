@@ -556,7 +556,7 @@
       "lane": "main",
       "type": "question",
       "parent": null,
-      "utterance": "Antes de empezar, una cosa importante: ¿ve el imán que está pegado en la puerta de la nevera? Cuando haya terminado la actividad, necesitaré que haga algo con él. No hace falta que sea ahora, solo que no se le olvide.",
+      "utterance": "Antes de empezar, una cosa importante: hay un imán pegado en la puerta de la nevera. Cuando haya terminado la actividad, necesitaré que haga algo con él; no hace falta que sea ahora, solo que no se le olvide. ¿Lo ve desde ahí?",
       "repetition1": "¿Consigue ver el imán?",
       "repetition2": "¿Consigue verlo?",
       "next": "F0.3.dia",
