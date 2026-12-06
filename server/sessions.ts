@@ -654,8 +654,12 @@ export class Sessions {
     rd.timer = this.clock.after(12_000, () => {
       rd.timer = null;
       if (!ok() || runtime.redirect.key !== key || runtime.redirect.unansweredTurns < 1) return;
-      // Do not cut across a single fresh turn while the person is still speaking; step in once 2+ turns piled up or the floor is free.
-      if (runtime.holder && runtime.redirect.unansweredTurns < 2) return;
+      // Do not cut across a single fresh turn while the person is still speaking or the local LLM is still classifying;
+      // re-arm briefly instead so slow local models finish cleanly while 2+ piled-up turns still redirect immediately.
+      if ((runtime.holder || runtime.classifying > 0) && runtime.redirect.unansweredTurns < 2) {
+        if (runtime.classifying > 0) this.armRedirectWatchdog(runtime, controller, ref);
+        return;
+      }
       this.redirectPatient(runtime, controller, ref, 'periodic');
     });
   }
@@ -1053,7 +1057,7 @@ export class Sessions {
     };
     if (strict || controller.state.interaction.communicationSupport || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
       return queueMicrotask(() => settle(null));
-    budget = this.clock.after(profile.assistBudgetMs ?? 6000, () => settle(null));
+    budget = this.clock.after(profile.assistBudgetMs ?? 15_000, () => settle(null));
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
@@ -1553,7 +1557,7 @@ export class Sessions {
         : invalidWithAside && first.intent === 'answer'
           ? void apply(first)
           : apply({ intent: 'unclear', technical: true });
-    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 9000, () => decide(fail));
+    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 15_000, () => decide(fail));
     void adapter
       .classifyProtocolAnswer({
         executionId: controller.state.id,

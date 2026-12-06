@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from collections.abc import Callable
 from typing import Any, Protocol
@@ -140,6 +141,23 @@ class RealProviders:
 
         self._tts_engine = await asyncio.to_thread(_load_tts)
         await asyncio.to_thread(warm_stt, self.settings)
+        await self._warm_ollama()
+
+    async def _warm_ollama(self) -> None:
+        if self._active_provider != "ollama" or self._client is None:
+            return
+        started = time.perf_counter()
+        try:
+            await self._client.chat.completions.create(
+                model=self._active_model,
+                messages=[{"role": "user", "content": "ok"}],
+                max_tokens=1,
+                timeout=30.0,
+            )
+            ms = int((time.perf_counter() - started) * 1000)
+            logger.info("Ollama model warmed: model={} ms={}", self._active_model, ms)
+        except Exception as error:
+            logger.warning("Ollama warmup skipped: model={} error={}", self._active_model, type(error).__name__)
 
     async def complete(
         self,

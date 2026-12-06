@@ -418,6 +418,7 @@ class SessionManager:
             except TypeError:
                 return await self.engine.complete(messages)
 
+        started = time.perf_counter()
         try:
             proposal = await classify(
                 _complete_json,
@@ -436,6 +437,16 @@ class SessionManager:
         except Exception as error:
             logger.error("classifier failed: {}", type(error).__name__)
             raise ServiceError(502, "LLM_FAILED") from None
+        ms = int((time.perf_counter() - started) * 1000)
+        logger.info(
+            "classify done: ms={} status={} intent={} act={} code={} reply={}",
+            ms,
+            proposal.get("status"),
+            proposal.get("intent"),
+            proposal.get("act"),
+            proposal.get("answerCode") or "-",
+            bool(proposal.get("reply")),
+        )
         return {
             "requestId": body.requestId,
             "generation": body.generation,
@@ -489,6 +500,7 @@ class SessionManager:
             except TypeError:
                 return await self.engine.complete(messages)
 
+        started = time.perf_counter()
         try:
             text = await assist_reply(
                 _complete_warm,
@@ -506,6 +518,8 @@ class SessionManager:
         except Exception as error:
             logger.error("assist failed: {}", type(error).__name__)
             text = None
+        ms = int((time.perf_counter() - started) * 1000)
+        logger.info("assist done: ms={} aside={} reply={}", ms, body.aside, bool(text))
         return {
             "requestId": body.requestId,
             "generation": body.generation,

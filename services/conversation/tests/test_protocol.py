@@ -285,12 +285,24 @@ def test_unified_classifier_parses_incoherent_and_sanitizes_reply():
     assert incoherent["status"] == "ok" and incoherent["act"] == "incoherent"
     assert "no le he entendido" in incoherent["reply"]
 
-    # An answer reply containing a question mark is dropped so the protocol controls the next question.
+    # An answer reply containing a question mark is dropped so the protocol controls the next question,
+    # unless a complete declarative sentence precedes a trailing question added by a 7B model.
     bad_q = parse_proposal(
         raw(intent="answer", answerCode="F0.3.dia.b01", needsReview=False, reply="Gracias, ¿y cómo está hoy?"),
         set(ALLOWED),
     )
     assert bad_q["intent"] == "answer" and bad_q["reply"] is None
+
+    split_q = parse_proposal(
+        raw(
+            intent="answer",
+            answerCode="F0.3.dia.b01",
+            needsReview=False,
+            reply="Siento que hoy se encuentre cansado. ¿Cómo está en general?",
+        ),
+        set(ALLOWED),
+    )
+    assert split_q["intent"] == "answer" and split_q["reply"] == "Siento que hoy se encuentre cansado."
 
     ok_ack = parse_proposal(
         raw(intent="answer", answerCode="F0.3.dia.b01", needsReview=False, reply="Gracias, lo tengo anotado."),
