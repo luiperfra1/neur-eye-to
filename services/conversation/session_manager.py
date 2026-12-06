@@ -412,9 +412,15 @@ class SessionManager:
             raise ServiceError(409, "NOT_ACTIVE")
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
+        async def _complete_json(messages: list[dict[str, str]]) -> str:
+            try:
+                return await self.engine.complete(messages, json_mode=True, temperature=0.15)  # type: ignore[call-arg]
+            except TypeError:
+                return await self.engine.complete(messages)
+
         try:
             proposal = await classify(
-                self.engine.complete,
+                _complete_json,
                 body.question,
                 body.allowedAnswers,
                 body.text,
@@ -449,9 +455,15 @@ class SessionManager:
             raise ServiceError(409, "NOT_ACTIVE")
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
+        async def _complete_warm(messages: list[dict[str, str]]) -> str:
+            try:
+                return await self.engine.complete(messages, temperature=0.45)  # type: ignore[call-arg]
+            except TypeError:
+                return await self.engine.complete(messages)
+
         try:
             link = await bridge_transition(
-                self.engine.complete,
+                _complete_warm,
                 body.nextQuestion,
                 natural=body.natural,
                 previous_question=body.previousQuestion,
@@ -471,9 +483,15 @@ class SessionManager:
             raise ServiceError(409, "NOT_ACTIVE")
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
+        async def _complete_warm(messages: list[dict[str, str]]) -> str:
+            try:
+                return await self.engine.complete(messages, temperature=0.45)  # type: ignore[call-arg]
+            except TypeError:
+                return await self.engine.complete(messages)
+
         try:
             text = await assist_reply(
-                self.engine.complete,
+                _complete_warm,
                 body.instruction,
                 body.text,
                 body.aside,
