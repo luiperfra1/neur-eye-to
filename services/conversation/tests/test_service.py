@@ -253,6 +253,20 @@ def test_config_selects_gemini_only_when_model_and_valid_key_present():
     assert g.llm_api_key == fake_key
     assert fake_key not in repr(g)
 
+    # Keys containing dots (e.g. AQ.Ab8RN...) and inline # comments are also accepted cleanly.
+    dotted_key = "AQ.Ab8RN6L1mN2oP3qR4sT5uV6wX7yZ8aB9cD0eF1gH2iJ3kL4mN"
+    g_dot = load_settings(
+        {
+            "CONVERSATION_INTERNAL_TOKEN": TOKEN,
+            "LLM_PROVIDER": "auto  # comentario",
+            "LLM_MODEL": "gemini-2.5-flash  # comentario",
+            "GEMINI_API_KEY": f"{dotted_key}  # comentario",
+        }
+    )
+    assert g_dot.llm_provider == "gemini"
+    assert g_dot.llm_model == "gemini-2.5-flash"
+    assert g_dot.llm_api_key == dotted_key
+
     # Gemini model + missing/invalid/placeholder key -> falls back cleanly to Ollama.
     for bad_key in ("", "short", "your-gemini-api-key-placeholder", "x" * 32):
         fb = load_settings(

@@ -12,8 +12,9 @@ from loguru import logger
 
 GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
-_GEMINI_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]{20,200}$")
+_GEMINI_KEY_RE = re.compile(r"^[A-Za-z0-9._\-]{20,300}$")
 _PLACEHOLDER_MARKERS = ("your-", "your_", "changeme", "placeholder", "tu_token", "tu-token", "api_key", "api-key")
+_INLINE_COMMENT_RE = re.compile(r"\s+#.*$")
 
 
 DEFAULT_WHISPER_INITIAL_PROMPT = (
@@ -105,10 +106,16 @@ def _is_gemini_model(model: str) -> bool:
     return model.strip().lower().startswith("gemini")
 
 
-def _valid_gemini_key(raw: str | None) -> str | None:
+def _clean_env(raw: str | None) -> str:
     if not raw:
+        return ""
+    return _INLINE_COMMENT_RE.sub("", raw).strip()
+
+
+def _valid_gemini_key(raw: str | None) -> str | None:
+    key = _clean_env(raw)
+    if not key:
         return None
-    key = raw.strip()
     if not _GEMINI_KEY_RE.fullmatch(key):
         return None
     low = key.lower()
@@ -134,16 +141,16 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         if raw_prompt is None
         else (raw_prompt.strip() or None)
     )
-    provider_cfg = env.get("LLM_PROVIDER", "auto").strip().lower() or "auto"
+    provider_cfg = _clean_env(env.get("LLM_PROVIDER", "auto")).lower() or "auto"
     if provider_cfg not in {"auto", "ollama", "gemini"}:
         raise ConfigError("LLM_PROVIDER must be auto, ollama or gemini")
-    ollama_base_url = env.get("LLM_BASE_URL", Settings.llm_base_url).strip() or Settings.llm_base_url
-    raw_model = env.get("LLM_MODEL", Settings.llm_model).strip() or Settings.llm_model
+    ollama_base_url = _clean_env(env.get("LLM_BASE_URL")) or Settings.llm_base_url
+    raw_model = _clean_env(env.get("LLM_MODEL")) or Settings.llm_model
     ollama_model = (
-        env.get("OLLAMA_MODEL", "").strip()
+        _clean_env(env.get("OLLAMA_MODEL"))
         or (Settings.llm_model if _is_gemini_model(raw_model) else raw_model)
     )
-    gemini_base_url = env.get("GEMINI_BASE_URL", GEMINI_OPENAI_BASE_URL).strip() or GEMINI_OPENAI_BASE_URL
+    gemini_base_url = _clean_env(env.get("GEMINI_BASE_URL")) or GEMINI_OPENAI_BASE_URL
     gemini_key = _valid_gemini_key(env.get("GEMINI_API_KEY"))
 
     want_gemini = provider_cfg == "gemini" or (provider_cfg == "auto" and _is_gemini_model(raw_model))

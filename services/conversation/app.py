@@ -69,7 +69,13 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
     @app.get("/health/ready")
     async def ready() -> JSONResponse:
         ok = manager.ready
-        return JSONResponse({"ready": ok}, status_code=200 if ok else 503)
+        providers = getattr(manager.engine, "providers", None)
+        active = getattr(providers, "active_llm", None)
+        provider, model = active if isinstance(active, tuple) and len(active) == 2 else (settings.llm_provider, settings.llm_model)
+        return JSONResponse(
+            {"ready": ok, "llmProvider": provider, "llmModel": model},
+            status_code=200 if ok else 503,
+        )
 
     @app.post("/internal/sessions")
     async def create(body: CreateSession) -> dict[str, Any]:

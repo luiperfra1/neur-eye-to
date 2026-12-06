@@ -31,6 +31,10 @@ class Engine(Protocol):
     unhealthy: bool
     on_unhealthy: Callable[[], None] | None
 
+    @property
+    def active_llm(self) -> tuple[str, str]:
+        return (self._active_provider, self._active_model)
+
     async def prepare(self) -> None: ...
     async def complete(self, messages: list[dict[str, str]]) -> str: ...
     async def run_pipeline(self, websocket: Any, state: MediaState, context: SessionContext) -> None: ...
@@ -78,9 +82,11 @@ class RealProviders:
                 # Free metadata call: confirms the Gemini API key is accepted before serving sessions.
                 await client.models.list(timeout=5.0)
             except Exception as error:
+                status = getattr(error, "status_code", None)
                 logger.warning(
-                    "Gemini token check failed ({}); falling back to Ollama model={}",
+                    "Gemini token check failed ({}{}); falling back to Ollama model={}",
                     type(error).__name__,
+                    f" status={status}" if status is not None else "",
                     self.settings.ollama_model,
                 )
                 self._active_provider = "ollama"
@@ -94,6 +100,10 @@ class RealProviders:
                 )
         self._client = client
         logger.info("LLM provider ready: provider={} model={}", self._active_provider, self._active_model)
+
+    @property
+    def active_llm(self) -> tuple[str, str]:
+        return (self._active_provider, self._active_model)
 
     async def prepare(self) -> None:
         import ptts
@@ -199,6 +209,10 @@ class PipecatEngine:
         self.unhealthy = True
         if self.on_unhealthy:
             self.on_unhealthy()
+
+    @property
+    def active_llm(self) -> tuple[str, str]:
+        return (self._active_provider, self._active_model)
 
     async def prepare(self) -> None:
         await self.providers.prepare()
