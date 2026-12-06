@@ -79,14 +79,22 @@ class RealProviders:
         )
         if self._active_provider == "gemini":
             try:
-                # Free metadata call: confirms the Gemini API key is accepted before serving sessions.
-                await client.models.list(timeout=5.0)
+                # Free metadata call: confirms the Gemini API key AND verifies that the chosen model ID exists.
+                listed = await client.models.list(timeout=5.0)
+                raw_ids = [getattr(m, "id", "") for m in getattr(listed, "data", []) if getattr(m, "id", "")]
+                normalized = {mid.removeprefix("models/").lower() for mid in raw_ids}
+                target = self._active_model.removeprefix("models/").lower()
+                if normalized and target not in normalized:
+                    flash_ids = sorted(m for m in normalized if "gemini" in m and "flash" in m)[:10]
+                    sample = flash_ids or sorted(m for m in normalized if "gemini" in m)[:10]
+                    raise LookupError(f"MODEL_NOT_FOUND available={sample}")
             except Exception as error:
                 status = getattr(error, "status_code", None)
+                detail = f" {error}" if isinstance(error, LookupError) else (f" status={status}" if status is not None else "")
                 logger.warning(
-                    "Gemini token check failed ({}{}); falling back to Ollama model={}",
+                    "Gemini startup check failed ({}{}); falling back to Ollama model={}",
                     type(error).__name__,
-                    f" status={status}" if status is not None else "",
+                    detail,
                     self.settings.ollama_model,
                 )
                 self._active_provider = "ollama"

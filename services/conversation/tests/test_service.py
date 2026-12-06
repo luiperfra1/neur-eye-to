@@ -311,9 +311,11 @@ async def test_real_providers_falls_back_to_ollama_when_gemini_rejects_token():
             "OLLAMA_MODEL": "qwen2.5:7b-instruct",
         }
     )
-    # 1. Valid 200 OK keeps Gemini active.
+    # 1. Valid 200 OK listing the configured model keeps Gemini active.
     ok_client = httpx.AsyncClient(
-        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"object": "list", "data": []}))
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"object": "list", "data": [{"id": "models/gemini-2.5-flash"}]})
+        )
     )
     try:
         p_ok = RealProviders(settings, http_client=ok_client)
@@ -323,7 +325,21 @@ async def test_real_providers_falls_back_to_ollama_when_gemini_rejects_token():
     finally:
         await ok_client.aclose()
 
-    # 2. Rejected 401 falls back seamlessly to local Ollama.
+    # 2. Valid token but configured model missing from account list falls back to Ollama cleanly.
+    missing_client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"object": "list", "data": [{"id": "models/gemini-3-flash"}]})
+        )
+    )
+    try:
+        p_miss = RealProviders(settings, http_client=missing_client)
+        await p_miss._init_llm_client()
+        assert p_miss._active_provider == "ollama"
+        assert p_miss._active_model == "qwen2.5:7b-instruct"
+    finally:
+        await missing_client.aclose()
+
+    # 3. Rejected 401 falls back seamlessly to local Ollama.
     bad_client = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda req: httpx.Response(401, json={"error": {"message": "API key not valid"}}))
     )
