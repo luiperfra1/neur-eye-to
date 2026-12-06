@@ -488,14 +488,14 @@ test('redirection: rapid rambling turns that starve slow LLM replies trigger imm
   }
 });
 
-test('redirection: stray empty noise burst cancelling a pending reply still redirects the patient', async () => {
+test('redirection: stray empty noise burst does not kill in-flight LLM classification or assist', async () => {
   const s = await startVoiceSession(definitionWith({ strictMode: false }));
   try {
-    await s.goTo('F0.1.dolor');
-    // Slow assist call that gets invalidated by a stray speech-started noise burst.
-    s.voice.assistImpl = () => new Promise(() => {});
-    const before = s.voice.spoken.length;
+    assert.equal(s.state().current!.nodeId, 'F0.1.saludo');
+    let resolveClassify!: (out: unknown) => void;
+    s.voice.classifyImpl = () => new Promise((r) => (resolveClassify = r));
 
+    // Patient sends a real answer (spoken or typed) while local LLM takes several seconds.
     const t1 = 'turn-real';
     s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: t1 });
     s.sessions.acceptPatientTranscript(s.id, {
@@ -504,18 +504,40 @@ test('redirection: stray empty noise burst cancelling a pending reply still redi
       turnId: t1,
       inputTurnId: t1,
       generation: 1,
-      text: 'Esto quién lo va a ver?',
+      text: 'Muy mal Marta.... Muy mal',
     });
     await tick();
 
-    // Stray noise starts and ends empty, cancelling turn-real's in-flight LLM call.
-    const noise = 'turn-noise';
-    s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: noise });
-    s.voice.emitEvent({ type: 'turn-empty', generation: 1, inputTurnId: noise });
+    // Stray background noise triggers speech-started and then turn-empty while classify is still working.
+    const noise1 = 'turn-noise-1';
+    s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: noise1 });
+    s.voice.emitEvent({ type: 'turn-empty', generation: 1, inputTurnId: noise1 });
+    await tick();
+
+    // A second noise blip is even open at the exact moment classify resolves, then ends empty.
+    const noise2 = 'turn-noise-2';
+    s.voice.emitEvent({ type: 'speech-started', generation: 1, inputTurnId: noise2 });
+    resolveClassify({
+      status: 'ok',
+      intent: 'answer',
+      answerCode: 'F0.1.saludo.b01',
+      numericValue: null,
+      needsReview: false,
+      act: 'none',
+      candidate: 'valid',
+      reply: 'Siento mucho que hoy se encuentre mal.',
+      taskId: 'F0.1.saludo',
+      visitId: s.state().execution.visitId,
+      taskEpoch: s.state().execution.taskEpoch,
+    });
+    await tick();
+    // Never speaks over the open mic burst, then applies the valid answer as soon as turn-empty confirms noise.
+    assert.equal(s.state().current!.nodeId, 'F0.1.saludo');
+    s.voice.emitEvent({ type: 'turn-empty', generation: 1, inputTurnId: noise2 });
     await s.flush();
 
-    assert.equal(s.voice.spoken.length, before + 1, 'empty noise after an unanswered turn triggers redirection');
-    assert.match(s.voice.spoken[before]!.text, /0 al 5|cuánto le duele/i);
+    assert.equal(s.state().current!.nodeId, 'F0.1.dolor', 'valid answer is registered and advances despite stray mic noise');
+    assert.ok(s.voice.spoken.some((u) => u.text.includes('Siento mucho que hoy se encuentre mal.')));
   } finally {
     s.store.close();
   }

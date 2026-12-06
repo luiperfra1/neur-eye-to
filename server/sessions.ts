@@ -100,6 +100,8 @@ type Runtime = {
   timedOut: Map<string, Stamp>;
   /** Answers being interpreted or helped (a technical budget, never patient silence). */
   classifying: number;
+  /** Result of an in-flight classify/assist that completed during an unconfirmed mic burst; runs on turn-empty, dropped on real speech. */
+  deferredResult: (() => void) | null;
   /** Tracks unanswered and consecutive unclear patient turns on the active step to prevent starvation and redirect regularly. */
   redirect: { key: string; unansweredTurns: number; unclearStreak: number; timer: { cancel(): void } | null };
   /** One outcome per utterance: accepted by Python, playing, sent, then delivered / interrupted / failed. */
@@ -340,6 +342,7 @@ export class Sessions {
       sttWait: new Map(),
       timedOut: new Map(),
       classifying: 0,
+      deferredResult: null,
       redirect: { key: '', unansweredTurns: 0, unclearStreak: 0, timer: null },
       deliveries: new Map(),
       subscribers: new Set(),
@@ -678,6 +681,7 @@ export class Sessions {
     const focus = controller.loaded.node(focusId);
     // Supersede any slower in-flight LLM reply from earlier turns so it cannot speak after this redirection.
     runtime.assistNonce++;
+    runtime.deferredResult = null;
     const ok = this.guard(runtime, controller, ref, false);
     if (!ok()) return;
     const rd = this.syncRedirect(runtime, controller);
@@ -1033,27 +1037,37 @@ export class Sessions {
       runtime.classifying--;
       budget?.cancel();
       if (!fresh()) return;
-      const done = recoveryOnly(() => this.resumeWaiting(runtime, controller, ref));
-      // With communication support nothing may ask the person to speak or confirm: only a neutral phrase.
-      if (controller.state.interaction.communicationSupport)
-        return void this.speakCatalog(runtime, 'technical_neutral', false, { guard: fresh, settled: done });
-      if (!reply) {
-        if (fallbackLead)
-          return void controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead: fallbackLead }, { ...ref });
-        // Local fallback: the assistant re-asks without counting a repetition the person never requested.
-        runtime.unpresented = null;
-        return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId }, { ...ref });
+      const deliver = () => {
+        if (!fresh()) return;
+        const done = recoveryOnly(() => this.resumeWaiting(runtime, controller, ref));
+        // With communication support nothing may ask the person to speak or confirm: only a neutral phrase.
+        if (controller.state.interaction.communicationSupport)
+          return void this.speakCatalog(runtime, 'technical_neutral', false, { guard: fresh, settled: done });
+        if (!reply) {
+          if (fallbackLead)
+            return void controller.dispatch({ type: 'patient.lateral', promptId: focusId, lead: fallbackLead }, { ...ref });
+          // Local fallback: the assistant re-asks without counting a repetition the person never requested.
+          runtime.unpresented = null;
+          return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId }, { ...ref });
+        }
+        if (!controller.state.window) {
+          runtime.unpresented = null;
+          return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId, lead: reply }, { ...ref });
+        }
+        // Ensure a natural reply to a question/pain node always brings the person back to the pending question.
+        const spoken =
+          focus.type !== 'motor' && !/[?¿]/.test(reply)
+            ? `${reply} ${shortQuestion(focus, instruction, controller.state.interaction.communicationSupport)}`
+            : reply;
+        void this.speakSupport(runtime, spoken, false, { guard: fresh, settled: done });
+      };
+      if (runtime.holder) {
+        runtime.deferredResult = () => {
+          if (fresh() && !runtime.holder) deliver();
+        };
+        return;
       }
-      if (!controller.state.window) {
-        runtime.unpresented = null;
-        return void controller.dispatch({ type: 'assistant.recovery', promptId: focusId, lead: reply }, { ...ref });
-      }
-      // Ensure a natural reply to a question/pain node always brings the person back to the pending question.
-      const spoken =
-        focus.type !== 'motor' && !/[?¿]/.test(reply)
-          ? `${reply} ${shortQuestion(focus, instruction, controller.state.interaction.communicationSupport)}`
-          : reply;
-      void this.speakSupport(runtime, spoken, false, { guard: fresh, settled: done });
+      deliver();
     };
     if (strict || controller.state.interaction.communicationSupport || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
       return queueMicrotask(() => settle(null));
@@ -1271,6 +1285,7 @@ export class Sessions {
       invalidateInput: () => {
         // Stamps are kept: each stale one is rejected by its own epoch when its transcript arrives.
         runtime.inputNonce++;
+        runtime.deferredResult = null;
         runtime.unpresented = null;
       },
       arm: (fx: Extract<Effect, { type: 'arm' }>) => {
@@ -1319,6 +1334,9 @@ export class Sessions {
         stamp.communicationRevision !== ref.communicationRevision)
     )
       return void this.store.audit('system', 'protocol.stale_input', runtime.evaluation.id);
+    // A real patient turn (spoken or typed) supersedes any older in-flight classify/assist call.
+    runtime.assistNonce++;
+    runtime.deferredResult = null;
     const focus = controller.loaded.node(focusId);
     const strict = controller.loaded.strictMode(focusId);
     const main = controller.loaded.node(controller.state.mainTaskId);
@@ -1542,12 +1560,22 @@ export class Sessions {
     // Interpreting has its own budget; past it the local fallback answers and the late result is discarded.
     let decided = false;
     runtime.classifying++;
-    const decide = (fn: () => void) => {
+    const decide = (fn: () => void, deferrable = true) => {
       if (decided) return;
       decided = true;
       runtime.classifying--;
       budget.cancel();
-      if (fresh()) fn();
+      if (!fresh()) return;
+      if (runtime.holder) {
+        if (!deferrable) return;
+        // An unconfirmed mic burst is open: never speak over real speech, but do not discard a valid
+        // classification if the burst turns out to be empty background noise (`turn-empty`).
+        runtime.deferredResult = () => {
+          if (fresh() && !runtime.holder) fn();
+        };
+        return;
+      }
+      fn();
     };
     // A failed interpretation never discards a held candidate, and never blindly advances an open catch-all branch
     // (random background chatter must not close «¿Cómo se encuentra hoy?» on LLM timeout or contract error).
@@ -1557,7 +1585,7 @@ export class Sessions {
         : invalidWithAside && first.intent === 'answer'
           ? void apply(first)
           : apply({ intent: 'unclear', technical: true });
-    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 15_000, () => decide(fail));
+    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 15_000, () => decide(fail, false));
     void adapter
       .classifyProtocolAnswer({
         executionId: controller.state.id,
@@ -1717,7 +1745,7 @@ export class Sessions {
         }),
       )
       // A provider failure is never evidence about the patient.
-      .catch(() => decide(fail));
+      .catch(() => decide(fail, false));
   }
   /** Therapist control of the walkthrough; Node stays the only authority on navigation. */
   protocolControl(id: string, body: unknown): ProtocolPublicState {
@@ -2211,8 +2239,9 @@ export class Sessions {
           runtime.unpresented = waiting.promptId;
           runtime.protocol.dispatch({ type: 'presentation.interrupted', utteranceId: waiting.utteranceId });
         }
-        runtime.assistNonce++;
         // Speaking suspends the waiting notices; it is not an answer yet.
+        // Do NOT bump assistNonce here: an unconfirmed VAD blip may be empty background noise (`turn-empty`)
+        // and must not discard an in-flight local LLM classification; real speech supersedes it in routePatientText.
         runtime.protocol.dispatch({ type: 'patient.speaking', promptId: runtime.protocol.focusNodeId() });
       }
       return;
@@ -2224,7 +2253,16 @@ export class Sessions {
       if (!this.closeTurn(runtime, event.inputTurnId) || !wasHolder || runtime.holder) return;
       const c = runtime.protocol;
       const st = c.state;
-      // If a real patient turn arrived before this empty noise burst and its reply was cancelled, redirect now instead of staying silent.
+      // If an earlier real turn finished classifying/assisting during this stray noise blip, apply it now.
+      if (runtime.deferredResult) {
+        const run = runtime.deferredResult;
+        runtime.deferredResult = null;
+        run();
+        return;
+      }
+      // If a real turn is still being classified/assisted by the LLM, ignore the empty noise blip and let it finish.
+      if (runtime.classifying > 0) return;
+      // Only when no LLM work is in flight and a real turn was left unanswered, redirect instead of staying silent.
       const key = `${st.visitId}:${c.focusNodeId()}`;
       if (runtime.redirect.key === key && runtime.redirect.unansweredTurns >= 1 && st.status !== 'finished') {
         const ref = {
