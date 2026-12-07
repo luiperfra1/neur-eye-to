@@ -357,7 +357,7 @@ class PipecatEngine:
             logger.error("pipeline construction failed: {}", type(error).__name__)
             raise PipelineBuildError(type(error).__name__) from None
         transport = build_transport(websocket, state)
-        gate = LogicalTurnGate(state)
+        gate = LogicalTurnGate(state, allow_barge_in=self.settings.allow_barge_in)
         if state.scripted:
             from pipecat.turns.user_start import VADUserTurnStartStrategy
             from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy

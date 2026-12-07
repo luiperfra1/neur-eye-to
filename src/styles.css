@@ -4303,6 +4303,57 @@ tbody tr:hover {
 }
 
 .protocol-panel { display: grid; gap: 0.6rem; padding: 1rem; border: 1px solid var(--line, #d0d7de); border-radius: 12px; }
+.protocol-wizard {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+  background: #f8fbfc;
+}
+.protocol-wizard legend {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--navy);
+  padding: 0 4px;
+}
+.protocol-wizard-options {
+  display: grid;
+  gap: 0.4rem;
+}
+.protocol-wizard-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.5rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--navy);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.protocol-wizard-option input {
+  margin-top: 2px;
+  flex: none;
+}
+.protocol-wizard-option.is-selected.kind-completed {
+  border-color: var(--teal);
+  background: #eaf6f4;
+}
+.protocol-wizard-option.is-selected.kind-completed_with_errors,
+.protocol-wizard-option.is-selected.kind-wrong_object,
+.protocol-wizard-option.is-selected.kind-observation {
+  border-color: #c59b47;
+  background: #fdf6ea;
+}
+.protocol-wizard-option.is-selected.kind-not_completed {
+  border-color: #b84a4a;
+  background: #fdf0f0;
+}
 .protocol-phase { font-weight: 600; margin: 0; }
 .protocol-status, .protocol-dual, .protocol-vision, .protocol-help { margin: 0; font-size: 0.9rem; }
 .protocol-instruction { margin: 0; padding: 0.6rem 0.8rem; border-left: 4px solid currentColor; font-size: 1.05rem; }

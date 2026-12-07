@@ -983,8 +983,18 @@ function observation(
     }
   }
   if (node.type !== 'motor' || s.motorStatus !== 'waiting') return reject('no_motor_step');
-  if (event.kind === 'task_completed') return m.takeBranch(node, node.branches[0]!, event.source);
+  if (event.kind === 'task_completed') {
+    const customCode = event.code && event.code !== 'done' && event.code !== 'task_completed' ? event.code : null;
+    if (customCode) m.log('wizard_outcome', customCode, event.source);
+    return m.takeBranch(node, node.branches[0]!, event.source);
+  }
   if (event.kind === 'task_not_completed') {
+    if (event.code.endsWith('.fail')) {
+      // Explicit Wizard-of-Oz "not completed" selection: record and advance via silence_final in one click.
+      const finalBranch = node.branches.find((b) => b.trigger === 'silence_final')!;
+      m.log('wizard_outcome', event.code, event.source);
+      return m.takeBranch(node, finalBranch, event.source);
+    }
     if (s.dialogueStatus === 'active') return reject('dialogue_active');
     return m.silenceStep(node, event.source);
   }

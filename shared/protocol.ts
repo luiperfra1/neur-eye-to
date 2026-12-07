@@ -533,7 +533,12 @@ export type ProtocolPublicState = {
     type: ProtocolNode['type'];
     strictMode: boolean;
     dual: null | { parent: string; triggerLabel: string; index: number; total: number; questionTitle: string | null };
-    outcomes: Array<{ code: string; label: string }>;
+    outcomes: Array<{
+      code: string;
+      label: string;
+      result?: 'completed' | 'completed_with_errors' | 'wrong_object' | 'observation' | 'not_completed';
+      advances?: boolean;
+    }>;
     milestone: null | { code: string; label: string };
   } | null;
   canNext: boolean;

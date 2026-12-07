@@ -41,6 +41,7 @@ El broker compartido requiere **TLS activo** y validación de certificado:
 | :--- | :--- | :---: | :--- |
 | **Visión → Asistente** | `neureye/vision/events` *(o cualquier subtopic `neureye/vision/<canal>`)* | QoS 0 o 1, `retain: false` | Envío de inferencias observables en tiempo real (`HAR`, `POSE`, `GE`, `HOI`, `OD`). El asistente escucha el comodín de un nivel `neureye/vision/+`. |
 | **Asistente → Visión** | `neureye/assistant/state` | QoS 0, **`retain: true`** | Estado actual de la sesión y fase activa para que Visión sepa qué detectores ejecutar en cada momento. |
+| **Asistente → Otros sistemas** | `neureye/assistant/outcomes` | QoS 0, `retain: false` | Resultado de cada acción física marcada manualmente por la terapeuta (modo «Hombre de paja») al registrar y avanzar. |
 
 ---
 
@@ -65,6 +66,29 @@ Cada cambio de paso o estado publica un JSON retenido (**sin datos personales ni
 
 - `status`: `"active" | "paused" | "completed" | "cancelled" | "error"`. Cuando pasa a `"completed"` o `"cancelled"`, `phase` y `nodeId` pasan a `null`.
 - En el paso `4.1` (*Cubiertos*), el asistente publica inicialmente `"phase": "F1.5.1"` (*búsqueda*) y cambia automáticamente a `"phase": "F1.5.2"` (*colocación*) en cuanto se alcanza el cajón 3 (aceptando ambos códigos en todo momento).
+
+### 4.1 Resultado de acciones marcadas manualmente (`neureye/assistant/outcomes`)
+
+Cuando la terapeuta evalúa manualmente una tarea física (modo «Hombre de paja») y pulsa **«Registrar y avanzar»** (o simula un hito/observación), el asistente publica inmediatamente un evento no retenido en `neureye/assistant/outcomes` para sincronizar al resto de subsistemas:
+
+```json
+{
+  "version": 1,
+  "evaluationId": "8f3c2a10-6b44-4d1e-9c12-51f0a8e12b34",
+  "phase": "F1.4.1",
+  "nodeId": "3.2",
+  "visitId": "v-0018",
+  "action": "next",
+  "outcomeCode": "3.2.wrong_order",
+  "outcomeLabel": "Coloca los platos hondos en orden/posición incorrecta o incompletos",
+  "result": "completed_with_errors",
+  "source": "wizard_of_oz",
+  "nextNodeId": "4.1",
+  "time": "2026-12-07T12:33:10.420Z"
+}
+```
+
+Valores posibles de `result`: `"completed" | "completed_with_errors" | "wrong_object" | "observation" | "not_completed" | "milestone"`.
 
 ---
 

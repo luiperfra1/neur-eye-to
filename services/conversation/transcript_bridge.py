@@ -112,8 +112,20 @@ class LogicalTurnGate(_Emitter):
     turn goes to Node; the context frame never reaches the free LLM. A turn that closes with no
     transcript is reported as empty so waiting resumes without inventing an answer."""
 
+    def __init__(self, state: MediaState, *, allow_barge_in: bool = False) -> None:
+        super().__init__(state)
+        self._allow_barge_in = allow_barge_in
+
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
+        # Never let non-control VAD/STT interruptions cut off Marta mid-question when barge-in is disabled.
+        if (
+            self._state.scripted
+            and not self._allow_barge_in
+            and isinstance(frame, InterruptionFrame)
+            and not isinstance(frame, ControlInterruptionFrame)
+        ):
+            return
         if self._state.scripted and isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
             text = _last_user_text(frame.context)
             if text:

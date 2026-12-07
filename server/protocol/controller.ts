@@ -15,6 +15,7 @@ import {
 } from '../../shared/protocol';
 import type { Clock } from './clock';
 import type { LoadedDefinition } from './definition';
+import { findMotorOutcome } from './motor-outcomes';
 import { publicState } from './public';
 import { createExecution, reduce } from './reducer';
 
@@ -138,6 +139,26 @@ export class ProtocolController {
     if (this.requests.size > REQUEST_MEMORY) this.requests.delete(this.requests.keys().next().value!);
     return response;
   }
+  private outcomeEvent(requestId: string, code: string): ProtocolEvent {
+    const node = this.loaded.node(this.state.mainTaskId);
+    const opt = findMotorOutcome(node, code);
+    if (opt) {
+      return {
+        type: 'observation',
+        eventId: requestId,
+        kind: opt.kind === 'branch' ? 'observation' : opt.kind,
+        code: opt.kind === 'branch' ? (opt.branchId ?? opt.code) : opt.code,
+        source: 'manual_simulation',
+      };
+    }
+    return {
+      type: 'observation',
+      eventId: requestId,
+      kind: code === 'task_completed' || code === 'task_not_completed' ? code : 'observation',
+      code,
+      source: 'manual_simulation',
+    };
+  }
   /**
    * «Record the selected outcome and advance» as one operation: both steps are validated on candidate copies first, so
    * a failing second step leaves nothing half applied, and the result is published once.
@@ -145,13 +166,7 @@ export class ProtocolController {
   private nextWithOutcome(body: ReturnType<typeof protocolControlSchema.parse>, hash: string): ProtocolPublicState {
     const s = this.state;
     const target = { visitId: s.visitId, taskEpoch: s.taskEpoch };
-    const observation: ProtocolEvent = {
-      type: 'observation',
-      eventId: body.requestId,
-      kind: body.code === 'task_completed' || body.code === 'task_not_completed' ? body.code : 'observation',
-      code: body.code!,
-      source: 'manual_simulation',
-    };
+    const observation = this.outcomeEvent(body.requestId, body.code!);
     const trial = (state: ProtocolExecution, event: ProtocolEvent, t?: Target) =>
       reduce(this.loaded, structuredClone(state), event, this.ctx(), t);
     const first = trial(s, observation, target);
@@ -214,13 +229,7 @@ export class ProtocolController {
         break;
       case 'simulate-outcome':
         if (!body.code) throw new AppError(400, 'Falta el resultado.');
-        event = {
-          type: 'observation',
-          eventId: body.requestId,
-          kind: body.code === 'task_completed' || body.code === 'task_not_completed' ? body.code : 'observation',
-          code: body.code,
-          source: 'manual_simulation',
-        };
+        event = this.outcomeEvent(body.requestId, body.code);
         break;
     }
     const result = this.dispatch(event, { visitId: s.visitId, taskEpoch: s.taskEpoch });

@@ -1,5 +1,6 @@
 import type { ProtocolExecution, ProtocolPublicState } from '../../shared/protocol';
 import { type LoadedDefinition } from './definition';
+import { motorOutcomesFor } from './motor-outcomes';
 
 /** Read-only view of a persisted checkpoint. With no matching definition only the execution is shown. */
 export function historicalState(loaded: LoadedDefinition | null, execution: ProtocolExecution): ProtocolPublicState {
@@ -22,9 +23,12 @@ export function publicState(loaded: LoadedDefinition, execution: ProtocolExecuti
   const active = !['ready', 'finished', 'paused'].includes(execution.status) && !execution.stopped;
   const outcomes =
     node.type === 'motor' && execution.motorStatus === 'waiting'
-      ? node.branches
-          .filter((b) => ['answer', 'observation', 'clarify'].includes(b.trigger) && b.evidence !== 'verbal' && !b.placeholder)
-          .map((b) => ({ code: b.id, label: b.description }))
+      ? motorOutcomesFor(node).map((o) => ({
+          code: o.code,
+          label: o.label,
+          result: o.result,
+          advances: o.advances,
+        }))
       : [];
   return {
     execution,

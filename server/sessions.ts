@@ -35,6 +35,7 @@ import { SUPPORT_CATALOG_VERSION, selectSupport, type SupportReason } from './pr
 import { ambiguousNumber, candidateFormat, classifyAnswer, hasElaboration, hasOtherAct, isClarificationRequest, isLikelyUnreadable, numbersIn, otherWordAnswer, residualAct, type Proposal } from './protocol/classifier';
 import { asksAssistantName, asksWellbeing, dayAck, isMemoryNode, norm, HINT_LEAD, noted, shortQuestion, socialAct, socialLead, usefulLink } from './protocol/dialogue';
 import type { MqttTransport } from './protocol/mqtt';
+import { findMotorOutcome } from './protocol/motor-outcomes';
 import {
   buildAssistantVisionState,
   NODE_VISION_SPECS,
@@ -109,6 +110,8 @@ type Runtime = {
   classifying: number;
   /** Result of an in-flight classify/assist that completed during an unconfirmed mic burst; runs on turn-empty, dropped on real speech. */
   deferredResult: (() => void) | null;
+  /** Transcripts captured by Whisper while Marta is speaking a question; processed cleanly right after delivery. */
+  queuedTranscripts: Array<{ transcriptId: string; text: string }>;
   /** Tracks unanswered and consecutive unclear patient turns on the active step to prevent starvation and redirect regularly. */
   redirect: { key: string; unansweredTurns: number; unclearStreak: number; timer: { cancel(): void } | null };
   /** Per-session ENG-UAH Vision state accumulator and MQTT motor-inactivity rescue timer. */
@@ -356,6 +359,7 @@ export class Sessions {
       timedOut: new Map(),
       classifying: 0,
       deferredResult: null,
+      queuedTranscripts: [],
       redirect: { key: '', unansweredTurns: 0, unclearStreak: 0, timer: null },
       visionTracker: new VisionSessionTracker(),
       motorRescue: { key: '', timer: null },
@@ -461,6 +465,8 @@ export class Sessions {
     if (!adapter.bridgeProtocolTransition) return Promise.resolve(null);
     const budget = controller.state.interaction.profile.bridgeTimeoutMs;
     const fromNode = fx.bridge ? controller.loaded.node(fx.bridge.fromNodeId) : null;
+    // Never add conversational filler after memory/naming questions (neutrality + avoids awkward clichés after e.g. «Cuchillo»).
+    if (fromNode && isMemoryNode(fromNode)) return Promise.resolve(null);
     const lastPatient = [...runtime.evaluation.messages].reverse().find((m) => m.role === 'patient')?.text;
     return new Promise((resolve) => {
       // Single settlement: whatever arrives after the timeout is ignored, never audited as used.
@@ -499,6 +505,7 @@ export class Sessions {
       runtime.encourage.timer?.cancel();
       runtime.redirect.timer?.cancel();
       runtime.motorRescue.timer?.cancel();
+      runtime.queuedTranscripts = [];
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
       runtime.gap?.abort();
@@ -1788,8 +1795,58 @@ export class Sessions {
     const runtime = this.runtime(id);
     if (!runtime.protocol) throw new AppError(409, 'Esta sesión no usa un protocolo guiado.');
     if (runtime.evaluation.status !== 'active') throw new AppError(409, 'La sesión no está activa.');
+    const before = runtime.protocol.state;
+    const prevNodeId = before.mainTaskId;
+    const prevVisitId = before.visitId;
+    const prevDialogueStatus = before.dialogueStatus;
+    const prevNode = runtime.protocol.loaded.node(prevNodeId);
     runtime.inputNonce++;
-    return runtime.protocol.control(body);
+    runtime.queuedTranscripts = [];
+    const result = runtime.protocol.control(body);
+    if (this.mqtt && typeof body === 'object' && body !== null) {
+      const action = (body as { action?: unknown }).action;
+      const code = typeof (body as { code?: unknown }).code === 'string' ? (body as { code: string }).code : undefined;
+      if (
+        (action === 'next' && (prevNode.type === 'motor' || !!code)) ||
+        action === 'simulate-outcome' ||
+        action === 'simulate-milestone'
+      ) {
+        const spec = NODE_VISION_SPECS[prevNodeId];
+        const phase =
+          spec && spec.postMilestonePhase && prevDialogueStatus !== 'not_started'
+            ? spec.postMilestonePhase
+            : (spec?.primaryPhase ?? prevNodeId);
+        const opt = code ? findMotorOutcome(prevNode, code) : undefined;
+        const outcomeCode =
+          code ?? (prevNode.type === 'motor' ? `${prevNodeId}.ok` : `${prevNodeId}.skipped`);
+        const outcomeLabel =
+          opt?.label ??
+          (action === 'simulate-milestone'
+            ? (runtime.protocol.loaded.dual(prevNodeId)?.triggerLabel ?? outcomeCode)
+            : prevNode.type === 'motor'
+              ? 'Actividad física marcada como realizada'
+              : 'Pregunta omitida por la terapeuta');
+        const outcomeResult =
+          action === 'simulate-milestone'
+            ? 'milestone'
+            : (opt?.result ?? (prevNode.type === 'motor' ? 'completed' : 'skipped'));
+        this.mqtt.publishOutcome({
+          version: 1,
+          evaluationId: id,
+          phase,
+          nodeId: prevNodeId,
+          visitId: prevVisitId,
+          action,
+          outcomeCode,
+          outcomeLabel,
+          result: outcomeResult,
+          source: 'wizard_of_oz',
+          nextNodeId: result.execution.status === 'finished' ? null : result.execution.mainTaskId,
+          time: this.clock.now().toISOString(),
+        });
+      }
+    }
+    return result;
   }
   protocolSettings(id: string, body: unknown, actor: string): ProtocolPublicState {
     const runtime = this.runtime(id);
@@ -2014,6 +2071,7 @@ export class Sessions {
           ? { type: 'presentation.failed', utteranceId: id, ...(cause ? { cause } : {}) }
           : { type: result === 'delivered' ? 'presentation.delivered' : 'presentation.interrupted', utteranceId: id },
       );
+      if (result === 'delivered') this.drainQueuedTranscripts(runtime);
     }
     this.publish(runtime);
     return 'done';
@@ -2268,9 +2326,9 @@ export class Sessions {
         // A repeated start of an older identity keeps its original step and never takes the floor from a newer turn.
         if (runtime.turns.get(event.inputTurnId)?.state === 'superseded') return;
         runtime.holder = event.inputTurnId;
-        // The patient takes the floor: a next question still waiting out its pause is never presented over them.
+        // Only allow raw speech/noise to abort an upcoming question when barge-in is explicitly enabled.
         const waiting = runtime.gap;
-        if (waiting) {
+        if (waiting && this.allowBargeIn()) {
           waiting.abort();
           runtime.unpresented = waiting.promptId;
           runtime.protocol.dispatch({ type: 'presentation.interrupted', utteranceId: waiting.utteranceId });
@@ -2278,7 +2336,9 @@ export class Sessions {
         // Speaking suspends the waiting notices; it is not an answer yet.
         // Do NOT bump assistNonce here: an unconfirmed VAD blip may be empty background noise (`turn-empty`)
         // and must not discard an in-flight local LLM classification; real speech supersedes it in routePatientText.
-        runtime.protocol.dispatch({ type: 'patient.speaking', promptId: runtime.protocol.focusNodeId() });
+        if (this.allowBargeIn() || !this.isPresentingQuestion(runtime)) {
+          runtime.protocol.dispatch({ type: 'patient.speaking', promptId: runtime.protocol.focusNodeId() });
+        }
       }
       return;
     } else if (event.type === 'turn-empty') {
@@ -2364,7 +2424,11 @@ export class Sessions {
         this.store.audit('system', 'session.voice_message', id);
         if (runtime.protocol) {
           runtime.evaluation.assistantState = 'listening';
-          if (!turnStamp) this.store.audit('system', 'protocol.unknown_input_turn', id);
+          if (!this.allowBargeIn() && this.isPresentingQuestion(runtime)) {
+            // Question is still being spoken: keep the transcript in chat and process it cleanly once delivery finishes.
+            runtime.queuedTranscripts.push({ transcriptId: event.eventId, text: event.text });
+            this.store.audit('system', 'protocol.transcript_queued_during_speech', id);
+          } else if (!turnStamp) this.store.audit('system', 'protocol.unknown_input_turn', id);
           else this.routePatientText(runtime, event.eventId, event.text, turnStamp);
         }
       }
@@ -2568,6 +2632,7 @@ export class Sessions {
       runtime.encourage.timer?.cancel();
       runtime.redirect.timer?.cancel();
       runtime.motorRescue.timer?.cancel();
+      runtime.queuedTranscripts = [];
       this.cancelAllSttWaits(runtime);
       this.clearDeliveries(runtime);
       this.running.delete(id);
@@ -2575,6 +2640,31 @@ export class Sessions {
       this.syncVisionState(runtime);
     }
     return this.get(id);
+  }
+  private allowBargeIn() {
+    return process.env.PROTOCOL_ALLOW_BARGE_IN === 'true';
+  }
+  private isPresentingQuestion(runtime: Runtime) {
+    const st = runtime.protocol?.state;
+    return (
+      runtime.gap !== null ||
+      (st?.pendingUtterances.length ?? 0) > 0 ||
+      st?.status === 'presenting' ||
+      runtime.evaluation.playbackState === 'playing'
+    );
+  }
+  private drainQueuedTranscripts(runtime: Runtime) {
+    if (!runtime.protocol || !runtime.queuedTranscripts.length) return;
+    if (this.isPresentingQuestion(runtime)) return;
+    if (runtime.evaluation.status !== 'active') return;
+    const st = runtime.protocol.state;
+    if (st.status === 'paused' || st.status === 'finished') return;
+    const queued = runtime.queuedTranscripts.splice(0);
+    const combined = queued.map((q) => q.text.trim()).filter(Boolean).join(' ');
+    const last = queued.at(-1);
+    if (combined && last) {
+      this.routePatientText(runtime, last.transcriptId, combined);
+    }
   }
   /** Connects the ENG-UAH Vision MQTT transport so incoming observables drive active protocol sessions. */
   attachMqtt(mqtt: MqttTransport) {

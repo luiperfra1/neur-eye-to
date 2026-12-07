@@ -9,6 +9,7 @@ export type MqttConfig = {
   url: string;
   topics: string[];
   stateTopic: string | null;
+  outcomeTopic: string | null;
   clientId: string;
   username?: string;
   password?: string;
@@ -20,6 +21,7 @@ export type MqttStatus = {
   processingEnabled: boolean;
   topics: string[];
   stateTopic: string | null;
+  outcomeTopic: string | null;
   received: number;
   processed: number;
   ignored: number;
@@ -44,6 +46,8 @@ export function readMqttConfig(env: NodeJS.ProcessEnv = process.env): MqttConfig
     .filter(Boolean);
   const stateTopicRaw = (env.MQTT_STATE_TOPIC ?? 'neureye/assistant/state').trim();
   const stateTopic = stateTopicRaw ? stateTopicRaw : null;
+  const outcomeTopicRaw = (env.MQTT_OUTCOME_TOPIC ?? 'neureye/assistant/outcomes').trim();
+  const outcomeTopic = outcomeTopicRaw ? outcomeTopicRaw : null;
   const url = (env.MQTT_URL ?? '').trim();
   if (enabled) {
     if (!url) throw new Error('MQTT_URL es obligatoria con MQTT_ENABLED=true.');
@@ -66,6 +70,7 @@ export function readMqttConfig(env: NodeJS.ProcessEnv = process.env): MqttConfig
     url,
     topics,
     stateTopic,
+    outcomeTopic,
     clientId: env.MQTT_CLIENT_ID?.trim() || `neur-eye-to-${process.pid}`,
     username: env.MQTT_USERNAME?.trim() || undefined,
     password: env.MQTT_PASSWORD?.trim() || undefined,
@@ -121,6 +126,11 @@ export class MqttTransport {
     if (!this.cfg.enabled || !this.cfg.stateTopic || !this.client || this.state !== 'connected') return;
     this.client.publish(this.cfg.stateTopic, serialized, { qos: 0, retain: true });
   }
+  /** Publishes a non-retained event when a physical action outcome or milestone is marked manually (Wizard of Oz). */
+  publishOutcome(payload: Record<string, unknown>) {
+    if (!this.cfg.enabled || !this.cfg.outcomeTopic || !this.client || this.state !== 'connected') return;
+    this.client.publish(this.cfg.outcomeTopic, JSON.stringify(payload), { qos: 0, retain: false });
+  }
   /** Idempotent; a broker that is down never blocks the app (the client retries with a bounded backoff). */
   start() {
     if (!this.cfg.enabled || this.client) return;
@@ -163,6 +173,7 @@ export class MqttTransport {
       processingEnabled: this.cfg.processEvents,
       topics: this.cfg.topics,
       stateTopic: this.cfg.stateTopic,
+      outcomeTopic: this.cfg.outcomeTopic,
       received: this.received,
       processed: this.processed,
       ignored: this.ignored,

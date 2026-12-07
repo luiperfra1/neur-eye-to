@@ -160,12 +160,12 @@ export function ProtocolTaskPanel({
           Repetir instrucción
         </Button>
         <Button disabled={off || !state.canNext} onClick={() => void next()}>
-          Siguiente tarea
+          {picked?.visitId === execution.visitId && picked.code ? 'Registrar y avanzar' : 'Siguiente tarea'}
         </Button>
       </div>
       <p className="protocol-help">
         {motor
-          ? '«Siguiente tarea» da por realizada la acción física (simulada) o registra el resultado marcado y avanza.'
+          ? 'Marca cómo ha realizado la actividad física y pulsa «Registrar y avanzar» (también se publica por MQTT).'
           : '«Siguiente tarea» omite esta pregunta sin registrar respuesta.'}{' '}
         Volver atrás no restaura el entorno físico.
       </p>
@@ -175,23 +175,42 @@ export function ProtocolTaskPanel({
         </Button>
       ) : null}
       {current.outcomes.length ? (
-        <label className="protocol-outcome">
-          Simular resultado observado
-          <select
-            disabled={off}
-            value={picked?.visitId === execution.visitId ? picked.code : ''}
-            onChange={(e) => {
-              setPicked(e.target.value ? { visitId: execution.visitId, code: e.target.value } : null);
-            }}
-          >
-            <option value="">Elegir…</option>
-            {current.outcomes.map((o) => (
-              <option key={o.code} value={o.code}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <fieldset className="protocol-wizard" disabled={off}>
+          <legend>Evaluación manual de actividad física (Hombre de paja)</legend>
+          <div className="protocol-wizard-options">
+            {current.outcomes.map((o) => {
+              const selected = picked?.visitId === execution.visitId && picked.code === o.code;
+              return (
+                <label
+                  key={o.code}
+                  className={`protocol-wizard-option ${selected ? 'is-selected' : ''} kind-${o.result ?? 'observation'}`}
+                >
+                  <input
+                    type="radio"
+                    name={`wizard-outcome-${execution.visitId}`}
+                    checked={selected}
+                    onChange={() => setPicked({ visitId: execution.visitId, code: o.code })}
+                  />
+                  <span>{o.label}</span>
+                </label>
+              );
+            })}
+          </div>
+          {picked?.visitId === execution.visitId &&
+          current.outcomes.find((o) => o.code === picked.code)?.advances === false ? (
+            <Button
+              variant="secondary"
+              disabled={off}
+              onClick={() => {
+                const code = picked.code;
+                setPicked(null);
+                void act('simulate-outcome', code);
+              }}
+            >
+              Solo registrar observación (sin avanzar)
+            </Button>
+          ) : null}
+        </fieldset>
       ) : null}
     </section>
   );
