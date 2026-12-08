@@ -134,46 +134,6 @@ export function ProtocolTaskPanel({
           {execution.attention === 'prolonged_wait' ? 'Espera prolongada' : 'Esperando respuesta'}
         </p>
       ) : null}
-      <label className="protocol-support">
-        <input
-          type="checkbox"
-          checked={support}
-          disabled={busy || !(active || paused) || state.readOnly === true}
-          onChange={(e) => void setSupport(e.target.checked)}
-        />{' '}
-        Problemas de comunicación
-      </label>
-      <p className="protocol-help">
-        Si se activa, la guía omite preguntas verbales no esenciales y da las instrucciones físicas sin pedir
-        confirmación oral. Se aplica a las siguientes intervenciones de la guía y no abre el micrófono.
-      </p>
-      <p className="protocol-vision">
-        {execution.visionMode === 'mqtt'
-          ? 'Visión: subsistema MQTT activo (controles manuales disponibles como supervisión)'
-          : 'Visión: simulación manual'}
-      </p>
-      <div className="protocol-buttons">
-        <Button variant="secondary" disabled={off || !state.canPrevious} onClick={() => void act('previous')}>
-          Tarea anterior
-        </Button>
-        <Button variant="secondary" disabled={off || !state.canRepeat} onClick={() => void act('repeat')}>
-          Repetir instrucción
-        </Button>
-        <Button disabled={off || !state.canNext} onClick={() => void next()}>
-          {picked?.visitId === execution.visitId && picked.code ? 'Registrar y avanzar' : 'Siguiente tarea'}
-        </Button>
-      </div>
-      <p className="protocol-help">
-        {motor
-          ? 'Marca cómo ha realizado la actividad física y pulsa «Registrar y avanzar» (también se publica por MQTT).'
-          : '«Siguiente tarea» omite esta pregunta sin registrar respuesta.'}{' '}
-        Volver atrás no restaura el entorno físico.
-      </p>
-      {current.milestone ? (
-        <Button variant="secondary" disabled={off} onClick={() => void act('simulate-milestone', current.milestone!.code)}>
-          Simular {current.milestone.label}
-        </Button>
-      ) : null}
       {current.outcomes.length ? (
         <fieldset className="protocol-wizard" disabled={off}>
           <legend>Evaluación manual de actividad física (Hombre de paja)</legend>
@@ -200,6 +160,7 @@ export function ProtocolTaskPanel({
           current.outcomes.find((o) => o.code === picked.code)?.advances === false ? (
             <Button
               variant="secondary"
+              className="protocol-wizard-observe"
               disabled={off}
               onClick={() => {
                 const code = picked.code;
@@ -212,6 +173,46 @@ export function ProtocolTaskPanel({
           ) : null}
         </fieldset>
       ) : null}
+      <div className="protocol-buttons">
+        <Button variant="secondary" disabled={off || !state.canPrevious} onClick={() => void act('previous')}>
+          Tarea anterior
+        </Button>
+        <Button variant="secondary" disabled={off || !state.canRepeat} onClick={() => void act('repeat')}>
+          Repetir instrucción
+        </Button>
+        <Button disabled={off || !state.canNext} onClick={() => void next()}>
+          {picked?.visitId === execution.visitId && picked.code ? 'Registrar y avanzar' : 'Siguiente tarea'}
+        </Button>
+      </div>
+      <p className="protocol-help">
+        {motor
+          ? 'Marca cómo ha realizado la actividad física y pulsa «Registrar y avanzar» (también se publica por MQTT).'
+          : '«Siguiente tarea» omite esta pregunta sin registrar respuesta.'}{' '}
+        Volver atrás no restaura el entorno físico.
+      </p>
+      {current.milestone ? (
+        <Button variant="secondary" disabled={off} onClick={() => void act('simulate-milestone', current.milestone!.code)}>
+          Simular {current.milestone.label}
+        </Button>
+      ) : null}
+      <label className="protocol-support">
+        <input
+          type="checkbox"
+          checked={support}
+          disabled={busy || !(active || paused) || state.readOnly === true}
+          onChange={(e) => void setSupport(e.target.checked)}
+        />{' '}
+        Problemas de comunicación
+      </label>
+      <p className="protocol-help">
+        Si se activa, la guía omite preguntas verbales no esenciales y da las instrucciones físicas sin pedir
+        confirmación oral. Se aplica a las siguientes intervenciones de la guía y no abre el micrófono.
+      </p>
+      <p className="protocol-vision">
+        {execution.visionMode === 'mqtt'
+          ? 'Visión: subsistema MQTT activo (controles manuales disponibles como supervisión)'
+          : 'Visión: simulación manual'}
+      </p>
     </section>
   );
 }
