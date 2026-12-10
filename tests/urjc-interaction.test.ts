@@ -146,7 +146,7 @@ test('interaction: after an unclear turn the wait is re-armed, and the first sil
   assert.equal(arm.ms, 15_000);
   assert.equal(arm.kind, 'silence');
   sim.send({ type: 'timer.elapsed', promptId: arm.promptId, utteranceId: arm.utteranceId, kind: 'silence' });
-  assert.match(sim.speaks()[0]!.text, /^¿Se encuentra bien\? ¿Ha entendido la pregunta\?/);
+  assert.match(sim.speaks()[0]!.text, /^¿Va todo bien\? /);
 });
 
 test('interaction: automatic recovery is bounded and then alerts the clinician instead of re-asking forever', () => {

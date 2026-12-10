@@ -1,7 +1,7 @@
 import type { LoadedDefinition } from './definition';
 
 /** Version of the supportive-phrase catalog; it is recorded with every delivery so an old evaluation stays readable. */
-export const SUPPORT_CATALOG_VERSION = 'urjc-support-1';
+export const SUPPORT_CATALOG_VERSION = 'urjc-support-2';
 
 export type SupportReason =
   | 'motor_wait'
@@ -60,9 +60,12 @@ const FIXED: Record<Exclude<SupportReason, 'motor_wait' | 'answer_wait'>, Phrase
   completion_needs_observation: [
     { id: 'fixed.observation', text: 'De acuerdo, gracias. La terapeuta lo confirmará.' },
   ],
+  // Short: the pending question follows right after, so no «vamos paso a paso» filler before it. The therapist
+  // is offered last, once the earlier variants were already used in this visit.
   redirect_unclear: [
-    { id: 'redirect.calm', text: 'Disculpe, no le estoy entendiendo bien. Vamos paso a paso.' },
-    { id: 'redirect.mic', text: 'Perdone, no consigo entenderle bien ahora mismo. Vamos con calma con esta pregunta.' },
+    { id: 'redirect.calm', text: 'Perdone, no le he entendido bien.' },
+    { id: 'redirect.mic', text: 'Disculpe, no he conseguido entenderle.' },
+    { id: 'redirect.again', text: 'Perdone, no he podido entender lo que me ha dicho.' },
     { id: 'redirect.therapist', text: 'Disculpe, sigo sin poder entenderle bien; si lo necesita, la terapeuta puede ayudarle.' },
   ],
 };

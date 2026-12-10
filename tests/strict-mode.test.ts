@@ -474,7 +474,7 @@ test('redirection: rapid rambling turns that starve slow LLM replies trigger imm
 
     assert.equal(s.voice.spoken.length, before + 1, 'assistant intervenes immediately instead of staying silent');
     const redirect1 = s.voice.spoken[before]!.text;
-    assert.match(redirect1, /no le estoy entendiendo bien|no consigo entenderle/i);
+    assert.match(redirect1, /no le he entendido bien|no he conseguido entenderle/i);
     assert.match(redirect1, /0 al 5|cuánto le duele/i, 'redirection re-asks the pending pain question');
     assert.equal(s.state().current!.nodeId, 'F0.1.dolor');
 
@@ -792,7 +792,7 @@ test('empathy & routing: regular mood strips canned opener, «doce por lo menos�
     assert.match(s.voice.spoken[beforePain]!.text, /Siento mucho que esté teniendo tanto dolor/);
     assert.equal(s.state().execution.invalidAttempts?.at(-1)?.candidate, 12);
 
-    // 3. «No te entiendo» is handled as clarification (never «Disculpe, no le estoy entendiendo bien»).
+    // 3. «No te entiendo» is handled as clarification (never a «no le he entendido» redirection).
     s.voice.assistImpl = async () => 'Es muy sencillo: del 0 si no le duele nada al 5 si es el dolor más fuerte. ¿Qué número pondría ahora?';
     const beforeClarify = s.voice.spoken.length;
     await s.say('No te entiendo');
@@ -818,7 +818,7 @@ test('empathy & routing: regular mood strips canned opener, «doce por lo menos�
     const beforeName = s.voice.spoken.length;
     await s.say('¿cómo te llamabas?');
     assert.match(s.voice.spoken[beforeName]!.text, /Marta/);
-    assert.doesNotMatch(s.voice.spoken[beforeName]!.text, /no le estoy entendiendo bien/i);
+    assert.doesNotMatch(s.voice.spoken[beforeName]!.text, /no le he entendido bien|no he conseguido entenderle|no he podido entender/i);
 
     const n63 = loadDefinition('urjc-actividad01').node('6.3');
     assert.equal(classifyAnswer(n63, '¿cómo te llamabas?', undefined, 'Marta').intent, 'hint_request');

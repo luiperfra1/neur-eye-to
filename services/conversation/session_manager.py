@@ -436,12 +436,14 @@ class SessionManager:
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
         schema = proposal_schema(body.allowedAnswers, natural=body.natural)
+        # The natural pass also writes the spoken reply: a little more variety there; the schema keeps the format.
+        temperature = 0.3 if body.natural else 0.15
         timeout = _seconds(body.budgetMs)
 
         async def _complete_json(messages: list[dict[str, str]]) -> str:
             try:
                 return await self.engine.complete(  # type: ignore[call-arg]
-                    messages, json_mode=True, json_schema=schema, temperature=0.15, timeout=timeout
+                    messages, json_mode=True, json_schema=schema, temperature=temperature, timeout=timeout
                 )
             except TypeError:
                 return await self.engine.complete(messages)

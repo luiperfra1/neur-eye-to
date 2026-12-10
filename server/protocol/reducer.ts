@@ -592,7 +592,11 @@ class Machine {
   }
 }
 
-const CHECK_IN = '¿Se encuentra bien? ¿Ha entendido la pregunta?';
+/**
+ * Opens the first automatic repetition after a silence: one gentle check, not a chain of questions. The repetition text
+ * that follows (from the Word, «Si no le importa, le repito la pregunta: …») already covers not having understood.
+ */
+const CHECK_IN = '¿Va todo bien?';
 
 export function reduce(
   loaded: LoadedDefinition,
