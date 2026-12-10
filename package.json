@@ -10,7 +10,7 @@
     "dev": "tsx server/index.ts --dev",
     "build": "tsc --noEmit && vite build",
     "start": "tsx server/index.ts",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test --test-force-exit tests/*.test.ts",
     "check": "tsc --noEmit",
     "purge": "tsx scripts/purge.ts",
     "test:e2e": "npm run build && playwright test",

@@ -352,6 +352,8 @@ export type ProtocolExecution = {
   invalidAttempts?: InvalidAttempt[];
   /** The last held answer (absent in older checkpoints). */
   continuation?: Continuation;
+  /** Rotation of the script's stock phrases and the last thing said (absent in older checkpoints). */
+  phrasing?: { uses: Record<string, number>; last?: { promptId: string; text: string } };
 };
 
 // ---------- Events and effects ----------
@@ -506,6 +508,8 @@ export type ProtocolResult = {
   schemaVersion: 1;
   reconstructed: boolean;
   protocol: { id: string; title: string; definitionVersion: string; definitionHash: string; interactionProfileVersion: string };
+  /** Catalogue of the observed variables (1–16) with their names; absent in results saved before it existed. */
+  variables?: Array<{ id: number; name: string; instrument: string }>;
   outcome: 'completed' | 'partial' | 'cancelled' | 'interrupted';
   generatedAt: string;
   communicationSupport: { enabled: boolean; changes: InteractionState['changes'] };

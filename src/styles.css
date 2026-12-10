@@ -4411,6 +4411,14 @@ tbody tr:hover {
 .protocol-result details ul { padding-left: 1rem; margin: 0.4rem 0; }
 .protocol-result summary { cursor: pointer; white-space: normal; }
 .protocol-result .muted { opacity: 0.7; }
+.protocol-result .evidence-groups { display: grid; gap: 0.6rem; margin-top: 0.5rem; }
+.protocol-result .evidence-group { border: 1px solid var(--border); border-radius: 10px; padding: 0.55rem 0.7rem; }
+.protocol-result .evidence-group header { display: grid; grid-template-columns: auto 1fr auto; gap: 0.6rem; align-items: center; }
+.protocol-result .evidence-id { display: inline-grid; place-items: center; min-width: 1.8rem; height: 1.8rem; border-radius: 999px; background: #eef4f6; color: var(--navy); font-weight: 700; font-variant-numeric: tabular-nums; }
+.protocol-result .evidence-count { font-size: 0.85em; white-space: nowrap; }
+.protocol-result .evidence-group ul { list-style: none; padding-left: 0; margin: 0.45rem 0 0; display: grid; gap: 0.35rem; }
+.protocol-result .evidence-status { font-weight: 600; }
+.protocol-result li[data-status='not_observed'] .evidence-status, .protocol-result li[data-status='unknown'] .evidence-status { opacity: 0.75; }
 .session-center .error-box { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; max-width: 100%; overflow-wrap: anywhere; }
 .session-controls .control-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; min-width: 0; }
 .session-controls .control-buttons > * { min-width: 0; max-width: 100%; }

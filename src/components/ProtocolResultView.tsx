@@ -1,4 +1,4 @@
-import type { ProtocolResult, TaskResultStatus, VisitDetail } from '../../shared/protocol';
+import type { Evidence, EvidenceStatus, ProtocolResult, TaskResultStatus, VisitDetail } from '../../shared/protocol';
 
 const STATUS: Record<TaskResultStatus, string> = {
   completed: 'Completada',
@@ -46,6 +46,68 @@ function Visit({ v }: { v: VisitDetail }) {
       ))}
       {v.resolution ? <div>Origen de la evidencia: {ORIGIN[v.resolution] ?? v.resolution}</div> : null}
     </li>
+  );
+}
+const EVIDENCE_STATUS: Record<EvidenceStatus, string> = {
+  observed: 'Observado',
+  not_observed: 'No observado',
+  unknown: 'Sin determinar',
+  simulated: 'Simulado',
+};
+/** Where an observation came from, in the therapist's words. */
+const EVIDENCE_SOURCE: Record<string, string> = {
+  patient: 'por la respuesta de la persona',
+  therapist: 'registrado por la terapeuta',
+  manual_simulation: 'simulación manual',
+  mqtt: 'por visión',
+  timer: 'por tiempo de espera',
+  system: 'por el sistema',
+};
+
+/** Candidate observations grouped by variable, each with its name: never a score. */
+function EvidenceByVariable({ result }: { result: ProtocolResult }) {
+  const names = new Map((result.variables ?? []).map((v) => [v.id, v]));
+  const titles = new Map(result.tasks.map((t) => [t.nodeId, t.title]));
+  const groups = new Map<number, Evidence[]>();
+  for (const e of result.evidence) groups.set(e.variable, [...(groups.get(e.variable) ?? []), e]);
+  return (
+    <div className="evidence-groups">
+      {[...groups.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([variable, items]) => {
+          const v = names.get(variable);
+          const observed = items.filter((e) => e.status === 'observed').length;
+          return (
+            <section key={variable} className="evidence-group" aria-label={`Variable ${variable}${v ? `: ${v.name}` : ''}`}>
+              <header>
+                <span className="evidence-id">{variable}</span>
+                <span>
+                  <strong>{v?.name ?? `Variable ${variable}`}</strong>
+                  {v?.instrument ? <small className="muted"> · referencia: {v.instrument}</small> : null}
+                </span>
+                <span className="evidence-count">
+                  {observed} de {items.length} observad{items.length === 1 ? 'a' : 'as'}
+                </span>
+              </header>
+              <ul>
+                {items.map((e) => (
+                  <li key={e.id} data-status={e.status}>
+                    <span className="evidence-status">{EVIDENCE_STATUS[e.status] ?? e.status}</span>{' '}
+                    {titles.get(e.nodeId) ?? e.nodeId}
+                    <small className="muted">
+                      {' · '}
+                      {EVIDENCE_SOURCE[e.source] ?? e.source}
+                      {e.weight === 0.5 ? ' · peso 0,5' : ''}
+                      {e.rule ? ` · regla ${e.rule}` : ''}
+                    </small>
+                    {e.text ? <div className="muted">{e.text}</div> : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+    </div>
   );
 }
 const OUTCOME = { completed: 'Recorrido completo', partial: 'Recorrido parcial', cancelled: 'Cancelada', interrupted: 'Interrumpida' };
@@ -143,14 +205,8 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
       ) : null}
       {result.evidence.length ? (
         <details>
-          <summary>Observaciones candidatas ({result.evidence.length})</summary>
-          <ul>
-            {result.evidence.map((x) => (
-              <li key={x.id}>
-                Variable {x.variable} · {x.status} · {x.source}
-              </li>
-            ))}
-          </ul>
+          <summary>Observaciones candidatas por variable ({result.evidence.length})</summary>
+          <EvidenceByVariable result={result} />
         </details>
       ) : null}
       {result.notReached.length ? <p>Sin alcanzar: {result.notReached.length} tareas.</p> : null}

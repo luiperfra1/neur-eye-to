@@ -1,3 +1,4 @@
+import { vary } from './phrasing';
 import {
   COMPLETED,
   STOP,
@@ -186,7 +187,9 @@ class Machine {
 
   /** Set once a reply was prepared in this operation: that text already links, so no narrator adds a second link. */
   linked = false;
-  speak(text: string, promptId: string, role: SpeakRole, opensWindow: boolean) {
+  speak(said: string, promptId: string, role: SpeakRole, opensWindow: boolean) {
+    // Stock phrases rotate and a word-for-word repeat gets a lead-in; the instruction itself is never reworded.
+    const text = vary(this.s, said, promptId, role !== 'instruction');
     const utteranceId = this.ctx.id();
     if (role === 'reply') this.linked = true;
     const profile = this.s.interaction.profile;
@@ -488,7 +491,8 @@ class Machine {
     let reply = this.replyText(node, b);
     if (opts.quiet && reply) {
       // A natural empathetic reply was already spoken before this transition: drop bare fillers and canned openers.
-      if (reply.split(/\s+/).length <= 4) reply = null;
+      // A clarification that stays on the step was already answered by that reply, which asks for the action again.
+      if (reply.split(/\s+/).length <= 4 || (b.to === null && b.trigger === 'clarify')) reply = null;
       else {
         const trimmed = reply
           .replace(/^(?:Entendido|Entiendo|Vale|Perfecto|Muy bien)[,.]?\s*(?:gracias por dec[ií]rmelo[,.]?\s*)?/i, '')

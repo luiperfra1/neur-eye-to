@@ -116,8 +116,12 @@ function motorVerbal(focus: ProtocolNode, t: string): Proposal {
 
 /** Deterministic first pass. Closed words, numbers and days never need a model; anything ambiguous is «unclear». */
 const DOUBT = /[?¿]|\b(no|todavia|aun|casi|falta|cuando|espera|espere|creo que|tengo que|pero|puedo|como)\b/;
-const CONFIRM_FIXED = /^(?:(?:si|vale|ya|pues)\s+)?(?:listo|lista|ya esta|ya esta hecho|hecho|ya lo he hecho|he terminado|ya he terminado|he acabado|ya he acabado|terminado|acabado)(?:\s+(?:podemos seguir|seguimos|ya|gracias))?$/;
-const CONFIRM_OBJECT = /^ya\s+(?:he\s+)?\w+(?:ado|ido|to|cho)\s+(.+)$/;
+const CONFIRM_FIXED =
+  /^(?:ya|listo|lista|ya esta|ya esta hecho|ya esta listo|hecho|ya lo he hecho|ya lo tengo|he terminado|ya he terminado|termine|ya termine|he acabado|ya he acabado|acabe|ya acabe|terminado|acabado)(?:\s+(?:podemos seguir|seguimos|ya|gracias))?$/;
+/** «ya he subido las sillas», «he puesto la mesa», «ya las he bajado»: the action is named, so it must be this step's. */
+const CONFIRM_OBJECT = /^(?:ya\s+(?:(?:las?|los?|lo)\s+)?(?:he\s+)?|(?:(?:las?|los?|lo)\s+)?he\s+)(\w+(?:ado|ido|to|cho))(?:\s+(.+))?$/;
+/** Acknowledgements that open a turn without changing it: «Vale, ya», «Sí, listo», «Bueno, ya he terminado». */
+const LEADING_FILLER = /^(?:(?:si|vale|ok|okay|bueno|pues|venga|bien|muy bien|perfecto|de acuerdo|ea|eh)\s+)+/;
 /**
  * Strict spoken confirmation that the current physical action is done. Anything with doubt, a question or a
  * negation is not a confirmation; a navigation request on its own grants nothing.
@@ -125,11 +129,13 @@ const CONFIRM_OBJECT = /^ya\s+(?:he\s+)?\w+(?:ado|ido|to|cho)\s+(.+)$/;
 export function confirmsTask(node: ProtocolNode, text: string): boolean {
   const policy = node.completionPolicy;
   if (!policy?.allowPatientConfirmation) return false;
-  const t = norm(text);
-  if (!t || t.split(/\s+/).length > 8 || /[?¿]/.test(text) || DOUBT.test(t)) return false;
+  const t = norm(text).replace(LEADING_FILLER, '');
+  if (!t || t.split(/\s+/).length > 12 || /[?¿]/.test(text) || DOUBT.test(t)) return false;
   if (CONFIRM_FIXED.test(t)) return true;
   const m = CONFIRM_OBJECT.exec(t);
-  return !!m && policy.cues.some((c) => hasWord(m[1]!, norm(c)) || m[1]!.includes(norm(c)));
+  if (!m) return false;
+  const named = `${m[1]} ${m[2] ?? ''}`;
+  return policy.cues.some((c) => hasWord(named, norm(c)) || named.includes(norm(c)));
 }
 
 /**

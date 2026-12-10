@@ -10,6 +10,8 @@ import { attachMediaGateway } from '../server/conversation/media-gateway';
 import { loadConversationConfig } from '../server/conversation/config';
 
 const TOKEN = 'x'.repeat(40);
+/** The fake Python process identity: every response and the media ready name it, as the real service does. */
+const INSTANCE = 'py-test-instance';
 const goodEnv = {
   CONVERSATION_MODE: 'pipecat',
   CONVERSATION_INTERNAL_TOKEN: TOKEN,
@@ -43,9 +45,10 @@ async function fakePython(
       const body = raw ? JSON.parse(raw) : {};
       calls.push({ path: req.url!, body, auth: req.headers.authorization });
       res.setHeader('Content-Type', 'application/json');
+      res.setHeader('x-service-instance', INSTANCE);
       if (!known) return res.writeHead(404).end(JSON.stringify({ code: 'CONTINUITY_LOST' }));
       if (req.url === '/internal/sessions') {
-        const reply = () => res.end(JSON.stringify({ ready: true, generation: body.generation }));
+        const reply = () => res.end(JSON.stringify({ ready: true, generation: body.generation, instanceId: INSTANCE }));
         return opts.initDelayMs ? void setTimeout(reply, opts.initDelayMs) : reply();
       }
       if (req.url!.endsWith('/media/detach')) {
@@ -73,6 +76,7 @@ async function fakePython(
         generation: Number(query.get('generation')),
         type: 'media.ready',
         connectionId: mode === 'wrong-id' ? 'other' : query.get('connectionId'),
+        instanceId: INSTANCE,
       }),
     );
   });
@@ -220,8 +224,8 @@ test('voice: one lease, relays events, one patient transcript, drops stale gener
     const internal = py.sockets[0]!;
     const base = { version: 1, generation };
     const event = (e: object) => internal.send(JSON.stringify({ ...base, ...e }));
-    event({ type: 'patient.transcript', eventId: 'e1:patient', turnId: 'e1', text: 'hola voz' });
-    event({ type: 'patient.transcript', eventId: 'e1:patient', turnId: 'e1', text: 'hola voz' });
+    event({ type: 'patient.transcript', eventId: 'e1:patient', turnId: 'e1', inputTurnId: 'i-e1', text: 'hola voz' });
+    event({ type: 'patient.transcript', eventId: 'e1:patient', turnId: 'e1', inputTurnId: 'i-e1', text: 'hola voz' });
     event({ type: 'assistant.final', eventId: 'e1:assistant', turnId: 'e1', text: 'respuesta voz' });
     event({ type: 'assistant.delta', turnId: 'e1', text: 'resp' });
     internal.send(JSON.stringify({ version: 1, generation: generation - 1, type: 'assistant.final', eventId: 'old:assistant', turnId: 'old', text: 'viejo' }));
@@ -512,7 +516,7 @@ test('streaming: one stable message per turn, final confirms it, interruptions a
       (await (await t.request(`/evaluations/${t.evaluation.id}`)).json()).messages as any[];
 
     // Turn A: two deltas, then a partial interruption.
-    send({ type: 'patient.transcript', eventId: 'a:patient', turnId: 'a', text: 'hola' });
+    send({ type: 'patient.transcript', eventId: 'a:patient', turnId: 'a', inputTurnId: 'i-a', text: 'hola' });
     send({ type: 'assistant.delta', turnId: 'a', text: 'Uno, ', deltaSeq: 1, tokenAt: 1, emitAt: 2 });
     send({ type: 'assistant.delta', turnId: 'a', text: 'dos', deltaSeq: 2, tokenAt: 3, emitAt: 4 });
     await until(() => true);
@@ -526,7 +530,7 @@ test('streaming: one stable message per turn, final confirms it, interruptions a
     assert.deepEqual(m.map((x) => [x.text, x.status]), [['Uno, dos', 'interrupted']]);
 
     // Turn B: final confirms the same message; a later audio interruption keeps the full text.
-    send({ type: 'patient.transcript', eventId: 'b:patient', turnId: 'b', text: 'otra' });
+    send({ type: 'patient.transcript', eventId: 'b:patient', turnId: 'b', inputTurnId: 'i-b', text: 'otra' });
     send({ type: 'assistant.delta', turnId: 'b', text: 'Hola', deltaSeq: 1 });
     send({ type: 'assistant.final', eventId: 'b:assistant', turnId: 'b', text: 'Hola mundo.' });
     send({ type: 'assistant.interrupted', turnId: 'b', textComplete: true });
@@ -561,13 +565,13 @@ test('review-fast: the public seq stays strictly increasing whatever deltaSeq a 
     assert.equal(await outcome(ws), 'open');
     await until(() => py.sockets.length > 0);
     const send = (e: object) => py.sockets[0]!.send(JSON.stringify({ version: 1, generation, ...e }));
-    send({ type: 'patient.transcript', eventId: 'a:patient', turnId: 'a', text: 'hola' });
+    send({ type: 'patient.transcript', eventId: 'a:patient', turnId: 'a', inputTurnId: 'i-a', text: 'hola' });
     send({ type: 'playback.clear', generation });
     send({ type: 'assistant.delta', turnId: 'a', text: 'x', deltaSeq: 1 });
     send({ type: 'assistant.delta', turnId: 'a', text: 'y', deltaSeq: 2 });
     send({ type: 'playback.begin', turnId: 'a', utteranceId: 'u1' });
     send({ type: 'assistant.final', eventId: 'a:assistant', turnId: 'a', text: 'xy' });
-    send({ type: 'patient.transcript', eventId: 'b:patient', turnId: 'b', text: 'otra' });
+    send({ type: 'patient.transcript', eventId: 'b:patient', turnId: 'b', inputTurnId: 'i-b', text: 'otra' });
     send({ type: 'assistant.delta', turnId: 'b', text: 'z', deltaSeq: 1 });
     await until(() => deltas.length === 3);
     assert.deepEqual(deltas, [1, 2, 1]);
@@ -598,7 +602,8 @@ test('review-fast: a second enable gets 409 and never detaches the live connecti
   }
 });
 
-test('review-fast: the 200th message can complete from streaming; the next new one is refused', async () => {
+// Since the paged history (79013a4) there is no 200-message cap: the 200th completes from streaming and later ones are kept.
+test('review-fast: the 200th message can complete from streaming and the history keeps growing past it', async () => {
   const py = await fakePython();
   const t = await boot(py);
   try {
@@ -608,7 +613,7 @@ test('review-fast: the 200th message can complete from streaming; the next new o
     await until(() => py.sockets.length > 0);
     const send = (e: object) => py.sockets[0]!.send(JSON.stringify({ version: 1, generation, ...e }));
     for (let i = 0; i < 199; i++)
-      send({ type: 'patient.transcript', eventId: `p${i}:patient`, turnId: `p${i}`, text: `m${i}` });
+      send({ type: 'patient.transcript', eventId: `p${i}:patient`, turnId: `p${i}`, inputTurnId: `i-p${i}`, text: `m${i}` });
     const count = async () => (await (await t.request(`/evaluations/${t.evaluation.id}`)).json()).messages.length;
     await until(() => (t.sessions.get(t.evaluation.id) as any).messages.length === 199, 8000);
     send({ type: 'assistant.delta', turnId: 'p198', text: 'Hola' });
@@ -618,8 +623,9 @@ test('review-fast: the 200th message can complete from streaming; the next new o
     const e = t.sessions.get(t.evaluation.id) as any;
     assert.equal(e.status, 'active');
     assert.equal(await count(), 200);
-    send({ type: 'patient.transcript', eventId: 'extra:patient', turnId: 'extra', text: 'otro' });
-    await until(() => (t.sessions.get(t.evaluation.id) as any).status === 'error');
+    send({ type: 'patient.transcript', eventId: 'extra:patient', turnId: 'extra', inputTurnId: 'i-extra', text: 'otro' });
+    await until(() => (t.sessions.get(t.evaluation.id) as any).messages.length === 201);
+    assert.equal((t.sessions.get(t.evaluation.id) as any).status, 'active');
   } finally {
     await t.close();
     py.close();

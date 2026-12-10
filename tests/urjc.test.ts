@@ -379,7 +379,10 @@ test('urjc-fast: the deterministic classifier separates repeat, navigation, with
   assert.equal(conf('Listo'), 'completion_claimed');
   assert.equal(conf('He terminado, podemos seguir'), 'completion_claimed');
   assert.equal(conf('Ya he puesto las sillas'), 'completion_claimed');
-  for (const t of ['No, todavía no', 'Casi listo', '¿Ya está?', 'Creo que ya está', 'Listo pero falta una', 'Espera, ya casi'])
+  // Real turns that used to fall to the model and come back as a repeated instruction or «no le he entendido».
+  for (const t of ['Ya.', 'Vale, ya.', 'Vale, ya he terminado.', 'Vale, ya he subido las sillas a la mesa.', 'Ya las he subido', 'Sí, listo', 'He subido las sillas'])
+    assert.equal(conf(t), 'completion_claimed', t);
+  for (const t of ['No, todavía no', 'Casi listo', '¿Ya está?', 'Creo que ya está', 'Listo pero falta una', 'Espera, ya casi', 'Vale, ya voy', 'Ya he puesto la mesa', 'Vale'])
     assert.notEqual(conf(t), 'completion_claimed', t);
   assert.notEqual(c('1.1', 'Listo').intent, 'completion_claimed', 'without a confirmation context it is no completion');
   assert.equal(c('1.1', 'bla bla').intent, 'unclear');
@@ -789,12 +792,13 @@ test('urjc-fast: the narrator links the next question inside its budget, falls b
   for (const mode of ['fast', 'slow'] as const) {
     const v = await voiceSession({ ...ADAPTED_PROFILE, interquestionPauseMs: 0 });
     try {
-      await v.goTo('F0.3.dia');
+      // Not after a memory question: since 15032a0 those never get a narrated link (neutrality).
+      await v.goTo('F2.3.compania');
       await v.flush();
       let release!: (t: string) => void;
       v.voice.bridgeImpl = mode === 'fast' ? async () => 'Gracias, sigamos.' : () => new Promise<string>((r) => (release = r));
       const rt = (v.sessions as unknown as { running: Map<string, { protocol: { dispatch(e: ProtocolEvent): unknown } }> }).running.get(v.id)!;
-      const q = L.node('F0.3.dia');
+      const q = L.node('F2.3.compania');
       // `quiet: true` drops the bare «Vale.» reply so the contextual narrator links the next question directly.
       rt.protocol.dispatch({ type: 'patient.answer', promptId: q.id, answerCode: q.branches.find((x) => x.trigger === 'answer')!.id, quiet: true });
       await v.flush();
@@ -806,7 +810,7 @@ test('urjc-fast: the narrator links the next question inside its budget, falls b
         await v.flush();
         const last = v.voice.spoken.slice(before).map((s) => s.text);
         assert.ok(last.every((t) => !t.includes('Tarde')), 'a late narration is never spoken');
-        assert.ok(last.some((t) => t.startsWith('¿Qué ha hecho')), last.join(' | '));
+        assert.ok(last.some((t) => t.startsWith('¿Y le gustaría salir')), last.join(' | '));
       } else assert.ok(v.voice.spoken.some((s) => s.text.startsWith('Gracias, sigamos.')), v.voice.spoken.map((s) => s.text).join(' | '));
     } finally {
       v.store.close();
@@ -1109,4 +1113,19 @@ test('urjc-fast: a close the service cannot confirm stays failed and retryable, 
   } finally {
     v.store.close();
   }
+});
+
+test('urjc-fast: stock phrases keep the Word wording first and then vary; a word-for-word repeat gets a lead-in', async () => {
+  const { vary } = await import('../server/protocol/phrasing');
+  const state = {} as Parameters<typeof vary>[0];
+  const skip = 'No se preocupe, pasamos a la siguiente tarea.';
+  const said = [1, 2, 3].map((i) => vary(state, `${skip} Pregunta ${i}`, `n${i}`, true));
+  assert.equal(said[0], `${skip} Pregunta 1`, 'the first use is the Word text');
+  assert.notEqual(said[1]!.split('.')[0], said[0]!.split('.')[0]);
+  for (const s of said) assert.match(s, /Pregunta \d$/, 'the rest of the utterance is untouched');
+  const instruction = 'Haga el gesto de cortar una barra de pan con un cuchillo y dígame ‘listo’ cuando termine.';
+  assert.equal(vary(state, instruction, 'F0.4.pan', true), instruction);
+  assert.equal(vary(state, instruction, 'F0.4.pan', true), `Como le decía, haga el gesto de cortar una barra de pan con un cuchillo y dígame ‘listo’ cuando termine.`);
+  assert.equal(vary(state, '¿Qué día es hoy?', 'q', false), '¿Qué día es hoy?');
+  assert.equal(vary(state, '¿Qué día es hoy?', 'q', false), '¿Qué día es hoy?', 'an instruction is never reworded');
 });

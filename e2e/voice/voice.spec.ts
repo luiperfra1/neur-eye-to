@@ -193,7 +193,8 @@ test('stop before permission, double click and unmount leave no tracks, contexts
     window.location.hash = '#/';
   });
   await expectNoResidue(page);
-  expect(service.controls.map((c) => c.action)).not.toContain('pause');
+  // The fake service is shared across tests: only this evaluation's controls count.
+  expect(service.controls.filter((c) => c.id === id).map((c) => c.action)).not.toContain('pause');
 });
 
 test('device removal, suspended audio and service loss show specific messages', async ({

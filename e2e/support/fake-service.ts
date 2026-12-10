@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { WebSocketServer, WebSocket, type RawData } from 'ws';
 
 type Session = { generation: number; paused: boolean; stopped: boolean };
+/** Identity of this fake process: the adapter pins the session to the process that created it. */
+const INSTANCE = 'fake-py-instance';
 type Speak = {
   turnId: string;
   utteranceId: string;
@@ -30,7 +32,7 @@ export class FakeConversationService {
   private constructor(readonly token: string) {
     this.http = createServer((req, res) => this.route(req, res));
     this.http.on('upgrade', (req, socket, head) => {
-      const match = /^\/internal\/sessions\/([^/]+)\/audio\?generation=(\d+)$/.exec(req.url ?? '');
+      const match = /^\/internal\/sessions\/([^/]+)\/audio\?generation=(\d+)(?:&connectionId=([A-Za-z0-9_.:-]+))?$/.exec(req.url ?? '');
       if (
         !match ||
         req.headers.authorization !== `Bearer ${token}` ||
@@ -40,7 +42,7 @@ export class FakeConversationService {
         return;
       }
       this.wss.handleUpgrade(req, socket, head, (ws) =>
-        this.attach(ws, match[1]!, Number(match[2])),
+        this.attach(ws, match[1]!, Number(match[2]), match[3]),
       );
     });
   }
@@ -56,9 +58,11 @@ export class FakeConversationService {
     await new Promise((resolve) => this.http.close(resolve));
   }
 
-  private attach(ws: WebSocket, id: string, generation: number) {
+  private attach(ws: WebSocket, id: string, generation: number, connectionId?: string) {
     this.connections++;
     this.sockets.set(id, { ws, generation });
+    // Private handshake: the pipeline is up; the adapter only reports ready after it.
+    if (connectionId) ws.send(JSON.stringify({ version: 1, generation, type: 'media.ready', connectionId, instanceId: INSTANCE }));
     ws.on('message', (data: RawData, isBinary: boolean) => {
       if (isBinary) {
         const chunk = Buffer.from(data as Buffer);
@@ -98,7 +102,7 @@ export class FakeConversationService {
     req.on('data', (chunk) => (raw += chunk));
     req.on('end', () => {
       const json = (status: number, body: unknown) => {
-        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.writeHead(status, { 'Content-Type': 'application/json', 'x-service-instance': INSTANCE });
         res.end(JSON.stringify(body));
       };
       if (req.headers.authorization !== `Bearer ${this.token}`)
@@ -111,12 +115,18 @@ export class FakeConversationService {
           paused: false,
           stopped: false,
         });
-        return json(200, { ready: true, generation: body.generation });
+        return json(200, { ready: true, generation: body.generation, instanceId: INSTANCE });
       }
-      const match = /^\/internal\/sessions\/([^/]+)\/(turns|controls)$/.exec(path);
+      const match = /^\/internal\/sessions\/([^/]+)\/(turns|controls|media\/detach|speak)$/.exec(path);
       const session = match && this.sessions.get(match[1]!);
       if (!match || !session) return json(404, { code: 'CONTINUITY_LOST' });
       const id = match[1]!;
+      if (match[2] === 'media/detach') {
+        this.sockets.get(id)?.ws.close();
+        return json(200, { requestId: body.requestId, generation: body.generation, connectionId: body.connectionId, ack: true });
+      }
+      if (match[2] === 'speak')
+        return json(200, { requestId: body.requestId, generation: body.generation, utteranceId: body.utteranceId, accepted: true });
       if (match[2] === 'turns') {
         this.turns.push({ id, text: body.text });
         return json(200, {
@@ -147,7 +157,7 @@ export class FakeConversationService {
       socket.ws.send(JSON.stringify({ version: 1, generation: socket.generation, ...event }));
   }
   transcript(id: string, turnId: string, text: string) {
-    this.send(id, { type: 'patient.transcript', eventId: `${turnId}-p`, turnId, text });
+    this.send(id, { type: 'patient.transcript', eventId: `${turnId}-p`, turnId, inputTurnId: `i-${turnId}`, text });
   }
   /** Streams a synthetic 330 Hz tone as one playback segment, faster than real time. */
   async speak(id: string, speak: Speak) {

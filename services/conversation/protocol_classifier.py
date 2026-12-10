@@ -87,6 +87,12 @@ NATURAL_CLASSIFIER_SYSTEM = (
     '4) DOLOR FUERA DE RANGO (solo si la pregunta pide 0-5 y dice p. ej. 8, 10, 12): intent="unclear", answerCode=null, '
     'numericValue=<número>, candidate="invalid_format", act="comment", needsReview=false; en "reply" muestra empatía '
     "y recuerda la escala del 0 al 5. "
+    "5) DUDA CONCRETA DURANTE UNA TAREA FÍSICA (gesto, mover sillas, poner la mesa): si pregunta cómo hacerla "
+    "(«¿puede ser con las manos?», «¿tiene que ser con cuchillo?», «¿cuáles sillas?»), aunque la transcripción no traiga signos "
+    "de interrogación, puedes elegir la opción de «pregunta qué tiene que hacer» si existe, pero escribe SIEMPRE en \"reply\" "
+    "una respuesta breve a esa duda concreta (es un gesto simulado: basta con hacer como si; no hace falta el objeto real) "
+    "y vuelve a pedir la acción con otras palabras, recordando que le avise al terminar (máx. 35 palabras). "
+    "No repitas la instrucción literal. "
     "En \"reply\" empieza directamente por lo que dices, sin fórmulas de acuse, y varía tus palabras. "
     "Ejemplos de tono para \"reply\" (no los copies): «Regular, he dormido mal» → «Vaya, una mala noche se nota al día siguiente.»; "
     "«Bien, he desayunado con mi hija» → «Qué bien empezar el día en compañía.»; "

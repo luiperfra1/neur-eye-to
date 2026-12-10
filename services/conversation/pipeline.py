@@ -514,7 +514,7 @@ class PipecatEngine:
         transport = build_transport(websocket, state)
         gate = LogicalTurnGate(state, allow_barge_in=self.settings.allow_barge_in)
         if state.scripted:
-            from pipecat.turns.user_start import VADUserTurnStartStrategy
+            from pipecat.turns.user_start import TranscriptionUserTurnStartStrategy, VADUserTurnStartStrategy
             from pipecat.turns.user_turn_strategies import UserTurnStrategies
             from vad_limiter import AdaptiveSpeechTimeoutUserTurnStopStrategy, BoundedVADAnalyzer
 
@@ -523,7 +523,9 @@ class PipecatEngine:
             def short_answer() -> bool:
                 return state.quick_turn
 
-            bounded_vad = BoundedVADAnalyzer(
+            # Without a VAD (providers that do not offer one, as in tests) there is nothing to bound:
+            # the turn then starts from the transcript instead of from detected speech.
+            bounded_vad = None if vad is None else BoundedVADAnalyzer(
                 vad,
                 get_limit=lambda: (
                     state.max_speech_secs
@@ -540,7 +542,11 @@ class PipecatEngine:
             user_params = LLMUserAggregatorParams(
                 vad_analyzer=bounded_vad,
                 user_turn_strategies=UserTurnStrategies(
-                    start=[VADUserTurnStartStrategy(enable_interruptions=self.settings.allow_barge_in)],
+                    start=[
+                        VADUserTurnStartStrategy(enable_interruptions=self.settings.allow_barge_in)
+                        if bounded_vad is not None
+                        else TranscriptionUserTurnStartStrategy(enable_interruptions=self.settings.allow_barge_in)
+                    ],
                     stop=[
                         AdaptiveSpeechTimeoutUserTurnStopStrategy(
                             get_timeout=lambda: s.user_turn_grace_short_secs if short_answer() else s.user_turn_grace_secs,

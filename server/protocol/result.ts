@@ -151,6 +151,7 @@ export function buildProtocolResult(
       definitionHash: ex.definitionHash,
       interactionProfileVersion: ex.interaction?.profile.version ?? 'unknown',
     },
+    variables: loaded.definition.variables.map(({ id, name, instrument }) => ({ id, name, instrument })),
     outcome,
     generatedAt: at,
     communicationSupport: { enabled: !!ex.interaction?.communicationSupport, changes: ex.interaction?.changes ?? [] },

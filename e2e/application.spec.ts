@@ -44,6 +44,8 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   ).toBeVisible();
   await capture('artifacts/screenshots/02-patient-desktop.png');
   await page.getByRole('button', { name: 'Iniciar prueba', exact: true }).click();
+  // Transcripts are kept by default: this first session opts out to check the summary without content.
+  await page.getByLabel('Conservar transcripción de esta evaluación').uncheck();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'Iniciar prueba', exact: true })
@@ -52,7 +54,8 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   await expect(page.getByRole('heading', { name: 'Escuchando', exact: true })).toBeVisible();
   await page.getByLabel('Mensaje del paciente').fill('Continuar con la demostración ficticia.');
   await page.getByRole('button', { name: 'Enviar mensaje' }).click();
-  await expect(page.getByText('Mensaje recibido en el simulador.', { exact: false })).toBeVisible();
+  // The simulator runs the URJC protocol: after the greeting it asks for pain (0 to 5).
+  await expect(page.getByRole('log').getByText('¿cuánto dolor tiene ahora?', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Pausar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'En pausa', exact: true })).toBeVisible();
   await expect(page.getByLabel('Mensaje del paciente')).toBeDisabled();
@@ -99,7 +102,7 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   await page.getByRole('button', { name: 'Finalizar prueba', exact: true }).click();
   await page.getByRole('button', { name: 'Confirmar cierre' }).click();
   await expect(
-    page.getByRole('heading', { name: 'Demostración conversacional', exact: true }),
+    page.getByRole('heading', { name: 'Protocolo guiado · Poner la mesa (URJC)', exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText('No se ha almacenado el contenido de la conversación.', { exact: false }),
@@ -145,7 +148,7 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   await page.getByRole('button', { name: 'Restaurar paciente', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Restaurar', exact: true }).click();
   await page.getByRole('button', { name: 'Iniciar prueba', exact: true }).click();
-  await page.getByLabel('Conservar transcripción de esta demostración').check();
+  await page.getByLabel('Conservar transcripción de esta evaluación').check();
   await page
     .getByRole('dialog')
     .getByRole('button', { name: 'Iniciar prueba', exact: true })
@@ -153,9 +156,12 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   await expect(page.getByRole('heading', { name: 'Escuchando', exact: true })).toBeVisible();
   await page.getByLabel('Mensaje del paciente').fill('Mensaje ficticio para conservar.');
   await page.getByRole('button', { name: 'Enviar mensaje' }).click();
-  await expect(page.getByText('Mensaje recibido en el simulador.', { exact: false })).toBeVisible();
+  // The simulator runs the URJC protocol: after the greeting it asks for pain (0 to 5).
+  await expect(page.getByRole('log').getByText('¿cuánto dolor tiene ahora?', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Finalizar prueba', exact: true }).click();
   await page.getByRole('button', { name: 'Confirmar cierre' }).click();
+  // Closing navigates to the detail on its own: wait for it before moving elsewhere.
+  await expect(page).toHaveURL(/#\/evaluations\//);
   await expect(page.getByText('Mensaje ficticio para conservar.', { exact: true })).toBeVisible();
   await page.goto(sessionUrl);
   await expect(page.getByRole('heading', { name: 'La sesión ha finalizado' })).toBeVisible();

@@ -5,6 +5,10 @@ const directory = mkdtempSync(join(tmpdir(), 'neur-eye-tos-e2e-'));
 process.env.PORT = '4311';
 process.env.DATABASE_PATH = join(directory, 'qa.sqlite');
 process.env.COOKIE_SECURE = 'false';
+// Hermetic: a developer's .env (pipecat mode, a real broker) must not leak into the QA server.
+// Variables already set take precedence over the ones server/index.ts loads from .env.
+process.env.CONVERSATION_MODE = 'mock';
+process.env.MQTT_ENABLED = 'false';
 process.on('exit', () => {
   try {
     rmSync(directory, { recursive: true, force: true });
