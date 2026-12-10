@@ -1,8 +1,8 @@
 {
   "id": "urjc-actividad01",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "title": "Protocolo guiado · Poner la mesa (URJC)",
-  "description": "Recorrido guiado de la Actividad 01. Registra observaciones por paso; no calcula puntuaciones ni emite conclusiones clínicas.",
+  "description": "Recorrido guiado de la Actividad 01, revisado con el documento ADL_v2 de la UAH (criterios de puntuación, fases, reglas y caminos condicionales). Registra observaciones por paso; no calcula puntuaciones ni emite conclusiones clínicas.",
   "mode": "protocol",
   "enabled": true,
   "protocol": "urjc-actividad01"

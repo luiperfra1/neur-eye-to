@@ -1238,3 +1238,10 @@ test('variables: a name with its own parenthesis is not nested in another', asyn
   const { variableLabel, variableNames } = await import('../shared/variables');
   assert.equal(variableLabel(13, variableNames(undefined)), 'Variable 13 · Disartria (articulación / tono)');
 });
+
+test('catalogue: the selectable protocol shows the version of the definition it runs', async () => {
+  const { loadScales } = await import('../server/prompts');
+  const urjc = loadScales().find((s) => s.id === 'urjc-actividad01')!;
+  assert.equal(urjc.version, L.definition.version, 'config/scales/urjc-actividad01.json must follow the definition');
+  assert.equal(urjc.protocolVersion, L.definition.version);
+});

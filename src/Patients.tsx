@@ -603,7 +603,7 @@ export function StartEvaluation({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const voiceMode = useCapabilities()?.voiceAvailable === true;
-  const [scales, setScales] = useState<{ id: string; title: string; version: string; mode: string }[]>([]);
+  const [scales, setScales] = useState<{ id: string; title: string; version: string; protocolVersion?: string; mode: string }[]>([]);
   const [scaleId, setScaleId] = useState('technical-demo');
   const scaleTouched = useRef(false);
   useEffect(() => {
@@ -663,7 +663,7 @@ export function StartEvaluation({
           {scales.length ? (
             scales.map((x) => (
               <option key={x.id} value={x.id}>
-                {x.title} · v{x.version}
+                {x.title} · v{x.protocolVersion ?? x.version}
               </option>
             ))
           ) : (
