@@ -47,6 +47,8 @@ export async function startStack(options: { prefix?: string; dev?: boolean } = {
     ...process.env,
     PORT: String(port),
     DATABASE_PATH: resolve(work, 'qa.sqlite'),
+    // Set here so a RECORDINGS_DIR in the developer's .env (e.g. a server path) never leaks into the test.
+    RECORDINGS_DIR: resolve(work, 'recordings'),
     COOKIE_SECURE: 'false',
     CONVERSATION_MODE: 'pipecat',
     CONVERSATION_SERVICE_URL: service.url,

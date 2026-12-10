@@ -148,6 +148,8 @@ export type ClinicalFindings = {
     conversation: 'voice' | 'simulated';
     vision: 'mqtt' | 'manual';
     communicationSupport: boolean;
+    /** Listening adapted to speech difficulties, and why; absent in findings computed before it existed. */
+    speechTolerance?: { source: 'profile' | 'detected' | 'therapist'; reasons: string[] } | null;
     answered: number;
     presentedWithoutAnswer: number;
     invalidExhausted: number;

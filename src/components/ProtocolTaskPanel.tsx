@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Button } from '../components';
 import type { ProtocolPublicState } from '../../shared/protocol';
+import { DIFFICULTY_MARKER_LABEL, type DifficultyMarker } from '../../shared/speech';
 
 const STATUS: Record<string, string> = {
   ready: 'Preparado',
@@ -79,7 +80,7 @@ export function ProtocolTaskPanel({
     // One request: the server records the selected outcome and advances atomically, idempotently and against the same revision.
     return act('next', mine ?? undefined);
   }
-  async function setSupport(enabled: boolean) {
+  async function setInteraction(change: { communicationSupportEnabled: boolean } | { speechToleranceEnabled: boolean }) {
     setBusy(true);
     onError('');
     try {
@@ -87,7 +88,7 @@ export function ProtocolTaskPanel({
         await api<ProtocolPublicState>(`/evaluations/${evaluationId}/interaction-settings`, 'PATCH', {
           requestId: crypto.randomUUID(),
           expectedRevision: revision,
-          communicationSupportEnabled: enabled,
+          ...change,
         }),
       );
     } catch (e) {
@@ -97,6 +98,11 @@ export function ProtocolTaskPanel({
     }
   }
   const support = execution.interaction?.communicationSupport === true;
+  const tolerance = execution.interaction?.speechTolerance;
+  const heard = (tolerance?.reasons ?? [])
+    .map((r) => DIFFICULTY_MARKER_LABEL[r as DifficultyMarker])
+    .filter(Boolean)
+    .join(', ');
   const off = busy || !active || state.readOnly === true;
   const motor = current.type === 'motor';
   return (
@@ -127,6 +133,18 @@ export function ProtocolTaskPanel({
       {execution.attention === 'presentation_interrupted' ? (
         <p className="protocol-status" role="status">
           La última locución se interrumpió; el asistente retomará la espera cuando la persona ceda la palabra.
+        </p>
+      ) : null}
+      {execution.attention === 'speech_not_understood' ? (
+        <p role="alert" className="protocol-alert" data-kind="clinical">
+          No se ha entendido la respuesta ni tras preguntarla otra vez. El asistente no insistirá: use «Repetir instrucción» si
+          cree que puede ayudar, o «Siguiente tarea» (la pregunta queda sin respuesta registrada).
+        </p>
+      ) : null}
+      {tolerance?.active && tolerance.source === 'detected' ? (
+        <p className="protocol-status" role="status" data-testid="speech-tolerance-detected">
+          Se han notado dificultades al hablar{heard ? ` (${heard})` : ''}. El asistente acepta respuestas aproximadas, espera más y
+          no insiste más de una vez.{support ? '' : ' Si la persona no puede responder de palabra, active «Problemas de comunicación».'}
         </p>
       ) : null}
       {execution.attention === 'waiting_response' || execution.attention === 'prolonged_wait' ? (
@@ -200,13 +218,28 @@ export function ProtocolTaskPanel({
           type="checkbox"
           checked={support}
           disabled={busy || !(active || paused) || state.readOnly === true}
-          onChange={(e) => void setSupport(e.target.checked)}
+          onChange={(e) => void setInteraction({ communicationSupportEnabled: e.target.checked })}
         />{' '}
         Problemas de comunicación
       </label>
       <p className="protocol-help">
         Si se activa, la guía omite preguntas verbales no esenciales y da las instrucciones físicas sin pedir
         confirmación oral. Se aplica a las siguientes intervenciones de la guía y no abre el micrófono.
+      </p>
+      <label className="protocol-support">
+        <input
+          type="checkbox"
+          checked={tolerance?.active === true}
+          disabled={busy || !(active || paused) || state.readOnly === true}
+          onChange={(e) => void setInteraction({ speechToleranceEnabled: e.target.checked })}
+        />{' '}
+        Escucha adaptada al habla
+        {tolerance?.active ? (tolerance.source === 'profile' ? ' (por la ficha del paciente)' : tolerance.source === 'detected' ? ' (detectada)' : '') : ''}
+      </label>
+      <p className="protocol-help">
+        Para quien habla con dificultad: acepta respuestas aproximadas o mal pronunciadas, espera más antes de dar la
+        respuesta por terminada y, si no la entiende, la pide una sola vez más. No cambia la puntuación ni omite preguntas.
+        Se activa sola si la voz lo indica.
       </p>
       <p className="protocol-vision">
         {execution.visionMode === 'mqtt'

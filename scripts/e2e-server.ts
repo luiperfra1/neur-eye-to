@@ -11,6 +11,7 @@ process.env.COOKIE_SECURE = 'false';
 // Variables already set take precedence over the ones server/index.ts loads from .env.
 process.env.CONVERSATION_MODE = 'mock';
 process.env.MQTT_ENABLED = 'false';
+process.env.RECORDINGS_DIR = `${directory}/recordings`;
 process.on('exit', () => {
   try {
     rmSync(directory, { recursive: true, force: true });

@@ -159,6 +159,7 @@ export function buildProtocolResult(
     outcome,
     generatedAt: at,
     communicationSupport: { enabled: !!ex.interaction?.communicationSupport, changes: ex.interaction?.changes ?? [] },
+    ...(ex.interaction?.speechTolerance ? { speechTolerance: structuredClone(ex.interaction.speechTolerance) } : {}),
     tasks,
     notReached: outcome === 'completed' && ex.status === 'finished' ? [] : notReached,
     pain: ex.pain,

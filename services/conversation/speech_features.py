@@ -11,6 +11,11 @@ Methods (sources and limits in docs/speech-indicators.md):
 - F0 by YIN (de Cheveigné & Kawahara 2002), 60–400 Hz; its variability in semitones (monotony of pitch).
 - Harmonics-to-noise ratio from the normalised autocorrelation at the period (Boersma 1993).
 - Intensity variability: standard deviation of the frame level (dB) over speech frames.
+- Syllable nuclei: voiced peaks of the smoothed level with a dip of at least 2 dB on each side and within 25 dB
+  of the loudest frame (de Jong & Wempe 2009). Gives a rate that does not depend on what the recognizer understood.
+- Envelope modulation spectrum (Liss et al. 2010): spectrum of the level envelope over the speech span, split
+  into slow (0.5–3 Hz), syllabic (3–6 Hz) and fast (6–10 Hz) modulation. Dysarthric speech moves energy out of
+  the syllabic band into the slow one.
 """
 
 from __future__ import annotations
@@ -39,6 +44,10 @@ YIN_THRESHOLD = 0.15
 YIN_VOICED = 0.30
 OCTAVE_GUARD_ST = 9.0  # frames this far from the segment median are octave errors, not intonation
 DIGITAL_SILENCE_DB = -90.0
+NUCLEUS_DIP_DB = 2.0
+NUCLEUS_RANGE_DB = 25.0
+EMS_MIN_S = 1.0  # shorter spans do not resolve the slow band
+EMS_BANDS = ((0.5, 3.0), (3.0, 6.0), (6.0, 10.0))
 MAX_LATENCY_S = 30.0
 
 
@@ -63,6 +72,9 @@ class SegmentMeasure:
     level_frames: int
     level_sum: float
     level_sumsq: float
+    nuclei: int = 0
+    ems_s: float = 0.0  # speech span that entered the modulation spectrum
+    ems: tuple[float, float, float] = (0.0, 0.0, 0.0)  # band shares times ems_s, so turns add up by duration
 
 
 def _runs(mask: np.ndarray) -> list[tuple[bool, int, int]]:
@@ -125,6 +137,45 @@ def _yin(x: np.ndarray, starts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return f0, hnr
 
 
+def _nuclei(db: np.ndarray, mask: np.ndarray, voiced_frames: np.ndarray) -> int:
+    """Syllable nuclei: voiced local maxima of the level, with a dip of NUCLEUS_DIP_DB before and after."""
+    if mask.sum() < 3:
+        return 0
+    level = np.convolve(db, np.ones(3) / 3, mode="same")
+    floor = float(level[mask].max()) - NUCLEUS_RANGE_DB
+    peaks = [
+        i
+        for i in range(1, len(level) - 1)
+        if mask[i] and voiced_frames[i] and level[i] >= level[i - 1] and level[i] > level[i + 1] and level[i] > floor
+    ]
+    kept: list[int] = []
+    for i in peaks:
+        if kept and level[kept[-1] : i + 1].min() > min(level[kept[-1]], level[i]) - NUCLEUS_DIP_DB:
+            # No real dip between the two: one nucleus, the louder peak.
+            if level[i] > level[kept[-1]]:
+                kept[-1] = i
+            continue
+        kept.append(i)
+    return len(kept)
+
+
+def _ems(db: np.ndarray, first: int, last: int) -> tuple[float, float, float] | None:
+    """Shares of the envelope modulation energy in the slow, syllabic and fast bands over the speech span."""
+    rate = SR / HOP
+    if (last - first + 1) / rate < EMS_MIN_S:
+        return None
+    env = 10 ** (db[first : last + 1] / 20)
+    env = (env - env.mean()) * np.hanning(len(env))
+    n = 1 << max(10, int(math.ceil(math.log2(len(env)))))
+    power = np.abs(np.fft.rfft(env, n)) ** 2
+    freq = np.fft.rfftfreq(n, 1 / rate)
+    bands = [float(power[(freq >= lo) & (freq < hi)].sum()) for lo, hi in EMS_BANDS]
+    total = sum(bands)
+    if total <= 0:
+        return None
+    return bands[0] / total, bands[1] / total, bands[2] / total
+
+
 def analyze_segment(audio: np.ndarray, *, pad_s: float = 0.0) -> SegmentMeasure | None:
     """Measures of one segment (float samples in [-1, 1] at 16 kHz). None when it holds no speech."""
     pad = int(round(pad_s * SR))
@@ -164,6 +215,10 @@ def analyze_segment(audio: np.ndarray, *, pad_s: float = 0.0) -> SegmentMeasure 
     for value, s, e in _runs(voiced):
         if value and e - s < 3:
             voiced[s:e] = False
+    voiced_frames = np.zeros(len(db), dtype=bool)
+    voiced_frames[starts[voiced] // HOP] = True
+    nuclei = _nuclei(db, mask, voiced_frames)
+    shares = _ems(db, first, last)
     st = 12 * np.log2(f0[voiced] / 100.0)
     hv = hnr[voiced]
     if len(st):
@@ -187,6 +242,9 @@ def analyze_segment(audio: np.ndarray, *, pad_s: float = 0.0) -> SegmentMeasure 
         level_frames=int(len(levels)),
         level_sum=float(levels.sum()),
         level_sumsq=float((levels * levels).sum()),
+        nuclei=nuclei,
+        ems_s=span if shares else 0.0,
+        ems=tuple(v * span for v in shares) if shares else (0.0, 0.0, 0.0),
     )
 
 
@@ -289,6 +347,8 @@ class SpeechMeter:
         snrs = [s.measure.snr_db for s in voiced if s.measure]
         logprobs = [p for s in segments if s.transcribed for p in s.logprobs]
         f0_sd = _sd(f0_n, f0_sum, f0_sq)
+        ems_s = sum(s.measure.ems_s for s in voiced if s.measure)
+        ems = [sum(s.measure.ems[k] for s in voiced if s.measure) / ems_s if ems_s else None for k in range(3)]
         level_sd = _sd(lv_n, lv_sum, lv_sq)
 
         def r(value: float | None, digits: int = 2) -> float | None:
@@ -314,4 +374,9 @@ class SpeechMeter:
             "levelSdDb": r(level_sd),
             "snrDb": r(min(snrs), 1) if snrs else None,
             "asrLogprob": r(sum(logprobs) / len(logprobs), 3) if logprobs else None,
+            "nuclei": int(sum(s.measure.nuclei for s in voiced if s.measure)),
+            "emsMs": round(ems_s * 1000),
+            "emsSlow": r(ems[0], 3),
+            "emsSyllabic": r(ems[1], 3),
+            "emsFast": r(ems[2], 3),
         }

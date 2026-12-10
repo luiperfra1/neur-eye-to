@@ -15,6 +15,7 @@ import {
   type ProtocolNode,
   type ReduceResult,
   type SpeakRole,
+  type SpeechTolerance,
   type Target,
 } from '../../shared/protocol';
 import { type LoadedDefinition } from './definition';
@@ -34,7 +35,14 @@ const ORAL_REQUEST = /d[ií]game|d[ií]ga |av[ií]se|listo|ya est[aá]|resp[oó]
 
 export function createExecution(
   loaded: LoadedDefinition,
-  init: { id: string; referenceDate: string; visionMode?: 'manual' | 'mqtt'; profile?: InteractionProfile; communicationSupport?: boolean },
+  init: {
+    id: string;
+    referenceDate: string;
+    visionMode?: 'manual' | 'mqtt';
+    profile?: InteractionProfile;
+    communicationSupport?: boolean;
+    speechTolerance?: SpeechTolerance;
+  },
   ctx: Ctx,
 ): ProtocolExecution {
   const d = loaded.definition;
@@ -82,6 +90,7 @@ export function createExecution(
       interactionEpoch: 0,
       adaptationPending: false,
       changes: [],
+      ...(init.speechTolerance ? { speechTolerance: init.speechTolerance } : {}),
     },
     completions: [],
     omissions: [],
@@ -796,6 +805,31 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       m.settle();
       return;
     }
+    case 'settings.speech_tolerance': {
+      if (s.status === 'finished') return reject('finished');
+      const i = s.interaction;
+      const t = (i.speechTolerance ??= { active: false, source: event.source, reasons: [], changes: [] });
+      if (t.active === event.active) return reject('unchanged');
+      t.active = event.active;
+      t.source = event.source;
+      if (event.active) t.reasons = event.reasons ?? [];
+      t.changes.push({ at: m.at, active: event.active, source: event.source, actor: event.actor, reasons: event.reasons ?? [] });
+      if (t.changes.length > 20) t.changes.shift();
+      m.fx.push({ type: 'notify', code: event.active ? `speech_tolerance_on.${event.source}` : 'speech_tolerance_off' });
+      return;
+    }
+    case 'patient.not_understood': {
+      live();
+      const node = focus();
+      if (event.promptId !== node.id) return reject('stale_prompt');
+      // No further voice request: the therapist decides between repeating, noting the answer and moving on.
+      m.log('not_understood', null, 'system');
+      s.attention = 'speech_not_understood';
+      s.status = 'needs_therapist';
+      s.window = null;
+      m.fx.push({ type: 'cancelTimers' }, { type: 'notify', code: 'speech_not_understood' });
+      return;
+    }
     case 'session.suspended': {
       if (['ready', 'paused', 'finished'].includes(s.status)) return reject('not_applicable');
       s.interaction.interactionEpoch++;
@@ -853,7 +887,7 @@ function apply(L: LoadedDefinition, m: Machine, event: ProtocolEvent) {
       const node = focus();
       // A manual repeat is an explicit decision: it gives the automatic recovery a fresh, still bounded, budget.
       m.resetRecoveries(node.id);
-      if (s.attention === 'recovery_exhausted') s.attention = null;
+      if (s.attention === 'recovery_exhausted' || s.attention === 'speech_not_understood') s.attention = null;
       m.cancelOutput();
       m.speak(m.text(node), node.id, 'repeat', true);
       return;

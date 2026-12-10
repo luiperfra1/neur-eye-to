@@ -192,3 +192,48 @@ def test_the_transcript_of_a_protocol_turn_carries_its_numeric_summary_only_when
 def test_speech_features_can_be_turned_off():
     assert load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN}).speech_features is True
     assert load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN, "SPEECH_FEATURES": "false"}).speech_features is False
+
+
+def syllables(rate, seconds, f0=140.0):
+    """Voice cut into syllables: `rate` loudness peaks per second with deep dips between them."""
+    t = np.arange(int(seconds * SR)) / SR
+    return voice(lambda u: f0 + 0 * u, seconds) * np.abs(np.sin(np.pi * rate * t)) ** 1.5
+
+
+def test_syllable_nuclei_follow_the_rhythm_without_any_transcript():
+    fast = analyze_segment(noisy(np.concatenate([silence(0.5), syllables(5, 2.0), silence(0.5)])))
+    slow = analyze_segment(noisy(np.concatenate([silence(0.5), syllables(2, 3.0), silence(0.5)])))
+    assert fast and slow
+    assert abs(fast.nuclei - 10) <= 1
+    assert abs(slow.nuclei - 6) <= 1
+    # Without voice there is no nucleus, however loud the noise.
+    noise = analyze_segment(np.concatenate([silence(0.3), 0.2 * RNG.standard_normal(SR), silence(0.3)]))
+    assert noise is None or noise.nuclei <= 1
+
+
+def test_the_modulation_spectrum_moves_to_the_slow_band_when_syllables_slow_down():
+    """Liss et al. 2010: dysarthric speech loses energy around the syllabic rate (≈ 4 Hz)."""
+    fluent = analyze_segment(noisy(np.concatenate([silence(0.3), syllables(4.5, 2.5), silence(0.3)])))
+    dragged = analyze_segment(noisy(np.concatenate([silence(0.3), syllables(1.5, 3.0), silence(0.3)])))
+    assert fluent and dragged and fluent.ems_s > 2 and dragged.ems_s > 2
+    f_slow, f_syll, _ = (v / fluent.ems_s for v in fluent.ems)
+    d_slow, d_syll, _ = (v / dragged.ems_s for v in dragged.ems)
+    assert f_syll > f_slow and f_syll > 0.5
+    assert d_slow > 0.82 > f_slow
+    # A span too short to resolve the slow band is left out rather than guessed.
+    short = analyze_segment(noisy(np.concatenate([silence(0.3), syllables(4, 0.6), silence(0.3)])))
+    assert short and short.ems_s == 0
+
+
+def test_the_turn_summary_adds_nuclei_and_weighs_the_modulation_shares_by_duration():
+    meter = SpeechMeter(clock=Clock())
+    meter.add(measure(nuclei=4, ems_s=1.0, ems=(0.9, 0.08, 0.02)), stop_at=101.0, transcribed=True)
+    meter.add(measure(nuclei=6, ems_s=3.0, ems=(3 * 0.5, 3 * 0.4, 3 * 0.1)), stop_at=104.0, transcribed=True)
+    meter.add(measure(nuclei=1), stop_at=105.0, transcribed=False)
+    s = meter.take()
+    assert s and s["nuclei"] == 11 and s["emsMs"] == 4000
+    assert s["emsSlow"] == round((0.9 + 1.5) / 4, 3) and s["emsSyllabic"] == round((0.08 + 1.2) / 4, 3)
+    empty = SpeechMeter(clock=Clock())
+    empty.add(measure(), stop_at=101.0, transcribed=True)
+    e = empty.take()
+    assert e and e["emsMs"] == 0 and e["emsSlow"] is None and e["nuclei"] == 0

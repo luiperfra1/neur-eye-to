@@ -47,6 +47,17 @@ ramas no cambia. No hay validación clínica de estos tiempos.
   desactivada por defecto. Al activarla se omiten las preguntas verbales no esenciales (quedan registradas como
   omitidas, nunca como respondidas), las instrucciones físicas no piden «dígame listo» y el audio pendiente se
   invalida. Desactivarla no restaura lo omitido. Con la sesión en pausa se aplica al reanudar.
+- **Escucha adaptada al habla (sin validar con pacientes).** Para personas con disartria o afasia que sí responden,
+  pero con habla lenta, mal articulada o con parafasias. Se activa con la dificultad «comunicación» de la ficha, sola
+  cuando la voz lo indica (EMS y velocidad de articulación, ver [speech-indicators.md](speech-indicators.md)) o con la
+  casilla del terapeuta (`speechToleranceEnabled` en el mismo `PATCH`). Mientras está activa: toda pregunta usa la
+  espera larga de fin de turno; las respuestas a preguntas abiertas se aceptan sin pasar por el juicio de coherencia
+  del modelo; en las cerradas, una palabra que suena como una sola opción se toma por ella («tre» → 3, «lune» →
+  lunes); y una respuesta que no se entiende se repite **una vez** con el acuse «No se preocupe, tómese su tiempo.
+  Con una palabra basta.» seguido de la pregunta (variante de acuse, no de pregunta). La segunda vez no se repite:
+  `patient.not_understood` deja la tarea en `needs_therapist` con la atención `speech_not_understood`. No cambia
+  el texto de las preguntas, las ramas ni la puntuación. Queda en `interaction.speechTolerance` con su origen
+  (`profile`, `detected`, `therapist`) y su historial, y el informe lo cita en sus limitaciones.
 - **Turno lógico.** En modo protocolo, Python agrega los segmentos de VAD de un turno (espera de gracia
   `PROTOCOL_USER_TURN_GRACE_MS`, 2,5 s) y envía **una** transcripción a Node; el LLM libre no responde. Un
   turno que termina sin texto emite `patient.turn_empty` y se reanuda la espera sin inventar respuesta.

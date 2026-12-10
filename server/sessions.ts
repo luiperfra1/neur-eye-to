@@ -43,6 +43,8 @@ import {
   VisionSessionTracker,
 } from './protocol/mqtt-vision';
 import { isFiller, LexicalWindow, measureText, tokens } from './speech/text';
+import { DifficultyMonitor, turnMarkers, type DifficultyMarker } from './speech/difficulty';
+import { resolveSoundAlikes } from './speech/sound-alike';
 import type { SpeechSummary, SpeechTurn } from '../shared/speech';
 
 /** Speech turns kept per evaluation (numbers only); beyond it they are counted, not kept. */
@@ -127,6 +129,10 @@ type Runtime = {
   lastVisionSignature: string;
   /** The last words of the open answers, for the lexical diversity: in memory only, never persisted. */
   lexicon?: LexicalWindow;
+  /** Live screening of how the person speaks; switches the listening to tolerant once (server/speech/difficulty.ts). */
+  speechWatch: DifficultyMonitor;
+  /** Answers not understood per visit and step while listening is tolerant: one calm retry, then the therapist. */
+  notUnderstood: Map<string, number>;
   /** One outcome per utterance: accepted by Python, playing, sent, then delivered / interrupted / failed. */
   deliveries: Map<string, Delivery>;
 };
@@ -156,6 +162,25 @@ function quickTurnOf(node: Parameters<typeof answerLengthOf>[0] & Parameters<typ
 function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
   return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
 }
+/** Listening adapted to speech difficulties is on for this execution. */
+const tolerant = (c: { state: { interaction: { speechTolerance?: { active: boolean } } } }) => c.state.interaction.speechTolerance?.active === true;
+const PAIN_WORDS = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco'];
+const DAY_NAMES = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+/** The closed words this step can take as an answer: what a mispronounced word may be resolved to, and nothing else. */
+function closedVocabulary(node: { type: string; branches: Array<{ match?: string | null }> }): string[] {
+  if (node.type === 'pain') return PAIN_WORDS;
+  const out: string[] = [];
+  for (const b of node.branches) {
+    if (b.match === 'day') out.push(...DAY_NAMES);
+    else if (b.match?.startsWith('word:')) out.push(b.match.slice(5));
+  }
+  return out;
+}
+/** Lead of the single retry when an answer could not be understood: no blame, no hurry, and the shortest way to answer. */
+const TOLERANT_RETRY_LEAD = 'No se preocupe, tómese su tiempo. Con una palabra basta.';
+/** What the conversation model is told when listening is tolerant (facts are plain text in its prompt). */
+const TOLERANT_FACT =
+  'La persona tiene dificultades para hablar o para encontrar las palabras. Acepta como respuesta cualquier intento que guarde relación con la pregunta aunque esté mal pronunciado, incompleto o mal construido; no lo trates como incoherente.';
 /** How a supportive phrase ended. `floor`: someone else held the floor when it ended, so nothing may act on the patient. */
 type SupportResult = { kind: 'delivered' | 'failed' | 'interrupted' | 'dropped'; cause?: DeliveryFailure; floor: boolean };
 /** What the former callback did: act on a delivery that left the floor free, or on a failure so no wait stays half open. */
@@ -383,6 +408,8 @@ export class Sessions {
       deferredResult: null,
       queuedTranscripts: [],
       redirect: { key: '', unansweredTurns: 0, unclearStreak: 0, timer: null },
+      speechWatch: new DifficultyMonitor(),
+      notUnderstood: new Map(),
       visionTracker: new VisionSessionTracker(),
       motorRescue: { key: '', timer: null },
       lastVisionSignature: '',
@@ -415,11 +442,23 @@ export class Sessions {
         this.mqtt?.cfg.processEvents || process.env.PROTOCOL_VISION_MODE === 'mqtt'
           ? 'mqtt'
           : 'manual';
+      // A communication difficulty in the patient record starts the session with adapted listening.
+      const fromRecord = patient.difficulties.includes('comunicacion');
       runtime.protocol = new ProtocolController(loadedProtocol, this.clock, this.protocolHooks(runtime), {
         id,
         referenceDate: reference,
         visionMode,
         profile: this.profile,
+        ...(fromRecord
+          ? {
+              speechTolerance: {
+                active: true,
+                source: 'profile' as const,
+                reasons: [],
+                changes: [{ at: this.clock.now().toISOString(), active: true, source: 'profile' as const, actor: 'system', reasons: [] }],
+              },
+            }
+          : {}),
       });
       evaluation.protocolExecution = runtime.protocol.state;
       this.syncVisionState(runtime);
@@ -728,6 +767,60 @@ export class Sessions {
     });
   }
   /**
+   * Adds what one turn showed about how the person speaks. When it is enough, listening becomes tolerant (once, and
+   * never against the therapist's choice): the record keeps why, and the therapist sees it in the panel.
+   */
+  private noteDifficulty(runtime: Runtime, turnId: string, markers: DifficultyMarker[]) {
+    const c = runtime.protocol;
+    if (!c || !markers.length || !runtime.speechWatch.add(turnId, markers)) return;
+    const t = c.state.interaction.speechTolerance;
+    // Switched off by the therapist: what is heard afterwards never overrides that decision.
+    if (t?.active || t?.changes.some((x) => x.source === 'therapist')) return;
+    const reasons = runtime.speechWatch.reasons();
+    const out = c.dispatch({ type: 'settings.speech_tolerance', active: true, source: 'detected', reasons, actor: 'system' });
+    if (out.outcome === 'applied') this.store.audit('system', `protocol.speech_tolerance.detected.${reasons.join('+')}`, runtime.evaluation.id);
+  }
+  /** A turn that was heard but not understood; true when listening is (now) tolerant, so the caller hands it over. */
+  private unclearHeard(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, turnId: string) {
+    this.noteDifficulty(runtime, turnId, ['unintelligible']);
+    return tolerant(controller);
+  }
+  /**
+   * Adapted listening: an answer that cannot be understood is asked for once more, calmly and saying that one word is
+   * enough; a second one is left to the therapist. The person is never pressed to keep speaking.
+   */
+  private notUnderstood(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, ref: Ref) {
+    if (runtime.evaluation.status !== 'active') return;
+    const focusId = controller.focusNodeId();
+    const key = `${controller.state.visitId}:${focusId}`;
+    const n = (runtime.notUnderstood.get(key) ?? 0) + 1;
+    runtime.notUnderstood.set(key, n);
+    if (runtime.notUnderstood.size > 200) runtime.notUnderstood.delete(runtime.notUnderstood.keys().next().value!);
+    // Nothing slower from an earlier turn may speak after this.
+    runtime.assistNonce++;
+    runtime.deferredResult = null;
+    const rd = this.syncRedirect(runtime, controller);
+    rd.unansweredTurns = 0;
+    rd.unclearStreak = 0;
+    rd.timer?.cancel();
+    rd.timer = null;
+    this.store.audit('system', `protocol.not_understood.${n > 1 ? 'handover' : 'retry'}`, runtime.evaluation.id);
+    if (n > 1) return void controller.dispatch({ type: 'patient.not_understood', promptId: focusId }, { ...ref });
+    const ok = this.guard(runtime, controller, ref, false);
+    if (!ok()) return;
+    if (controller.state.interaction.communicationSupport) {
+      controller.dispatch({ type: 'patient.input_received', promptId: focusId }, { ...ref });
+      return void this.speakCatalog(runtime, 'technical_neutral', false, {
+        guard: ok,
+        settled: recoveryOnly(() => {
+          if (ok()) this.resumeWaiting(runtime, controller, ref);
+        }),
+      });
+    }
+    runtime.unpresented = null;
+    controller.dispatch({ type: 'assistant.recovery', promptId: focusId, lead: TOLERANT_RETRY_LEAD }, { ...ref });
+  }
+  /**
    * Calm, immediate redirection when the assistant cannot understand the patient, speech is incoherent/garbled,
    * or repeated bursts kept cancelling slower LLM replies. Always guides back to the pending question.
    */
@@ -738,6 +831,8 @@ export class Sessions {
     cause: 'starved' | 'unclear_streak' | 'empty_after_turn' | 'periodic',
   ) {
     if (runtime.evaluation.status !== 'active') return;
+    // With adapted listening there is no redirection speech: what was not understood gets one calm retry at most.
+    if (tolerant(controller)) return void this.notUnderstood(runtime, controller, ref);
     const focusId = controller.focusNodeId();
     const focus = controller.loaded.node(focusId);
     // Supersede any slower in-flight LLM reply from earlier turns so it cannot speak after this redirection.
@@ -844,8 +939,8 @@ export class Sessions {
           utteranceId,
           promptId: live.focusNodeId(),
           text,
-          answerLength: answerLengthOf(live.loaded.node(live.focusNodeId())),
-          quickTurn: quickTurnOf(live.loaded.node(live.focusNodeId())),
+          answerLength: tolerant(live) ? 'open' : answerLengthOf(live.loaded.node(live.focusNodeId())),
+          quickTurn: !tolerant(live) && quickTurnOf(live.loaded.node(live.focusNodeId())),
         });
         this.accepted(runtime, utteranceId);
       } catch (error) {
@@ -1338,8 +1433,9 @@ export class Sessions {
               utteranceId: fx.utteranceId,
               promptId: fx.promptId,
               text: link ? `${link} ${fx.text}` : fx.text,
-              answerLength: answerLengthOf(runtime.protocol!.loaded.node(fx.promptId)),
-              quickTurn: quickTurnOf(runtime.protocol!.loaded.node(fx.promptId)),
+              // Adapted listening waits as long after every question as after an open one: slow speech is not an end.
+              answerLength: tolerant(runtime.protocol!) ? 'open' : answerLengthOf(runtime.protocol!.loaded.node(fx.promptId)),
+              quickTurn: !tolerant(runtime.protocol!) && quickTurnOf(runtime.protocol!.loaded.node(fx.promptId)),
             });
             this.accepted(runtime, fx.utteranceId);
             return true;
@@ -1406,6 +1502,12 @@ export class Sessions {
     runtime.assistNonce++;
     runtime.deferredResult = null;
     const focus = controller.loaded.node(focusId);
+    // Adapted listening: a closed answer the recognizer misheard («tre», «lune») is read as the word it clearly is.
+    if (tolerant(controller)) {
+      const resolved = resolveSoundAlikes(text, closedVocabulary(focus));
+      if (resolved !== text) this.store.audit('system', 'protocol.sound_alike_resolved', runtime.evaluation.id);
+      text = resolved;
+    }
     const strict = controller.loaded.strictMode(focusId);
     const main = controller.loaded.node(controller.state.mainTaskId);
     const rd = this.syncRedirect(runtime, controller);
@@ -1518,6 +1620,9 @@ export class Sessions {
             rd.unclearStreak = 0;
             return controller.dispatch({ type: 'patient.invalid_answer', promptId: focusId, reason: p.invalid, inputTurnId: transcriptId }, target);
           }
+          // Heard but not understood (a failed interpretation says nothing about the person).
+          if (!('technical' in p && p.technical) && this.unclearHeard(runtime, controller, transcriptId))
+            return void this.notUnderstood(runtime, controller, target);
           rd.unclearStreak++;
           // Two or more consecutive unclear/incoherent turns: redirect immediately and calmly instead of looping.
           if (rd.unclearStreak >= 2) {
@@ -1566,7 +1671,8 @@ export class Sessions {
     }
     // In conversational mode (`strictMode: false`), catch-all branches (other/any/no_or_other without explicit «no») and
     // out-of-range pain answers («doce por lo menos», «8 y tú?») go through the unified LLM pass for empathy and relevance.
-    const genericNeedsLlm = !strict && first.intent === 'answer' && first.genericBranch === true;
+    // With adapted listening any attempt at an open question is the answer: its coherence is not judged.
+    const genericNeedsLlm = !strict && !tolerant(controller) && first.intent === 'answer' && first.genericBranch === true;
     // Anti-starvation: if 2+ patient turns piled up without any assistant response (e.g., nonstop rambling, background chatter
     // or rapid VAD cuts — including open catch-all steps), redirect immediately instead of cancelling slow LLM calls repeatedly.
     if ((first.intent === 'unclear' || genericNeedsLlm || unreadable) && !clarification && rd.unansweredTurns >= 2) {
@@ -1669,6 +1775,7 @@ export class Sessions {
         facts: {
           fechaReferencia: controller.state.referenceDate,
           ...(expected ? { respuestaEsperada: expected } : {}),
+          ...(tolerant(controller) ? { habla: TOLERANT_FACT } : {}),
         },
         text,
         budgetMs: classifyBudget,
@@ -1720,6 +1827,7 @@ export class Sessions {
           }
           // Unreadable / incoherent speech: redirect immediately (may interrupt over floor) and track streak.
           if (act === 'incoherent' || (unreadable && out.intent !== 'answer')) {
+            if (this.unclearHeard(runtime, controller, transcriptId)) return void this.notUnderstood(runtime, controller, ref);
             rd.unclearStreak++;
             if (rd.unclearStreak >= 3) controller.dispatch({ type: 'patient.unclear' }, { ...ref });
             if (llmReply) return void this.speakNaturalReply(runtime, controller, ref, llmReply, true);
@@ -1762,6 +1870,7 @@ export class Sessions {
             if (act === 'hint') return void apply({ intent: 'hint_request' });
             if (act === 'time') return void apply({ intent: 'time_requested' });
             if (act === 'repetition') return void apply({ intent: 'repeat_requested' });
+            if (this.unclearHeard(runtime, controller, transcriptId)) return void this.notUnderstood(runtime, controller, ref);
             if (!strict && llmReply) {
               rd.unclearStreak++;
               if (rd.unclearStreak >= 3) controller.dispatch({ type: 'patient.unclear' }, { ...ref });
@@ -2220,7 +2329,7 @@ export class Sessions {
    * reduced here to counts (words, syllables, fillers, repetitions); only the open answers feed the lexical
    * diversity, whose last words stay in memory and are never stored.
    */
-  private recordSpeech(runtime: Runtime, speech: SpeechSummary | undefined, text: string | null, stamp: Stamp | undefined) {
+  private recordSpeech(runtime: Runtime, speech: SpeechSummary | undefined, text: string | null, stamp: Stamp | undefined, turnId: string) {
     if (!speech) return;
     const e = runtime.evaluation;
     const record = (e.speech ??= { schemaVersion: 1, turns: [], dropped: 0, lexical: { window: MATTR_WINDOW, windows: 0, ttrSum: 0, tokens: 0 } });
@@ -2243,6 +2352,8 @@ export class Sessions {
     };
     if (record.turns.length < SPEECH_TURNS_MAX) record.turns.push(turn);
     else record.dropped++;
+    // How it sounded, before what it said is interpreted: adapted listening may already apply to this very turn.
+    this.noteDifficulty(runtime, turnId, turnMarkers({ acoustic: speech, text: turn.text, shortAnswer: answerLength === 'short' && !turn.memory }));
     if (text !== null && answerLength === 'open' && node?.type === 'question') {
       runtime.lexicon ??= new LexicalWindow(record.lexical.window);
       for (const word of tokens(text)) {
@@ -2421,7 +2532,7 @@ export class Sessions {
       const stamp = runtime.turns.get(event.inputTurnId);
       const closed = this.closeTurn(runtime, event.inputTurnId);
       // Voice that could not be transcribed still tells how the person speaks (and how often it happens).
-      if (closed) this.recordSpeech(runtime, event.speech, null, stamp);
+      if (closed) this.recordSpeech(runtime, event.speech, null, stamp, event.inputTurnId);
       if (!closed || !wasHolder || runtime.holder) return;
       const c = runtime.protocol;
       const st = c.state;
@@ -2472,7 +2583,7 @@ export class Sessions {
       if (event.type === 'patient-transcript') {
         this.closeTurn(runtime, event.inputTurnId);
         runtime.timedOut.delete(event.inputTurnId);
-        this.recordSpeech(runtime, event.speech, event.text.trim() || null, turnStamp);
+        this.recordSpeech(runtime, event.speech, event.text.trim() || null, turnStamp, event.eventId ?? event.inputTurnId);
       }
       if (event.type === 'patient-transcript' && !event.text.trim()) return;
       const patient = event.type === 'patient-transcript';

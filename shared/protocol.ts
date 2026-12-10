@@ -296,6 +296,20 @@ export type InteractionState = {
   /** The adaptation was selected while paused or stopped and applies on the next explicit resume. */
   adaptationPending: boolean;
   changes: Array<{ at: string; enabled: boolean; revision: number; actor: string }>;
+  /** Listening adapted to speech difficulties (absent in executions saved before it existed). */
+  speechTolerance?: SpeechTolerance;
+};
+/**
+ * Listening adapted to a person who speaks with difficulty: approximate answers are accepted, the turn waits longer
+ * and an answer that cannot be understood is asked for once more at most. It changes no score and omits nothing.
+ */
+export type SpeechTolerance = {
+  active: boolean;
+  /** Why it is on: the patient record says so, the voice was heard to need it, or the therapist chose it. */
+  source: 'profile' | 'detected' | 'therapist';
+  /** What was heard (markers of server/speech/difficulty.ts), when detected. */
+  reasons: string[];
+  changes: Array<{ at: string; active: boolean; source: SpeechTolerance['source']; actor: string; reasons: string[] }>;
 };
 export type CompletionResolution = {
   taskId: string;
@@ -364,6 +378,7 @@ export type ProtocolExecution = {
     | 'presentation_interrupted'
     | 'recovery_exhausted'
     | 'unclear_answer'
+    | 'speech_not_understood'
     | 'waiting_response'
     | 'prolonged_wait'
     | null;
@@ -406,6 +421,9 @@ export type ProtocolEvent =
   | { type: 'patient.input_released'; promptId: string; windowMs?: number }
   | { type: 'patient.task_confirmed'; inputTurnId: string }
   | { type: 'settings.communication_changed'; enabled: boolean; actor: string }
+  | { type: 'settings.speech_tolerance'; active: boolean; source: SpeechTolerance['source']; reasons?: string[]; actor: string }
+  /** With adapted listening, an answer still not understood after one more try: the assistant stops asking. */
+  | { type: 'patient.not_understood'; promptId: string }
   | { type: 'patient.answer'; promptId: string; answerCode: string; numericValue?: number; facts?: AnswerFacts; inputTurnId?: string; quiet?: boolean; continuationId?: string }
   | { type: 'continuation.prepared'; continuation: Omit<Continuation, 'state' | 'version' | 'cause'> }
   | { type: 'continuation.settled'; id: string; state: 'delivered' | 'failed' | 'interrupted' | 'dropped'; cause?: string; final?: boolean }
@@ -482,9 +500,11 @@ export const interactionSettingsSchema = z
   .object({
     requestId: z.string().uuid(),
     expectedRevision: z.number().int().min(0),
-    communicationSupportEnabled: z.boolean(),
+    communicationSupportEnabled: z.boolean().optional(),
+    speechToleranceEnabled: z.boolean().optional(),
   })
-  .strict();
+  .strict()
+  .refine((b) => b.communicationSupportEnabled !== undefined || b.speechToleranceEnabled !== undefined, 'Indica qué ajuste cambia.');
 export type InteractionSettings = z.infer<typeof interactionSettingsSchema>;
 export type ProtocolControl = z.infer<typeof protocolControlSchema>;
 
@@ -559,6 +579,8 @@ export type ProtocolResult = {
   outcome: 'completed' | 'partial' | 'cancelled' | 'interrupted';
   generatedAt: string;
   communicationSupport: { enabled: boolean; changes: InteractionState['changes'] };
+  /** Listening adapted to speech difficulties; absent in results saved before it existed. */
+  speechTolerance?: SpeechTolerance;
   tasks: TaskResult[];
   notReached: Array<{ nodeId: string; title: string; phase: number }>;
   pain: PainMeasure[];

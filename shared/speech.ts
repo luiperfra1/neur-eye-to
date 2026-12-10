@@ -34,9 +34,27 @@ export const speechSummary = z
     snrDb: z.number().min(-30).max(160).nullable(),
     /** Mean log-probability of Whisper's kept segments: how sure the recognizer was. */
     asrLogprob: z.number().min(-30).max(1).nullable(),
+    /** Voiced syllable nuclei found in the signal (de Jong & Wempe 2009): a rate that needs no transcript. */
+    nuclei: count.optional(),
+    /** Envelope modulation spectrum (Liss et al. 2010): speech span measured and the share of its energy in the
+     * slow (0.5–3 Hz), syllabic (3–6 Hz) and fast (6–10 Hz) bands. Absent from services that predate it. */
+    emsMs: ms.optional(),
+    emsSlow: z.number().min(0).max(1).nullable().optional(),
+    emsSyllabic: z.number().min(0).max(1).nullable().optional(),
+    emsFast: z.number().min(0).max(1).nullable().optional(),
   })
   .strict();
 export type SpeechSummary = z.infer<typeof speechSummary>;
+
+/** What the live screening heard in how the person speaks (server/speech/difficulty.ts). */
+export type DifficultyMarker = 'slow_modulation' | 'slow_rate' | 'long_pause' | 'low_confidence' | 'unintelligible';
+export const DIFFICULTY_MARKER_LABEL: Record<DifficultyMarker, string> = {
+  slow_modulation: 'ritmo del habla alterado',
+  slow_rate: 'habla muy lenta',
+  long_pause: 'pausas largas al responder',
+  low_confidence: 'voz difícil de reconocer',
+  unintelligible: 'respuestas que no se entienden',
+};
 
 /** Counts taken from the transcript when the turn arrives; the words themselves are never stored here. */
 export type TextMeasures = { words: number; syllables: number; fillers: number; repetitions: number };

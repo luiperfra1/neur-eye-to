@@ -35,6 +35,14 @@ ACTS = (
 # Whether the turn holds an answer to the current question: none, a valid candidate or one in an invalid format.
 CANDIDATES = ("none", "valid", "invalid_format")
 KEYS = {"intent", "answerCode", "numericValue", "needsReview", "act", "candidate", "reply"}
+# People with aphasia or dysarthria answer with misarticulated, swapped or badly built words. That is an answer, never
+# noise; treating it as incoherent made the assistant press them to say it again (real sessions, December 2026).
+SPEECH_DIFFICULTY_RULE = (
+    "Una persona con dificultades de habla o de lenguaje (afasia, disartria) puede responder con palabras mal pronunciadas, "
+    "cambiadas o incompletas y con frases mal construidas («Hola, bem», «ahora estoy hablando que vivo bien», «tre»): "
+    "si lo que dice guarda relación con la pregunta, ES una respuesta; no la marques como incoherente ni pidas que la repita. "
+    'Si en los datos aparece "habla", la persona tiene esas dificultades: sé aún más tolerante. '
+)
 CLASSIFIER_SYSTEM = (
     "Eres un clasificador de respuestas de un protocolo guiado. Recibes la pregunta actual, las opciones "
     "permitidas y lo que dijo la persona. Responde SOLO con un objeto JSON con las claves "
@@ -45,12 +53,13 @@ CLASSIFIER_SYSTEM = (
     '"act" describe lo demás que hace la persona: una pregunta (question, p. ej. «¿para qué quieres saber esto?»), '
     'una aclaración (clarification), un comentario o reflexión conversacional sin dar todavía el valor pedido '
     '(comment, p. ej. «es que ayer me dolía la espalda», «estoy un poco nervioso»), discurso incoherente o mal '
-    'transcrito (incoherent, p. ej. «Dale, dale, pónselo», «¡Suscríbete!», palabras inconexas), un saludo (greeting), '
+    'transcrito (incoherent, p. ej. «Dale, dale, pónselo», «¡Suscríbete!», palabras sin relación con la pregunta), un saludo (greeting), '
     'preguntar quién eres (identity), cortesía (courtesy), pedir repetición (repetition) o tiempo (time), pedir una pista (hint) '
     'o intentar controlar el protocolo (control); none si solo responde. '
     "NO marques un comentario conversacional o una pregunta sobre el motivo de la prueba como invalid_format: usa candidate none y act question/clarification/comment con needsReview false. "
-    "Si lo que dijo parece incoherente, sin sentido o claramente mal transcrito por el micrófono (frases inconexas, alucinaciones tipo «¡Suscríbete!» o palabras sin relación con la actividad), "
+    "Si lo que dijo parece incoherente, sin sentido o claramente mal transcrito por el micrófono (alucinaciones tipo «¡Suscríbete!», charla con otra persona o palabras sin relación con la actividad), "
     'NUNCA lo asignes a una rama genérica («responde cualquier cosa» / «responde normal»): usa intent unclear, answerCode null, act incoherent, candidate none y needsReview true. '
+    + SPEECH_DIFFICULTY_RULE +
     "Si la persona responde y además pregunta o comenta algo relevante, devuelve la respuesta y el acto. "
     "Un turno con dos actos claros NO es ambiguo: es una respuesta (intent answer, candidate valid) más un acto (por ejemplo question o comment), "
     'con needsReview false. Usa unclear y needsReview true solo si de verdad no se sabe qué quiso decir. '
@@ -78,8 +87,9 @@ NATURAL_CLASSIFIER_SYSTEM = (
     "cálida, empática y afirmativa adaptada a lo que dijo (máx. 20 palabras, SIN signos ¿ ni ?, SIN valorar acierto; nunca pongas null aquí). "
     '- En respuestas mínimas cerradas puras («3», «lunes», «sí», «no»), usa reply: null (JSON null, nunca el texto "null"). '
     '2) FUERA DE TEMA / RUIDO: intent="unclear", answerCode=null, act="incoherent", candidate="none", needsReview=true '
-    "SOLO si es claramente ajeno a la pregunta (charla con otra persona o con el ordenador, ruido o palabras inconexas); "
+    "SOLO si es claramente ajeno a la pregunta (charla con otra persona o con el ordenador, ruido o palabras sin ninguna relación con ella); "
     'en "reply" reconduce con calma a la pregunta actual (máx. 40 palabras). '
+    + SPEECH_DIFFICULTY_RULE +
     '3) SALUDO, PREGUNTA O DUDA SIN CONTESTAR AÚN: intent="unclear", answerCode=null, '
     'act="question"|"clarification"|"comment"|"greeting"|"identity"|"courtesy", candidate="none", needsReview=false; '
     'en "reply" respóndele con cercanía (si pregunta tu nombre y no es pregunta de memoria, dile que eres Marta) '

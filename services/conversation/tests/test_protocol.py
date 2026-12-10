@@ -339,3 +339,20 @@ def test_parse_proposal_normalizes_benign_7b_json_quirks_without_weakening_contr
     # Unknown codes with colons are STILL rejected strictly.
     bad = parse_proposal(raw(intent="answer", answerCode="INVENTADO.b01: Dice un día", needsReview=False), set(ALLOWED))
     assert bad["status"] == "technical_error"
+
+
+def test_impaired_but_relevant_speech_is_an_answer_for_the_model_and_tolerance_reaches_it():
+    """Real sessions: «Hola, bem» and «ahora estoy hablando que vivo bien» were taken for noise and asked again."""
+    from protocol_classifier import CLASSIFIER_SYSTEM, NATURAL_CLASSIFIER_SYSTEM, SPEECH_DIFFICULTY_RULE, build_messages
+
+    for prompt in (CLASSIFIER_SYSTEM, NATURAL_CLASSIFIER_SYSTEM):
+        assert SPEECH_DIFFICULTY_RULE in prompt
+        assert "palabras inconexas" not in prompt
+    messages = build_messages(
+        "¿Cómo se encuentra hoy?",
+        {"F0.1.saludo.b01": "Responde"},
+        "Hola, bem.",
+        {"habla": "La persona tiene dificultades para hablar."},
+        natural=True,
+    )
+    assert any("habla: La persona tiene dificultades para hablar." in m["content"] for m in messages)

@@ -1,5 +1,5 @@
 import { SPEECH_TREND, speechChange, speechValue, type ClinicalFindings, type Coverage, type SectionId, type SessionSnapshot, type SpeechFindings, type SpeechIndicator, type SpeechProfile } from '../../shared/clinical';
-import { marks, monthsBetween, num, outcomeText } from './findings';
+import { marks, monthsBetween, num, outcomeText, toleranceWhy } from './findings';
 import { duration } from './speech';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -102,6 +102,7 @@ export function templateSections(f: ClinicalFindings): Record<SectionId, string>
           .join(', ') || 'ninguna confirmada'})${c.motorNotCompleted ? `; ${plural(c.motorNotCompleted, 'quedó', 'quedaron')} sin completar` : ''}.`
       : '',
     c.communicationSupport ? 'Se utilizó la adaptación de comunicación.' : '',
+    c.speechTolerance ? `Se usó la escucha adaptada al habla (${toleranceWhy(c.speechTolerance)}).` : '',
     c.withdrawn ? 'La persona pidió retirarse en algún momento.' : '',
   ]
     .filter(Boolean)
@@ -168,6 +169,7 @@ export function factsForModel(f: ClinicalFindings): Record<string, unknown> {
       conversacion: c.conversation === 'voice' ? 'por voz con el asistente' : 'simulada, sin voz',
       tareas_fisicas_por: c.vision === 'mqtt' ? 'visión automática' : 'registro manual',
       adaptacion_comunicacion: c.communicationSupport,
+      escucha_adaptada: c.speechTolerance ? toleranceWhy(c.speechTolerance) : null,
       reconstruida: c.reconstructed,
     },
     dominios: f.domains.map((d) => ({

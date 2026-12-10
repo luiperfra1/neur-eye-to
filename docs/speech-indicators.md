@@ -33,6 +33,8 @@ Node: sessions.recordSpeech ◀────────────────�
    - Tono (F0) con YIN (de Cheveigné y Kawahara, 2002) entre 60 y 400 Hz, en semitonos respecto a 100 Hz. Se eliminan los saltos de octava y los tramos sonoros aislados.
    - Relación armónicos-ruido (HNR) por autocorrelación normalizada (Boersma, 1993).
    - Variación de la intensidad, en dB.
+   - Núcleos silábicos: máximos locales del nivel en tramos sonoros, dentro de 25 dB del máximo y separados por una caída de al menos 2 dB (método de de Jong y Wempe, 2009). Dan una velocidad de articulación que no depende de lo que Whisper haya entendido.
+   - Espectro de modulación de la envolvente (EMS; Liss *et al.*, 2010): la envolvente de amplitud del tramo hablado (1 s o más), sin su media y con ventana de Hann, pasa por una FFT. Se guarda qué parte de la energía de modulación cae en 0,5–3 Hz (lenta), 3–6 Hz (silábica) y 6–10 Hz (rápida). El habla sana se organiza en sílabas de unos 4–5 por segundo; la disartria la ralentiza y la desordena, y la energía se va a la banda lenta.
    - SNR del segmento.
    - Confianza media de Whisper (log-probabilidad).
    - Tiempo desde que termina de sonar la pregunta hasta que la persona empieza a hablar, o si empezó antes de que terminara.
@@ -94,6 +96,52 @@ Las variaciones de tono e intensidad se calculan **dentro de cada turno** y se c
 
 «Habla y expresión» no la redacta el modelo. El modelo recibe los hechos de habla y puede mencionarlos en una frase de la síntesis. La comprobación `rejectReason` rechaza un texto que interprete los hallazgos como una condición («compatible con depresión», «sugiere disartria», «indica afasia»…). En ese caso se usa la plantilla y el informe lo indica.
 
+## Detección en directo: escucha adaptada al habla
+
+Los indicadores anteriores solo se usan en el informe, al terminar. Esta parte usa algunas de las mismas medidas **durante la sesión**, para que el asistente no fuerce a hablar a quien tiene dificultades para hacerlo.
+
+**Por qué.** En grabaciones reales de conversaciones con personas con alteraciones de la comunicación (no incluidas en el repositorio) el asistente repetía preguntas que sí se habían respondido. «Hola, bem» (por «bien»), una parafasia o un «tre» mal reconocido se trataban como respuestas incoherentes o poco claras. La persona tenía que repetir, y no podía hacerlo mejor.
+
+**Marcas por turno** (`server/speech/difficulty.ts`). Se calculan sobre cada turno con voz. Los tres primeros miden **cómo suena la voz**; los dos últimos, cómo le fue al reconocedor, y solo apoyan a los anteriores.
+
+| Marca | Se activa si | Etiqueta para la terapeuta |
+| --- | --- | --- |
+| `slow_modulation` | 1 s o más de habla y 82 % o más de la energía de modulación por debajo de 3 Hz | ritmo del habla alterado |
+| `slow_rate` | con 3 sílabas o más en el texto: menos de 2,5 síl/s articulando; con 1–2 sílabas: 700 ms o más por sílaba; sin texto: menos de 3,2 núcleos/s (4 núcleos y 1,2 s como mínimo) | habla muy lenta |
+| `long_pause` | pausa interna de 1,5 s o más en una respuesta corta que no es de memoria | pausas largas al responder |
+| `low_confidence` | hay texto y la log-probabilidad media de Whisper es −1 o menor | voz difícil de reconocer |
+| `unintelligible` | 300 ms o más de voz sin texto útil, o una respuesta que no se ha podido entender | respuestas que no se entienden |
+
+**Cuándo se activa.** Cada turno aporta como mucho 2 puntos. La escucha adaptada se activa sola con 2 puntos, siempre que al menos una marca sea de la voz (`slow_modulation`, `slow_rate` o `long_pause`): un ruido o una respuesta fuera de tema no bastan. Se activa una sola vez y nunca si la terapeuta ya ha tocado la casilla. Se registra la auditoría `protocol.speech_tolerance.detected.<marcas>`. Si la ficha del paciente tiene la dificultad «comunicación», la sesión empieza ya con la escucha adaptada.
+
+**Qué cambia.**
+
+- Toda pregunta espera como una abierta: más silencio antes de dar la respuesta por terminada.
+- Las respuestas a preguntas abiertas se aceptan sin juzgar su coherencia: no se envían al modelo para decidir si son incoherentes.
+- En las preguntas cerradas, una palabra que suena como una sola de las opciones se toma por ella («tre» → 3, «lune» → lunes). Se usa una clave fonética del español (`server/speech/sound-alike.ts`) y solo si la coincidencia es única.
+- El modelo, cuando se le consulta, recibe el hecho `habla` y la regla de aceptar intentos con errores de articulación o parafasias si se relacionan con la pregunta.
+- Si aun así no se entiende la respuesta, se pide **una sola vez más**, con calma: «No se preocupe, tómese su tiempo. Con una palabra basta.», y la pregunta. La segunda vez el asistente no insiste: avisa a la terapeuta (`speech_not_understood`), que decide entre «Repetir instrucción» y «Siguiente tarea».
+- El panel explica por qué se activó y propone «Problemas de comunicación» si la persona no puede responder de palabra.
+
+**Qué no cambia.** No cambia la puntuación, no omite preguntas y no es un diagnóstico. La terapeuta puede desactivarla o activarla en el panel («Escucha adaptada al habla»); entonces lo que se oiga después no la vuelve a cambiar. El informe dice en sus limitaciones que se usó y por qué, porque se aceptaron respuestas aproximadas.
+
+**Valores medidos** (grabaciones de teléfono, sin calibrar):
+
+| Medida | Persona con disartria | Voz sintética del asistente | Persona con afasia fluente |
+| --- | --- | --- | --- |
+| Energía de modulación < 3 Hz | 0,87–0,91 | 0,51–0,78 | 0,48–0,69 |
+| Núcleos por segundo | 2,1–3,0 | 3,7–5,4 | 4,6–5,2 |
+| Sílabas por segundo (texto) | 0,75–1,7 | 3,6–6,8 | 5,2–8,8 |
+
+La HNR, la prominencia del pico cepstral (CPPS; Jannetts y Lowit, 2014) y la variación del tono no separaron los grupos en estas grabaciones, y no se usan.
+
+**Límites.**
+
+- **Umbrales provisionales.** Salen de pocas grabaciones de una sola sesión y de la voz sintética. Están puestos lejos del habla sana, de modo que una persona sin dificultades no active la escucha, pero una disartria leve o una afasia sin enlentecimiento pueden no activarla. Hay que validarlos con más grabaciones de la URJC.
+- **Afasia fluente.** No se detecta por la voz, que suena normal. Para ella cuentan la ficha del paciente y la casilla de la terapeuta.
+- **Por qué estas medidas.** El EMS y la velocidad son las medidas automáticas que mejor predicen cuánto cuesta entender a una persona con disartria (Fletcher *et al.*, 2017), también en español (Moya-Galé *et al.*, 2023). Se calculan sobre respuestas cortas y espontáneas, sin tareas especiales. Otras medidas clásicas, como la centralización de formantes (Sapir *et al.*, 2010) o las baterías de Rusz *et al.* (2011), piden vocales sostenidas, diadococinesias o lectura, que esta actividad no incluye.
+- **Clasificadores espectrales.** Los estudios con MFCC o energía en bandas de Bark en las transiciones sonoro/sordo (Orozco-Arroyave *et al.*, 2016; Vásquez-Correa *et al.*, 2019) discriminan mejor, pero necesitan datos en español etiquetados por logopedas para entrenarse. La gravedad de la disartria entre hablantes distintos sigue siendo difícil de clasificar (Joshy y Rajan, 2022, en torno a un 49 % de acierto), y los modelos se degradan al cambiar de idioma o de enfermedad (Rios-Urrego *et al.*, 2024).
+
 ## Calidad de la muestra
 
 Los umbrales están en `config/clinical/speech-indicators.v1.json → quality`:
@@ -131,10 +179,11 @@ Los umbrales están en `config/clinical/speech-indicators.v1.json → quality`:
 | Acústica | `services/conversation/speech_features.py`, `stt_factory.py` (`SpeechMeasuring`) |
 | Texto | `server/speech/text.ts` |
 | Registro por turno | `server/sessions.ts` (`recordSpeech`) → `evaluation.speech` |
+| Detección en directo y escucha adaptada | `server/speech/difficulty.ts`, `server/speech/sound-alike.ts`, `server/sessions.ts` (`noteDifficulty`, `notUnderstood`) |
 | Cálculo, tendencias, recomendaciones | `server/clinical/speech.ts` |
 | Texto del informe | `server/clinical/narrative.ts` (`speechText`) |
 | Tablas | `src/components/ClinicalReportView.tsx` (`SpeechData`) |
-| Pruebas | `services/conversation/tests/test_speech_features.py`, `tests/speech.test.ts` |
+| Pruebas | `services/conversation/tests/test_speech_features.py`, `tests/speech.test.ts`, `tests/speech-difficulty.test.ts`, `tests/speech-tolerance.test.ts` |
 
 En modo `mock`, sin servicio de voz, no hay medidas de habla: el informe dice «No hay medidas de habla para esta valoración».
 
@@ -159,6 +208,20 @@ Disartria y voz
 - Gutz SE *et al.* J Speech Lang Hear Res. 2022;65(6):2128-2143. [doi:10.1044/2022_JSLHR-21-00589](https://doi.org/10.1044/2022_JSLHR-21-00589)
 - Vinet P *et al.* JMIR Form Res. 2026;10:e85230. [doi:10.2196/85230](https://doi.org/10.2196/85230)
 - Rusz J *et al.* Mov Disord. 2021;36(4):803-814. [doi:10.1002/mds.28465](https://doi.org/10.1002/mds.28465)
+
+Detección de disartria por la señal (escucha adaptada)
+- Liss JM, LeGendre S, Lotto AJ. Discriminating dysarthria type from envelope modulation spectra. J Speech Lang Hear Res. 2010;53(5):1246-55. [doi:10.1044/1092-4388(2010/09-0121)](https://doi.org/10.1044/1092-4388(2010/09-0121))
+- Moya-Galé G *et al.* Acoustic predictors of ease of understanding in Spanish speakers with dysarthria associated with Parkinson's disease. J Speech Lang Hear Res. 2023;66(8S):2999-3012. [doi:10.1044/2022_JSLHR-22-00284](https://doi.org/10.1044/2022_JSLHR-22-00284)
+- Fletcher AR *et al.* Predicting intelligibility gains in dysarthria through automated speech feature analysis. J Speech Lang Hear Res. 2017;60(11):3058-3068. [doi:10.1044/2017_JSLHR-S-16-0453](https://doi.org/10.1044/2017_JSLHR-S-16-0453)
+- Illner V *et al.* Toward automated articulation rate analysis via connected speech in dysarthrias. J Speech Lang Hear Res. 2022. [doi:10.1044/2021_JSLHR-21-00549](https://doi.org/10.1044/2021_JSLHR-21-00549)
+- de Jong NH, Wempe T. Praat script to detect syllable nuclei and measure speech rate automatically. Behav Res Methods. 2009;41(2):385-90. [doi:10.3758/BRM.41.2.385](https://doi.org/10.3758/BRM.41.2.385)
+- Orozco-Arroyave JR *et al.* Automatic detection of Parkinson's disease in running speech spoken in three different languages. J Acoust Soc Am. 2016;139(1):481-500. [doi:10.1121/1.4939739](https://doi.org/10.1121/1.4939739)
+- Vásquez-Correa JC *et al.* Multimodal assessment of Parkinson's disease: a deep learning approach. IEEE J Biomed Health Inform. 2019;23(4):1618-1630. [doi:10.1109/JBHI.2018.2866873](https://doi.org/10.1109/JBHI.2018.2866873)
+- Rios-Urrego CD, Rusz J, Orozco-Arroyave JR. NPJ Digit Med. 2024;7(1):37. [doi:10.1038/s41746-024-01027-6](https://doi.org/10.1038/s41746-024-01027-6)
+- Rusz J *et al.* Quantitative acoustic measurements for characterization of speech and voice disorders in early untreated Parkinson's disease. J Acoust Soc Am. 2011;129(1):350-67. [doi:10.1121/1.3514381](https://doi.org/10.1121/1.3514381)
+- Sapir S *et al.* Formant centralization ratio: a proposal for a new acoustic measure of dysarthric speech. J Speech Lang Hear Res. 2010;53(1):114-25. [doi:10.1044/1092-4388(2009/08-0184)](https://doi.org/10.1044/1092-4388(2009/08-0184))
+- Jannetts S, Lowit A. Cepstral analysis of hypokinetic and ataxic voices: correlations with perceptual and other acoustic measures. J Voice. 2014;28(6):673-80. [doi:10.1016/j.jvoice.2014.01.013](https://doi.org/10.1016/j.jvoice.2014.01.013)
+- Joshy AA, Rajan R. Automated dysarthria severity classification: a study on acoustic features and deep learning techniques. IEEE Trans Neural Syst Rehabil Eng. 2022;30:1147-1157. [doi:10.1109/TNSRE.2022.3169814](https://doi.org/10.1109/TNSRE.2022.3169814)
 
 Lenguaje y afasia
 - Covington MA, McFall JD. J Quant Linguist. 2010;17(2):94-100.

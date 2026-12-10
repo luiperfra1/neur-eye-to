@@ -6,7 +6,6 @@ import {
   protocolControlSchema,
   interactionSettingsSchema,
   type Effect,
-  type InteractionProfile,
   type ProtocolEvent,
   type ProtocolExecution,
   type ProtocolPublicState,
@@ -47,7 +46,7 @@ export class ProtocolController {
     readonly loaded: LoadedDefinition,
     private clock: Clock,
     private hooks: ControllerHooks,
-    init: { id: string; referenceDate: string; visionMode?: 'manual' | 'mqtt'; profile?: InteractionProfile; communicationSupport?: boolean },
+    init: Parameters<typeof createExecution>[1],
   ) {
     this.state = createExecution(loaded, init, this.ctx());
   }
@@ -119,13 +118,21 @@ export class ProtocolController {
   }
   setCommunication(raw: unknown, actor: string): ProtocolPublicState {
     const body = interactionSettingsSchema.parse(raw);
-    const hash = createHash('sha256').update(JSON.stringify({ e: body.communicationSupportEnabled })).digest('hex');
+    const hash = createHash('sha256')
+      .update(JSON.stringify({ e: body.communicationSupportEnabled ?? null, t: body.speechToleranceEnabled ?? null }))
+      .digest('hex');
     const seen = this.requests.get(body.requestId);
     if (seen) {
       if (seen.hash !== hash) throw new AppError(409, 'La petición ya se usó con otro contenido.');
       return seen.response;
     }
-    if (this.state.interaction.communicationSupport !== body.communicationSupportEnabled) {
+    const tolerant = this.state.interaction.speechTolerance?.active === true;
+    if (body.speechToleranceEnabled !== undefined && body.speechToleranceEnabled !== tolerant) {
+      const result = this.dispatch({ type: 'settings.speech_tolerance', active: body.speechToleranceEnabled, source: 'therapist', actor });
+      if (result.outcome !== 'applied')
+        throw new AppError(409, 'El ajuste no es válido en este momento.', { protocol: this.view(), reason: result.reason });
+    }
+    if (body.communicationSupportEnabled !== undefined && this.state.interaction.communicationSupport !== body.communicationSupportEnabled) {
       const result = this.dispatch({
         type: 'settings.communication_changed',
         enabled: body.communicationSupportEnabled,

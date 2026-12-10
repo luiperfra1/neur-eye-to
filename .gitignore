@@ -73,3 +73,6 @@ Desktop.ini
 __pycache__/
 .pytest_cache/
 .venv/
+
+# Real patient recordings (health data): never commit
+audios/

@@ -5,6 +5,7 @@ import type { ClinicalFindings, Coverage, SessionSnapshot, VariableChange, Varia
 import type { Evaluation } from '../../shared/domain';
 import { terminal } from '../../shared/domain';
 import type { ProtocolResult } from '../../shared/protocol';
+import { DIFFICULTY_MARKER_LABEL, type DifficultyMarker } from '../../shared/speech';
 import { variableNames } from '../../shared/variables';
 import { loadDefinitionFor, type LoadedDefinition } from '../protocol/definition';
 import { buildSpeechFindings, speechNotes } from './speech';
@@ -198,6 +199,7 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
     conversation: current.conversationMode === 'pipecat' ? 'voice' : 'simulated',
     vision: current.protocolExecution?.visionMode === 'mqtt' ? 'mqtt' : 'manual',
     communicationSupport: result.communicationSupport.enabled || result.communicationSupport.changes.length > 0,
+    speechTolerance: toleranceUsed(result.speechTolerance),
     answered: tasks.filter((t) => t.status === 'answered').length,
     presentedWithoutAnswer: tasks.filter((t) => t.status === 'presented').length,
     invalidExhausted: tasks.filter((t) => t.status === 'invalid_exhausted').length,
@@ -268,6 +270,10 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
     limitations.push(`${currentFull.simulatedObservations} ${currentFull.simulatedObservations === 1 ? 'observación procede' : 'observaciones proceden'} de simulación manual y no se suman.`);
   const unknown = domains.reduce((n, d) => n + d.unknown, 0);
   if (unknown) limitations.push(`${unknown} ${unknown === 1 ? 'observación quedó' : 'observaciones quedaron'} sin determinar y no se suman: requieren el juicio de la terapeuta.`);
+  if (currentFull.speechTolerance)
+    limitations.push(
+      `Se usó la escucha adaptada al habla (${toleranceWhy(currentFull.speechTolerance)}): se aceptaron respuestas aproximadas o mal pronunciadas y no se insistió más de una vez.`,
+    );
   if (currentFull.omittedByCommunication)
     limitations.push(`Se usó la adaptación de comunicación: ${currentFull.omittedByCommunication} ${currentFull.omittedByCommunication === 1 ? 'pregunta no se evaluó' : 'preguntas no se evaluaron'}.`);
   if (snap.pain.length) limitations.push('El dolor se recoge en una escala de 0 a 5; el BPI-SF usa 0 a 10 y no son intercambiables.');
@@ -297,4 +303,17 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
     limitations,
     speech,
   };
+}
+
+/** The adapted listening as the report needs it: whether it was on at any point, why, and what was heard. */
+function toleranceUsed(t: ProtocolResult['speechTolerance']): ClinicalFindings['current']['speechTolerance'] {
+  const on = t?.changes.find((c) => c.active);
+  if (!t || !on) return null;
+  return { source: on.source, reasons: [...new Set(t.changes.filter((c) => c.active).flatMap((c) => c.reasons))] };
+}
+export function toleranceWhy(t: NonNullable<ClinicalFindings['current']['speechTolerance']>): string {
+  if (t.source === 'profile') return 'por la ficha del paciente';
+  if (t.source === 'therapist') return 'activada por la terapeuta';
+  const heard = t.reasons.map((r) => DIFFICULTY_MARKER_LABEL[r as DifficultyMarker]).filter(Boolean);
+  return heard.length ? `se notó al hablar: ${heard.join(', ')}` : 'se notó al hablar';
 }

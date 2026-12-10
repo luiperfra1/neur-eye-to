@@ -82,6 +82,7 @@ Muestra la fase actual, el estado (*Presentando instrucción*, *Esperando respue
   - **Observaciones sin avanzar:** en pasos con incidencias clínicas específicas (`1.3` cubiertos sin guardar, `5.2` se levanta con las servilletas), aparece el botón **«Solo registrar observación (sin avanzar)»** para anotar el evento sin interrumpir la tarea.
 - **Navegación del protocolo:** **Tarea anterior** *(no deshace cambios físicos en la cocina)*, **Repetir instrucción** y **Siguiente tarea / Registrar y avanzar** *(en preguntas verbales, «Siguiente tarea» omite la pregunta sin inventar respuesta)*.
 - **Problemas de comunicación:** casilla situada debajo de los botones de tarea. Al activarla, omite preguntas verbales no esenciales y da instrucciones físicas sin pedir confirmación oral (*«listo»* / *«ya está»*).
+- **Escucha adaptada al habla:** casilla debajo de la anterior, para personas que hablan con dificultad (disartria, afasia). Acepta respuestas aproximadas o mal pronunciadas (*«tre»* por *tres*), espera más antes de dar la respuesta por terminada y, si no la entiende, la pide **una sola vez más**; la segunda vez avisa a la terapeuta, que decide entre **Repetir instrucción** y **Siguiente tarea**. No cambia la puntuación ni omite preguntas. Se activa **sola** si la ficha del paciente tiene la dificultad *comunicación*, o durante la sesión si la voz suena muy lenta o con el ritmo alterado; el panel dice entonces por qué. La terapeuta puede desactivarla en cualquier momento. Detalles en `docs/speech-indicators.md`.
 - **Indicador de visión:** muestra `Visión: subsistema MQTT activo` (con controles manuales siempre disponibles como supervisión) o `Visión: simulación manual`.
 
 #### C. Pausa, reconexión y cierre
@@ -143,6 +144,7 @@ flowchart TD
 | **Bloque sentado (`F2.1`)** | `F2.1.b02` | **Verbal:** dice que no quiere charlar. | **Salta `F2.2`..`F2.5`** y pasa directo a `F3.1` (*Imán y despedida*). |
 | **Compañía / Ganas (`F2.3.compania`, `F2.5.ganas`)** | `F2.3.compania.b03`, `F2.5.ganas.b03` | **Verbal:** prefiere no hablar de ese tema. | Salta la pregunta emparejada (`F2.3.salir` → va a `F2.4`; `F2.5.esfuerzo` → va a `F3.1`). |
 | **Modo «Problemas de comunicación»** | Adaptación clínica | **Terapeuta** (casilla en el panel). | Omite preguntas verbales no esenciales y los 4 bloques de doble tarea; elimina peticiones orales (*«listo»*) en tareas motoras, dejando el avance en **Visión MQTT** o **Hombre de paja**. |
+| **Modo «Escucha adaptada al habla»** | Adaptación técnica | **Ficha del paciente** (*comunicación*), **detección por la voz** o **Terapeuta** (casilla en el panel). | **No altera el itinerario.** Acepta respuestas aproximadas, espera más y pide una respuesta que no entiende una sola vez más; después avisa a la terapeuta. |
 
 ### 3.3 Doble tarea: sincronización entre carril motor y carril verbal
 
