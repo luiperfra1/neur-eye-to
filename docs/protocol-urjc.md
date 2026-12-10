@@ -13,6 +13,14 @@ Demostración técnica de un recorrido guiado. No es validación clínica ni pro
 - Mientras se clasifica la respuesta, la ventana de silencio queda retenida; una locución interrumpida se retira de pendientes. Una clasificación fallida o ininteligible no reabre repeticiones automáticas: actúa la terapeuta.
 - Tras cerrar la evaluación, el panel muestra el recorrido guardado en solo lectura (si la definición no coincide, solo una nota).
 
+## Documento de la UAH (ADL_v2, definición 1.1.0)
+- Fuente: `ADL_v2.xlsx` de la UAH. `scripts/extract-uah-adl.py` (solo biblioteca estándar) lo convierte en el anexo `config/protocols/sources/uah-adl-v2.json`, y `scripts/apply-uah-adl.mjs` lo incorpora a la definición; es idempotente y `--check` falla si la definición no está al día. Si se regenera con `build-urjc-definition.mjs`, hay que volver a aplicar el anexo.
+- Aporta: el criterio de puntuación de cada marca (`criterion`, el texto rojo «marcar (-1)/(-0,5)»; cada marca resta su peso), el código UAH de cada paso (`code`), los pasos P1–P7 (`step`, `steps`), los nombres de fase, las reglas R1–R5, la población excluida y las dependencias entre pasos (`dependsOn`).
+- Textos adoptados de la UAH: F0.2 (pregunta si ve el imán y anuncia la pregunta final), 3.2 («un plato hondo para cada persona»), 5.2 («desdoble… coloque una en cada sitio») y 7.1 (sin la vuelta de revisión). Así 3.2 y 5.2 ya no presuponen el resultado de 3.1 y 3.2.
+- F0.2: las marcas dependen de la mirada. `b01` (no mira el imán) marca 3; `b07` (mira pero pregunta dónde está o no lo ve) marca 5 y 6 como «sin determinar» hasta que la visión o la terapeuta lo confirmen. Se mantiene `noAutoRepeat`, aunque el documento de la UAH repite la pregunta.
+- Caminos que dependen de pasos anteriores: F2.2 no se pregunta si 1.3 nunca se presentó (por ejemplo, tras fallar 1.2 se salta a F2.1) y el informe lo indica; «Deja cubiertos sin guardar» en 1.3 termina el paso en el siguiente silencio y continúa en 2.1, sin repeticiones; «No encuentra los cubiertos» en 4.1 solo puntúa Memoria si 1.3 se completó.
+- R3 (disartria siempre que la persona hable) no se marca automáticamente: el informe la pide revisar.
+
 ## Pendiente / simplificaciones
 - Migración SQLite específica: hoy `protocolExecution` viaja en el JSON de la evaluación.
 - No validado con voz, modelos ni clínicamente; el camino real de `UserStartedSpeakingFrame` no está probado en un pipeline real.

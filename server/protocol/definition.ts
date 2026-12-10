@@ -43,8 +43,15 @@ function computeStructureHash(def: ProtocolDefinition): string {
         match: b.match ?? null,
         to: b.to,
         jump: b.jump,
-        marks: b.marks.map((m) => ({ variable: m.variable, weight: m.weight, condition: m.condition ?? null })),
+        ...(b.afterSilence ? { afterSilence: b.afterSilence } : {}),
+        marks: b.marks.map((m) => ({
+          variable: m.variable,
+          weight: m.weight,
+          condition: m.condition ?? null,
+          ...(m.requires ? { requires: m.requires } : {}),
+        })),
       })),
+      ...(n.dependsOn?.some((d) => d.onUnmet) ? { requires: n.dependsOn.filter((d) => d.onUnmet) } : {}),
     })),
   };
   return createHash('sha256').update(JSON.stringify(skeleton)).digest('hex');
@@ -120,8 +127,19 @@ export function validateDefinition(def: ProtocolDefinition) {
         if (target && n.lane === 'dialogue' && target.parent !== n.parent) fail(`parent jump in ${b.id}`);
       }
       if (b.silent && b.reply) fail(`silent branch ${b.id} has a reply`);
+      if (b.afterSilence) {
+        if (b.trigger !== 'observation' || b.to !== null || n.type !== 'motor') fail(`afterSilence of ${b.id}`);
+        if (!nodes.has(b.afterSilence.to) || nodes.get(b.afterSilence.to)!.lane !== 'main') fail(`afterSilence target of ${b.id}`);
+      }
+      for (const m of b.marks) if (m.requires && !nodes.has(m.requires.node)) fail(`requirement of a mark in ${b.id}`);
+    }
+    for (const d of n.dependsOn ?? []) {
+      if (!nodes.has(d.node) || d.node === n.id) fail(`dependency ${d.node} of ${n.id}`);
+      if (d.onUnmet && (d.kind !== 'requires' || n.lane !== 'main' || n.next === COMPLETED)) fail(`skip rule of ${n.id}`);
     }
   }
+  for (const st of def.steps ?? []) for (const id of st.nodes) if (!nodes.has(id)) fail(`step ${st.id} names ${id}`);
+  for (const ph of def.phases ?? []) if (!def.nodes.some((n) => n.phase === ph.id)) fail(`phase ${ph.code} has no step`);
   // Every node must be reachable from the start; dual children enter through their parent.
   const seen = new Set<string>();
   const visit = (id: string) => {

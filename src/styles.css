@@ -4488,7 +4488,21 @@ tbody tr:hover {
 .report-table th, .report-table td, .report-summary *, .variable * { overflow-wrap: break-word; }
 .report-table tbody th { text-transform: none; letter-spacing: 0; font-size: 0.88rem; background: none; }
 .report-table thead th { text-transform: none; letter-spacing: 0.02em; }
+.report-table .step-row th { padding: 7px 14px; font-size: 0.78rem; font-weight: 600; color: #05595e; background: #f3fafa; }
+.task-code { display: block; margin-top: 2px; font-size: 0.72rem; font-weight: 400; color: #6a7c8c; font-variant-numeric: tabular-nums; }
+.task-dependency { font-size: 0.8rem; color: #3d5466; border-left: 2px solid #b9dcdd; padding-left: 8px; }
+.evidence-criterion { font-size: 0.82rem; color: #5a4210; }
+.variables-scale { font-size: 0.78rem; }
+.protocol-rules > summary { list-style: none; cursor: pointer; }
+.protocol-rules > summary::-webkit-details-marker { display: none; }
+.protocol-rules > summary h3::before { content: '▸'; display: inline-block; width: 1.1em; color: var(--teal); transition: transform 0.15s; }
+.protocol-rules[open] > summary h3::before { transform: rotate(90deg); }
+.protocol-rules dl { margin: 0; display: grid; gap: 8px; font-size: 0.84rem; }
+.protocol-rules dl > div { display: grid; grid-template-columns: 2.2em 1fr; gap: 8px; }
+.protocol-rules dt { font-weight: 700; color: var(--navy); }
+.protocol-rules dd { margin: 0; }
 @media (max-width: 640px) {
+  .report-table tr.step-row { padding: 8px 16px; background: #f3fafa; }
   .report-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .report-summary strong { font-size: 1.2rem; }
   .report-table thead { display: none; }

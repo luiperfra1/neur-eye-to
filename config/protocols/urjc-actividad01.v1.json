@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "protocolId": "urjc-actividad01",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "title": "Protocolo URJC · Poner la mesa",
   "assistantName": "Marta",
   "repeatLead": "Claro, se lo repito.",
@@ -21,7 +21,7 @@
       "id": 1,
       "name": "Memoria",
       "instrument": "RBMT",
-      "steps": "F0.3 · 1.3 · 3.1 · 4.1 · 5.1 · 6.3 · 7.1 · F2.2 · F3.1  + todos (R5)"
+      "steps": "F0.3 · 1.3 · 3.1 · 4.1 · 5.1 · 6.3 · 7.1 · F2.2 · F3.1 + todos (R5)"
     },
     {
       "id": 2,
@@ -33,7 +33,7 @@
       "id": 3,
       "name": "Atención / funciones ejecutivas / velocidad de procesamiento",
       "instrument": "TMT A-B",
-      "steps": "F0.2 · 1.3 · 2.2  + todos (R2, R5)"
+      "steps": "F0.2 · 1.3 · 2.2 + todos (R2, R5)"
     },
     {
       "id": 4,
@@ -99,7 +99,7 @@
       "id": 14,
       "name": "Afasia motora (lenguaje ininteligible)",
       "instrument": "QAB",
-      "steps": "2.2 · 4.2  + todos (R2)"
+      "steps": "2.2 · 4.2 + todos (R2)"
     },
     {
       "id": 15,
@@ -374,7 +374,8 @@
           "HAR(sitting)",
           "POSE(initial_chair)"
         ]
-      }
+      },
+      "code": "F0.1.L1"
     },
     {
       "id": "F0.1.dolor",
@@ -547,7 +548,8 @@
           "HAR(sitting)",
           "POSE(initial_chair)"
         ]
-      }
+      },
+      "code": "F0.1.L2"
     },
     {
       "id": "F0.2",
@@ -556,9 +558,9 @@
       "lane": "main",
       "type": "question",
       "parent": null,
-      "utterance": "Antes de empezar, una cosa importante: hay un imán pegado en la puerta de la nevera. Cuando haya terminado la actividad, necesitaré que haga algo con él; no hace falta que sea ahora, solo que no se le olvide. ¿Lo ve desde ahí?",
-      "repetition1": "¿Consigue ver el imán?",
-      "repetition2": "¿Consigue verlo?",
+      "utterance": "Antes de empezar, una cosa importante: ¿ve el imán que está pegado en la puerta de la nevera? Fíjese bien, porque al final de la actividad le preguntaré sobre él.",
+      "repetition1": "Si no le importa, le repito la pregunta: ¿ve el imán que está pegado en la puerta de la nevera?",
+      "repetition2": "Mire la puerta de la nevera, por favor. ¿Ve el imán?",
       "next": "F0.3.dia",
       "branches": [
         {
@@ -566,7 +568,7 @@
           "trigger": "observation",
           "evidence": "vision",
           "match": null,
-          "description": "No dirige la mirada hacia la nevera",
+          "description": "No dirige la mirada hacia el imán",
           "reply": "",
           "silent": false,
           "placeholder": false,
@@ -577,20 +579,9 @@
             {
               "variable": 3,
               "weight": 1,
-              "text": "Atención (No dirige la mirada a la nevera)",
-              "condition": null
-            },
-            {
-              "variable": 5,
-              "weight": 1,
-              "text": "Hemianopsia",
-              "condition": null
-            },
-            {
-              "variable": 6,
-              "weight": 1,
-              "text": "Heminegligencia (mira hacia la nevera pero no localiza el Imán)",
-              "condition": null
+              "text": "Atención (no dirige la mirada hacia el imán)",
+              "condition": null,
+              "criterion": "si no dirige la mirada hacia el imán"
             }
           ],
           "observationsSource": "3 · Atención (No dirige la mirada a la nevera)\n5 · Hemianopsia   |   6 · Heminegligencia  (mira hacia la nevera pero no localiza el Imán) ",
@@ -607,8 +598,8 @@
           "trigger": "answer",
           "evidence": "verbal",
           "match": "any",
-          "description": "Confirma, niega o responde sobre el imán (sin repetir la instrucción)",
-          "reply": "De acuerdo, continuamos.",
+          "description": "Responde cualquier cosa (sí, no, pregunta, duda…)",
+          "reply": "Tan solo fíjese bien en ese imán, le preguntaré sobre él al final. Continuamos.",
           "silent": false,
           "placeholder": false,
           "to": "F0.3.dia",
@@ -622,6 +613,42 @@
             "document": "sources/urjc-actividad01.docx",
             "tableIndex0": 10,
             "dataRowIndex1": 2
+          }
+        },
+        {
+          "id": "F0.2.b07",
+          "trigger": "answer",
+          "evidence": "either",
+          "match": null,
+          "description": "Mira hacia el imán pero pregunta dónde está o dice que no lo ve",
+          "reply": "Tan solo fíjese bien en ese imán, le preguntaré sobre él al final. Continuamos.",
+          "silent": false,
+          "placeholder": false,
+          "to": "F0.3.dia",
+          "jump": false,
+          "rule": null,
+          "marks": [
+            {
+              "variable": 5,
+              "weight": 1,
+              "text": "Hemianopsia (mira hacia el imán pero no lo ve)",
+              "condition": "Si dirige la mirada hacia el imán",
+              "criterion": "si dirige la mirada hacia el imán F02 pero pregunta donde está o indica que no lo ve (Información de movimiento + asistente conversacional)"
+            },
+            {
+              "variable": 6,
+              "weight": 1,
+              "text": "Heminegligencia (mira hacia la nevera pero no localiza el imán)",
+              "condition": "Si dirige la mirada hacia el imán"
+            }
+          ],
+          "observationsSource": "",
+          "conditionSource": "Responde cualquier cosa (sí, no, pregunta, duda…)",
+          "nextSource": "→ F0.3",
+          "sourceRef": {
+            "document": "ADL_v2.xlsx",
+            "tableIndex0": 0,
+            "dataRowIndex1": 32
           }
         },
         {
@@ -659,7 +686,7 @@
           "evidence": "verbal",
           "match": null,
           "description": "No responde en 10 s (1.ª vez)",
-          "reply": "¿Consigue ver el imán?",
+          "reply": "Si no le importa, le repito la pregunta: ¿ve el imán que está pegado en la puerta de la nevera?",
           "silent": false,
           "placeholder": false,
           "to": null,
@@ -681,7 +708,7 @@
           "evidence": "verbal",
           "match": null,
           "description": "Sigue sin responder (2.ª vez)",
-          "reply": "¿Consigue verlo?",
+          "reply": "Mire la puerta de la nevera, por favor. ¿Ve el imán?",
           "silent": false,
           "placeholder": false,
           "to": null,
@@ -716,7 +743,7 @@
           "evidence": "verbal",
           "match": null,
           "description": "Sigue sin responder tras la 2.ª repetición",
-          "reply": "No se preocupe, continuamos.",
+          "reply": "No se preocupe. Tan solo recuerde que le preguntaré sobre ese imán al final. Continuamos.",
           "silent": false,
           "placeholder": false,
           "to": "F0.3.dia",
@@ -752,7 +779,8 @@
           "GE(fridge)"
         ]
       },
-      "noAutoRepeat": true
+      "noAutoRepeat": true,
+      "code": "F0.2"
     },
     {
       "id": "F0.3.dia",
@@ -977,7 +1005,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F0.3.L1"
     },
     {
       "id": "F0.3.manana",
@@ -1166,7 +1195,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F0.3.L2"
     },
     {
       "id": "F0.4.sopa",
@@ -1334,7 +1364,8 @@
               "variable": 2,
               "weight": 1,
               "text": "Apraxia (No hace el gesto de tomar sopa con cuchara)",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no hace el gesto de tomar sopa con cuchara F04"
             }
           ],
           "observationsSource": "2 · Apraxia (No hace el gesto de tomar sopa con cuchara)",
@@ -1363,7 +1394,8 @@
           "POSE"
         ],
         "rescueMs": 20000
-      }
+      },
+      "code": "F0.4.L1"
     },
     {
       "id": "F0.4.pan",
@@ -1543,7 +1575,8 @@
               "variable": 2,
               "weight": 1,
               "text": "Apraxia (No hace el gesto de cortar pan con cuchillo)",
-              "condition": null
+              "condition": null,
+              "criterion": "Si No hace el gesto de cortar pan con cuchillo F04"
             }
           ],
           "observationsSource": "2 · Apraxia (No hace el gesto de cortar pan con cuchillo)",
@@ -1572,7 +1605,8 @@
           "POSE"
         ],
         "rescueMs": 20000
-      }
+      },
+      "code": "F0.4.L2"
     },
     {
       "id": "F0.4.explicacion",
@@ -1754,7 +1788,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F0.4.L3"
     },
     {
       "id": "1.1",
@@ -1785,49 +1820,57 @@
               "variable": 7,
               "weight": 1,
               "text": "Marcha (Se levanta y no llega a las sillas, o tarda más de la norma en llegar (trayecto T1)",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Se levanta y no llega a las sillas, o tarda más de la norma en llegar (trayecto T1)"
             },
             {
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Estando de pie y parado, delante de las sillas la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Estando de pie y parado, delante de las sillas la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Se apoya durante la acción",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o apoya durante la acción"
             },
             {
               "variable": 9,
               "weight": 1,
               "text": "Control motor grueso Si al coger las sillas Cambia las manos de posición más de dos veces al coger las sillas",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Cambia las manos de posición más de dos veces al coger las sillas"
             },
             {
               "variable": 11,
               "weight": 1,
               "text": "Hemiplejia/hemiparesia Coge y sube las sillas con un solo brazo",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Coge y sube las sillas con un solo brazo"
             },
             {
               "variable": 12,
               "weight": 1,
               "text": "Pérdida de fuerza Sube una sola silla",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Sube una sola silla"
             },
             {
               "variable": 9,
               "weight": 1,
               "text": "Control motor grueso",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o se le cae una silla"
             },
             {
               "variable": 12,
               "weight": 1,
               "text": "Pérdida de fuerza Se le cae una silla",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o se le cae una silla"
             }
           ],
           "observationsSource": "7 · Marcha (Se levanta y no llega a las sillas, o tarda más de la norma en llegar (trayecto T1) \n8 · Equilibrio estático Estando de pie y parado, delante de las sillas  la línea de gravedad sale de la base de sustentación\n8 · Equilibrio estático Se apoya durante la acción\n9 · Control motor grueso Si al coger las sillas Cambia las manos de posición más de dos veces al coger las sillas\n11 · Hemiplejia/hemiparesia Coge y sube las sillas con un solo brazo\n12 · Pérdida de fuerza Sube una sola silla\n9 · Control motor grueso   |   12 · Pérdida de fuerza Se le cae una silla ",
@@ -2059,7 +2102,9 @@
           "OD"
         ],
         "rescueMs": 30000
-      }
+      },
+      "code": "F1.1.1",
+      "step": "P1"
     },
     {
       "id": "1.2",
@@ -2090,43 +2135,50 @@
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Estando de pie y parado delante de las sillas, la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Estando de pie y parado delante de las sillas, la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Se apoya durante la acción",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Se apoya durante la acción"
             },
             {
               "variable": 9,
               "weight": 1,
               "text": "Control motor grueso Si al coger las sillas cambia las manos de posición mas de dos veces",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Si al coger las sillas cambia las manos de posición más de dos veces"
             },
             {
               "variable": 11,
               "weight": 1,
               "text": "Hemiplejia/hemiparesia Coge y baja las sillas con un solo brazo",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Coge y baja las sillas con un solo brazo"
             },
             {
               "variable": 12,
               "weight": 1,
               "text": "Pérdida de fuerza Baja una sola silla",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Baja una sola silla"
             },
             {
               "variable": 9,
               "weight": 1,
               "text": "Control motor grueso",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o se le cae una silla"
             },
             {
               "variable": 12,
               "weight": 1,
               "text": "Pérdida de fuerza Si le cae una silla",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o se le cae una silla"
             }
           ],
           "observationsSource": "8 · Equilibrio estático Estando de pie y parado delante de las sillas, la línea de gravedad sale de la base de sustentación\n8 · Equilibrio estático Se apoya durante la acción\n9 · Control motor grueso Si al coger las sillas cambia las manos de posición mas de dos veces\n11 · Hemiplejia/hemiparesia Coge y baja las sillas con un solo brazo\n12 · Pérdida de fuerza Baja una sola silla\n9 · Control motor grueso   |   12 · Pérdida de fuerza Si le cae una silla",
@@ -2352,7 +2404,9 @@
           "OD"
         ],
         "rescueMs": 30000
-      }
+      },
+      "code": "F1.1.2",
+      "step": "P1"
     },
     {
       "id": "1.3",
@@ -2383,25 +2437,29 @@
               "variable": 7,
               "weight": 1,
               "text": "Marcha No llega a la encimera o tarda más de la norma en llegar (trayecto T2)",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o No llega a la encimera o tarda más de la norma en llegar (trayecto T2)"
             },
             {
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático De pie y parado delante del cajón número 3, la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o De pie y parado delante del cajón número 3, la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Se apoya durante la acción",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Se apoya durante la acción"
             },
             {
               "variable": 10,
               "weight": 1,
               "text": "Control motor fino En ningún momento coge los cubiertos individualmente",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o en ningún momento coge los cubiertos individualmente"
             }
           ],
           "observationsSource": "7 · Marcha  No llega a la encimera o tarda más de la norma en llegar (trayecto T2)\n8 · Equilibrio estático De pie y parado delante del cajón número 3, la línea de gravedad sale de la base de sustentación\n8 · Equilibrio estático Se apoya durante la acción\n10 · Control motor fino En ningún momento coge los cubiertos individualmente",
@@ -2459,7 +2517,8 @@
               "variable": 5,
               "weight": 1,
               "text": "Hemianopsia",
-              "condition": "Fallo y marcar"
+              "condition": "Fallo y marcar",
+              "criterion": "deja cubiertos sin guardar"
             },
             {
               "variable": 6,
@@ -2475,6 +2534,10 @@
             "document": "sources/urjc-actividad01.docx",
             "tableIndex0": 27,
             "dataRowIndex1": 3
+          },
+          "afterSilence": {
+            "to": "2.1",
+            "jump": false
           }
         },
         {
@@ -2600,7 +2663,9 @@
           "HOI"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.1.3",
+      "step": "P1"
     },
     {
       "id": "2.1",
@@ -2637,31 +2702,36 @@
               "variable": 8,
               "weight": 0.5,
               "text": "Equilibrio estático al agacharse a coger el mentel",
-              "condition": null
+              "condition": null,
+              "criterion": "al agacharse a coger el mantel"
             },
             {
               "variable": 8,
               "weight": 0.5,
               "text": "Equilibrio estático Se apoya al agacharse o al colocar el mantel en la mesa",
-              "condition": null
+              "condition": null,
+              "criterion": "Se apoya al agacharse o al colocar el mantel en la mesa"
             },
             {
               "variable": 9,
               "weight": 0.5,
               "text": "Control motor grueso",
-              "condition": null
+              "condition": null,
+              "criterion": "No coge el mantel o se le cae"
             },
             {
               "variable": 10,
               "weight": 0.5,
               "text": "Control motor fino",
-              "condition": null
+              "condition": null,
+              "criterion": "No coge el mantel o se le cae"
             },
             {
               "variable": 6,
               "weight": 0.5,
               "text": "Heminegligencia Extendido, pero deja una parte grande sin tapar (p. ej. una mitad)",
-              "condition": null
+              "condition": null,
+              "criterion": "Extendido, pero deja una parte grande sin tapar (p. ej. una mitad)"
             }
           ],
           "observationsSource": "7* · Marcha No llega a la mesa o tarda más de la norma en llegar (trayecto T3)\n8* · Equilibrio estático al agacharse a coger el mentel \n8* · Equilibrio estático Se apoya al agacharse o al colocar el mantel en la mesa\n9* · Control motor grueso   |   10* · Control motor fino\n6* · Heminegligencia Extendido, pero deja una parte grande sin tapar (p. ej. una mitad)",
@@ -2890,7 +2960,9 @@
           "HOI"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.2.1",
+      "step": "P2"
     },
     {
       "id": "2.2.q1",
@@ -3013,7 +3085,9 @@
         "pdfPages": [
           8
         ]
-      }
+      },
+      "code": "F1.2.2.L1",
+      "step": "P2"
     },
     {
       "id": "2.2.q2",
@@ -3186,7 +3260,9 @@
         "pdfPages": [
           8
         ]
-      }
+      },
+      "code": "F1.2.2.L2",
+      "step": "P2"
     },
     {
       "id": "2.2.q3",
@@ -3361,7 +3437,9 @@
         "pdfPages": [
           8
         ]
-      }
+      },
+      "code": "F1.2.2.L3",
+      "step": "P2"
     },
     {
       "id": "2.2.q4",
@@ -3536,7 +3614,9 @@
         "pdfPages": [
           8
         ]
-      }
+      },
+      "code": "F1.2.2.L4",
+      "step": "P2"
     },
     {
       "id": "2.2.q5",
@@ -3715,7 +3795,9 @@
         "pdfPages": [
           9
         ]
-      }
+      },
+      "code": "F1.2.2.L5",
+      "step": "P2"
     },
     {
       "id": "2.2.q6",
@@ -3888,7 +3970,9 @@
         "pdfPages": [
           9
         ]
-      }
+      },
+      "code": "F1.2.2.L6",
+      "step": "P2"
     },
     {
       "id": "2.2.q7",
@@ -4052,7 +4136,9 @@
         "pdfPages": [
           9
         ]
-      }
+      },
+      "code": "F1.2.2.L7",
+      "step": "P2"
     },
     {
       "id": "3.1",
@@ -4083,7 +4169,8 @@
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Al estar enfrente del armario 2 y coger o colocar, la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Al estar enfrente del armario 2 y coger o colocar, la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
@@ -4095,19 +4182,22 @@
               "variable": 6,
               "weight": 1,
               "text": "Heminegligencia Coloca platos solo en un lado de la mesa",
-              "condition": null
+              "condition": null,
+              "criterion": "Coloca platos solo en un lado de la mesa"
             },
             {
               "variable": 9,
               "weight": 1,
               "text": "Control motor grueso Se le cae algún plato",
-              "condition": null
+              "condition": null,
+              "criterion": "No lo hace o No coloca todos los platos o se le caen"
             },
             {
               "variable": 11,
               "weight": 1,
               "text": "Hemiplejia/hemiparesia Transporta los platos con una sola mano",
-              "condition": null
+              "condition": null,
+              "criterion": "Transporta los platos con una sola mano"
             }
           ],
           "observationsSource": "8 · Equilibrio estático Al estar enfrente del armario 2 y coger o colocar, la línea de gravedad sale de la base de sustentación\n8 · Equilibrio estático\n6 · Heminegligencia Coloca platos solo en un lado de la mesa\n9 · Control motor grueso Se le cae algún plato\n11 · Hemiplejia/hemiparesia Transporta los platos con una sola mano",
@@ -4293,7 +4383,9 @@
           "OD"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.3.1.L1",
+      "step": "P3"
     },
     {
       "id": "3.1.personas",
@@ -4451,7 +4543,17 @@
         "pdfPages": [
           5
         ]
-      }
+      },
+      "code": "F1.3.1.L2",
+      "step": "P3",
+      "dependsOn": [
+        {
+          "node": "F0.4.explicacion",
+          "kind": "recall",
+          "note": "Número de comensales dicho al explicar la actividad",
+          "expected": "cuatro"
+        }
+      ]
     },
     {
       "id": "3.2",
@@ -4460,8 +4562,8 @@
       "lane": "main",
       "type": "motor",
       "parent": null,
-      "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo encima de cada plato llano. Los platos hondos están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
-      "repetition1": "Coloque un plato hondo encima de cada plato llano, están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo para cada persona. Los platos hondos están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "repetition1": "Coloque un plato hondo en cada sitio de la mesa, están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
       "repetition2": "Por favor, ponga ahora un plato hondo para cada persona.",
       "next": "4.1",
       "branches": [
@@ -4482,7 +4584,8 @@
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Al estar enfrente del armario 2 y coger o colocar la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Al estar enfrente del armario 2 y coger o colocar, la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
@@ -4494,19 +4597,22 @@
               "variable": 6,
               "weight": 1,
               "text": "Heminegligencia Coloca platos solo en un lado de la mesa",
-              "condition": null
+              "condition": null,
+              "criterion": "Coloca platos solo en un lado de la mesa"
             },
             {
               "variable": 9,
               "weight": 1,
               "text": "Control motor grueso Se le cae algún plato",
-              "condition": null
+              "condition": null,
+              "criterion": "No coloca todos los platos o se le caen"
             },
             {
               "variable": 11,
               "weight": 1,
               "text": "Hemiplejia/hemiparesia Transporta los platos con una sola mano",
-              "condition": null
+              "condition": null,
+              "criterion": "Transporta los platos con una sola mano"
             }
           ],
           "observationsSource": "8 · Equilibrio estático Al estar enfrente del armario 2 y coger o colocar la línea de gravedad sale de la base de sustentación\n8 · Equilibrio estático Se apoya al coger o colocar los platos en la mesa\n6 · Heminegligencia Coloca platos solo en un lado de la mesa\n9 · Control motor grueso Se le cae algún plato\n11 · Hemiplejia/hemiparesia Transporta los platos con una sola mano",
@@ -4686,7 +4792,16 @@
           "OD"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.3.2",
+      "step": "P3",
+      "dependsOn": [
+        {
+          "node": "3.1",
+          "kind": "context",
+          "note": "Si en 3.1 puso platos hondos en vez de llanos, se salta 3.2"
+        }
+      ]
     },
     {
       "id": "4.1",
@@ -4717,31 +4832,36 @@
               "variable": 8,
               "weight": 0.5,
               "text": "Equilibrio estático Al coger o colocar, la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "No lo hace o Al coger o colocar, la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
               "weight": 0.5,
               "text": "Equilibrio estático Se apoya al coger o colocar los cubiertos en la mesa",
-              "condition": null
+              "condition": null,
+              "criterion": "No lo hace o Se apoya al coger o colocar los cubiertos en la mesa"
             },
             {
               "variable": 6,
               "weight": 0.5,
               "text": "Heminegligencia Coloca cubiertos solo en un lado de la mesa",
-              "condition": null
+              "condition": null,
+              "criterion": "Coloca cubiertos solo en un lado de la mesa"
             },
             {
               "variable": 10,
               "weight": 0.5,
               "text": "Control motor fino Se le cae algún cubierto",
-              "condition": null
+              "condition": null,
+              "criterion": "No lo hace o Se le cae algún cubierto"
             },
             {
               "variable": 11,
               "weight": 0.5,
               "text": "Hemiplejia/hemiparesia Transporta los cubiertos con una sola mano",
-              "condition": null
+              "condition": null,
+              "criterion": "Transporta los cubiertos con una sola mano"
             }
           ],
           "observationsSource": "8* · Equilibrio estático Al coger o colocar, la línea de gravedad sale de la base de sustentación\n8* · Equilibrio estático Se apoya al coger o colocar los cubiertos en la mesa\n6* · Heminegligencia Coloca cubiertos solo en un lado de la mesa\n10* · Control motor fino Se le cae algún cubierto\n11* · Hemiplejia/hemiparesia Transporta los cubiertos con una sola mano",
@@ -4770,7 +4890,11 @@
               "variable": 1,
               "weight": 1,
               "text": "Memoria",
-              "condition": "Si no recuerda dónde los dejó"
+              "condition": "Si no recuerda dónde los dejó",
+              "requires": {
+                "node": "1.3",
+                "outcome": "completed"
+              }
             }
           ],
           "observationsSource": "Si no recuerda dónde los dejó\n1 · Memoria",
@@ -4907,7 +5031,16 @@
           "OD"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.4.1",
+      "step": "P4",
+      "dependsOn": [
+        {
+          "node": "1.3",
+          "kind": "context",
+          "note": "Los cubiertos están donde los dejó en 1.3; «No los encuentra» solo puntúa Memoria si 1.3 se completó"
+        }
+      ]
     },
     {
       "id": "4.2.q1",
@@ -5058,7 +5191,9 @@
         "pdfPages": [
           9
         ]
-      }
+      },
+      "code": "F1.4.2.L1",
+      "step": "P4"
     },
     {
       "id": "4.2.q2",
@@ -5231,7 +5366,9 @@
         "pdfPages": [
           9
         ]
-      }
+      },
+      "code": "F1.4.2.L2",
+      "step": "P4"
     },
     {
       "id": "4.2.q3",
@@ -5404,7 +5541,9 @@
         "pdfPages": [
           10
         ]
-      }
+      },
+      "code": "F1.4.2.L3",
+      "step": "P4"
     },
     {
       "id": "4.2.q4",
@@ -5577,7 +5716,9 @@
         "pdfPages": [
           10
         ]
-      }
+      },
+      "code": "F1.4.2.L4",
+      "step": "P4"
     },
     {
       "id": "5.1",
@@ -5608,25 +5749,29 @@
               "variable": 7,
               "weight": 1,
               "text": "Marcha No llega a la silla o tarda más de la norma en llegar (trayecto T4)",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o No llega a la silla o tarda más de la norma en llegar (trayecto T4)"
             },
             {
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Al agacharse a coger las servilletas, la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Al agacharse a coger las servilletas, la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
               "weight": 1,
               "text": "Equilibrio estático Se apoya durante la acción",
-              "condition": null
+              "condition": null,
+              "criterion": "Si no lo realiza o Se apoya durante la acción"
             },
             {
               "variable": 11,
               "weight": 1,
               "text": "Hemiplejia/hemiparesia Transporta las servilletas con una sola mano",
-              "condition": null
+              "condition": null,
+              "criterion": "Si Transporta las servilletas con una sola mano"
             }
           ],
           "observationsSource": "7 · Marcha No llega a la silla o tarda más de la norma en llegar (trayecto T4)\n8 · Equilibrio estático Al agacharse a coger las servilletas, la línea de gravedad sale de la base de sustentación\n8 · Equilibrio estático Se apoya durante la acción\n11 · Hemiplejia/hemiparesia Transporta las servilletas con una sola mano",
@@ -5807,7 +5952,16 @@
           "HOI(open,drawer_1)"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.5.1",
+      "step": "P5",
+      "dependsOn": [
+        {
+          "node": "F0.1.saludo",
+          "kind": "context",
+          "note": "Silla en la que estaba sentado al empezar la actividad"
+        }
+      ]
     },
     {
       "id": "5.2",
@@ -5816,8 +5970,8 @@
       "lane": "main",
       "type": "motor",
       "parent": null,
-      "utterance": "Ahora, doble las servilletas por la mitad y colóquelas encima de cada plato hondo. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado. Cuando termine dígame ‘listo’ o ‘ya está’.",
-      "repetition1": "Por favor, doble las servilletas por la mitad y colóquelas encima de cada plato hondo, sin levantarse. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "utterance": "Ahora, desdoble completamente las servilletas y dóblelas por la mitad. Después, coloque una en cada sitio de la mesa. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "repetition1": "Por favor, desdoble las servilletas, dóblelas por la mitad y coloque una en cada sitio de la mesa, sin levantarse. Cuando termine dígame ‘listo’ o ‘ya está’.",
       "repetition2": "Por favor, doble ahora las servilletas y póngalas en la mesa sin levantarse.",
       "next": "6.1",
       "branches": [
@@ -5838,25 +5992,29 @@
               "variable": 2,
               "weight": 1,
               "text": "Apraxia",
-              "condition": null
+              "condition": null,
+              "criterion": "No dobla las servilletas"
             },
             {
               "variable": 10,
               "weight": 1,
               "text": "Control motor fino No dobla las servilletas",
-              "condition": null
+              "condition": null,
+              "criterion": "No dobla las servilletas"
             },
             {
               "variable": 6,
               "weight": 1,
               "text": "Heminegligencia Coloca servilletas solo en un lado de la mesa",
-              "condition": null
+              "condition": null,
+              "criterion": "Coloca servilletas solo en un lado de la mesa"
             },
             {
               "variable": 11,
               "weight": 1,
               "text": "Hemiplejia/hemiparesia Dobla las servilletas con una sola mano",
-              "condition": null
+              "condition": null,
+              "criterion": "Dobla las servilletas con una sola mano"
             }
           ],
           "observationsSource": "2 · Apraxia   |   10 · Control motor fino No dobla las servilletas\n6 · Heminegligencia Coloca servilletas solo en un lado de la mesa\n11 · Hemiplejia/hemiparesia Dobla las servilletas con una sola mano",
@@ -6035,7 +6193,16 @@
           "OD"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.5.2",
+      "step": "P5",
+      "dependsOn": [
+        {
+          "node": "5.1",
+          "kind": "context",
+          "note": "Se hace sentado, sin levantarse; si no encontró las servilletas en 5.1 se salta"
+        }
+      ]
     },
     {
       "id": "6.1",
@@ -6066,19 +6233,22 @@
               "variable": 7,
               "weight": 0.5,
               "text": "Marcha Desde que se levanta, no llega al armario o tarda más de la norma (trayecto T5)",
-              "condition": null
+              "condition": null,
+              "criterion": "No lo hace o Desde que se levanta, no llega al armario o tarda más de la norma (trayecto T5)"
             },
             {
               "variable": 8,
               "weight": 0.5,
               "text": "Equilibrio estático Al coger o colocar enfrente del armario 2, la línea de gravedad sale de la base de sustentación",
-              "condition": null
+              "condition": null,
+              "criterion": "No lo hace o Al coger o colocar enfrente del armario 2, la línea de gravedad sale de la base de sustentación"
             },
             {
               "variable": 8,
               "weight": 0.5,
               "text": "Equilibrio estático Se apoya al coger o colocar los vasos en la mesa",
-              "condition": null
+              "condition": null,
+              "criterion": "Se apoya al coger o colocar los vasos en la mesa"
             },
             {
               "variable": 6,
@@ -6090,13 +6260,15 @@
               "variable": 9,
               "weight": 0.5,
               "text": "Control motor grueso Se le cae algún vaso",
-              "condition": null
+              "condition": null,
+              "criterion": "No lo hace o Se le cae algún vaso"
             },
             {
               "variable": 11,
               "weight": 0.5,
               "text": "Hemiplejia/hemiparesia Transporta los vasos con una sola mano",
-              "condition": null
+              "condition": null,
+              "criterion": "Transporta los vasos con una sola mano"
             }
           ],
           "observationsSource": "7* · Marcha Desde que se levanta, no llega al armario o tarda más de la norma (trayecto T5)\n8* · Equilibrio estático Al coger o colocar enfrente del armario 2, la línea de gravedad sale de la base de sustentación\n8* · Equilibrio estático Se apoya al coger o colocar los vasos en la mesa\n6* · Heminegligencia Coloca vasos solo en un lado de la mesa\n9* · Control motor grueso Se le cae algún vaso\n11* · Hemiplejia/hemiparesia Transporta los vasos con una sola mano",
@@ -6282,7 +6454,9 @@
           "OD"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.6.1",
+      "step": "P6"
     },
     {
       "id": "6.2",
@@ -6455,7 +6629,9 @@
         "pdfPages": [
           10
         ]
-      }
+      },
+      "code": "F1.6.2",
+      "step": "P6"
     },
     {
       "id": "6.3",
@@ -6635,7 +6811,17 @@
         "pdfPages": [
           10
         ]
-      }
+      },
+      "code": "F1.6.3",
+      "step": "P6",
+      "dependsOn": [
+        {
+          "node": "F0.1.saludo",
+          "kind": "recall",
+          "note": "Nombre con el que se presentó el asistente",
+          "expected": "Marta"
+        }
+      ]
     },
     {
       "id": "6.4",
@@ -6786,17 +6972,19 @@
         "pdfPages": [
           11
         ]
-      }
+      },
+      "code": "F1.6.4",
+      "step": "P6"
     },
     {
       "id": "7.1",
       "phase": 1,
-      "title": "Revisión de la mesa y volver a sentarse",
+      "title": "Volver a sentarse",
       "lane": "main",
       "type": "motor",
       "parent": null,
-      "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, dé una vuelta alrededor de la mesa y revise si todo está correcto; si ve algo erróneo, puede corregirlo. Si ya está todo bien, siéntese en la silla en la que estaba cuando empezamos y dígame ‘listo’ o ‘ya está’.",
-      "repetition1": "Por favor, dé una vuelta alrededor de la mesa para revisar si todo está correcto y después siéntese en la silla en la que estaba al principio.",
+      "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, siéntese en la silla en la que estaba cuando empezamos. Cuando termine dígame ‘listo’ o ‘ya está’.",
+      "repetition1": "Por favor, siéntese en la silla en la que estaba al principio.",
       "repetition2": "Por favor, siéntese ahora.",
       "next": "F2.1",
       "branches": [
@@ -6839,7 +7027,8 @@
               "variable": 1,
               "weight": 1,
               "text": "Memoria",
-              "condition": "Si no recuerda la silla o no se sienta en la misma"
+              "condition": "Si no recuerda la silla o no se sienta en la misma",
+              "criterion": "Si no recuerda la silla o no se sienta en la misma (Información de movimiento + asistente conversacional)"
             }
           ],
           "observationsSource": "Si no recuerda la silla o no se sienta en la misma\n1 · Memoria",
@@ -6985,7 +7174,16 @@
           "OD"
         ],
         "rescueMs": 90000
-      }
+      },
+      "code": "F1.7.1",
+      "step": "P7",
+      "dependsOn": [
+        {
+          "node": "F0.1.saludo",
+          "kind": "context",
+          "note": "Silla en la que estaba sentado al empezar la actividad"
+        }
+      ]
     },
     {
       "id": "F2.1",
@@ -7138,7 +7336,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F2.1"
     },
     {
       "id": "F2.2",
@@ -7327,7 +7526,17 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F2.2",
+      "dependsOn": [
+        {
+          "node": "1.3",
+          "kind": "requires",
+          "note": "Recuerda la colocación de las cucharas indicada en 1.3; si 1.3 no se presentó (por ejemplo, tras fallar 1.2), no se pregunta",
+          "expected": "izquierda",
+          "onUnmet": "skip"
+        }
+      ]
     },
     {
       "id": "F2.3.compania",
@@ -7509,7 +7718,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F2.3.L1"
     },
     {
       "id": "F2.3.salir",
@@ -7697,7 +7907,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F2.3.L2"
     },
     {
       "id": "F2.4",
@@ -7835,7 +8046,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F2.4"
     },
     {
       "id": "F2.5.ganas",
@@ -8023,7 +8235,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F2.5.L1"
     },
     {
       "id": "F2.5.esfuerzo",
@@ -8207,7 +8420,8 @@
           "HAR",
           "POSE"
         ]
-      }
+      },
+      "code": "F2.5.L2"
     },
     {
       "id": "F3.1",
@@ -8395,7 +8609,154 @@
         "detectors": [
           "GE(fridge)"
         ]
-      }
+      },
+      "code": "F3.1",
+      "dependsOn": [
+        {
+          "node": "F0.2",
+          "kind": "recall",
+          "note": "Objeto que se pidió recordar al principio",
+          "expected": "el imán"
+        }
+      ]
+    }
+  ],
+  "phases": [
+    {
+      "id": 0,
+      "code": "F0",
+      "name": "Entrada y orientación"
+    },
+    {
+      "id": 1,
+      "code": "F1",
+      "name": "Poner la mesa"
+    },
+    {
+      "id": 2,
+      "code": "F2",
+      "name": "Conversación sentado"
+    },
+    {
+      "id": 3,
+      "code": "F3",
+      "name": "Memoria prospectiva y cierre"
+    }
+  ],
+  "steps": [
+    {
+      "id": "P1",
+      "name": "Sillas y clasificación de cubiertos",
+      "nodes": [
+        "1.1",
+        "1.2",
+        "1.3"
+      ]
+    },
+    {
+      "id": "P2",
+      "name": "Extender el mantel",
+      "nodes": [
+        "2.1",
+        "2.2.q1",
+        "2.2.q2",
+        "2.2.q3",
+        "2.2.q4",
+        "2.2.q5",
+        "2.2.q6",
+        "2.2.q7"
+      ]
+    },
+    {
+      "id": "P3",
+      "name": "Poner los platos",
+      "nodes": [
+        "3.1",
+        "3.1.personas",
+        "3.2"
+      ]
+    },
+    {
+      "id": "P4",
+      "name": "Poner los cubiertos",
+      "nodes": [
+        "4.1",
+        "4.2.q1",
+        "4.2.q2",
+        "4.2.q3",
+        "4.2.q4"
+      ]
+    },
+    {
+      "id": "P5",
+      "name": "Poner las servilletas",
+      "nodes": [
+        "5.1",
+        "5.2"
+      ]
+    },
+    {
+      "id": "P6",
+      "name": "Poner los vasos",
+      "nodes": [
+        "6.1",
+        "6.2",
+        "6.3",
+        "6.4"
+      ]
+    },
+    {
+      "id": "P7",
+      "name": "Fin de la tarea",
+      "nodes": [
+        "7.1"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "R1",
+      "description": "Tras cada locución del asistente se esperan 10 segundos antes de evaluar la respuesta.",
+      "variables": []
+    },
+    {
+      "id": "R2",
+      "description": "Si la persona no responde o no actúa en 10 s, se repite hasta 2 veces: la 1.ª repetición es la misma pregunta («Si no le importa, le repito…»); la 2.ª es una frase más directa. Al llegar a la 2.ª repetición se marcan las variables. Si sigue sin responder, se continúa según el paso.",
+      "variables": []
+    },
+    {
+      "id": "R3",
+      "description": "Siempre que la persona hable, en cualquier momento de la actividad: valorar disartria.",
+      "variables": [
+        13
+      ]
+    },
+    {
+      "id": "R4",
+      "description": "En la tarea cuando se solicita a la persona decir “listo” o “ya está” es el momento en el que la parte visual debe interactuar con la que emite el mensaje para pasar a la siguiente acción",
+      "variables": []
+    },
+    {
+      "id": "R5",
+      "description": "Si la persona pide que se le repita («¿Me lo puede repetir?») en cualquier pregunta o instrucción: el asistente dice «Claro, se lo repito» y repite la locución.",
+      "variables": []
+    }
+  ],
+  "exclusions": [
+    "Pacientes con hipoacusia, Minimental bajo y afasia mixta o sensitiva."
+  ],
+  "scoringNotes": [
+    "Los números del 1 al 16 que aparecen en este documento identifican VARIABLES (p. ej. 1 = Memoria), no son puntos. La lista completa está en el apartado 2.",
+    "Las variables marcadas con asterisco (p. ej. 8*) se puntúan con 0,5; el resto, con 1.",
+    "Se pregunta 3 veces (F0.1, 2.2 y F2.4) y se registran las 3 medidas.",
+    "Si no completa el trayecto o tarda más que la norma → 7 · Marcha."
+  ],
+  "sources": [
+    {
+      "file": "ADL_v2.xlsx",
+      "sha256": "607f88530bd350a926a9b759986e32c19830e89b4fbfba2b7ddda280eba8fc84",
+      "author": "UAH",
+      "role": "Protocolo revisado: textos, criterios de puntuación, fases, reglas y dependencias"
     }
   ]
 }

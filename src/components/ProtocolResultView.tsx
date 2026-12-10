@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { variableLabel, variableNames } from '../../shared/variables';
 import type { Evidence, EvidenceStatus, ProtocolResult, TaskResult, TaskResultStatus, VisitDetail } from '../../shared/protocol';
 
 const STATUS: Record<TaskResultStatus, string> = {
@@ -28,7 +29,9 @@ const REASON: Record<NonNullable<VisitDetail['reason']>, string> = {
   communication_support: 'Omitida por la adaptación de comunicación',
   branch_jump: 'Omitida por un salto del recorrido',
   manual_skip: 'Omitida por la terapeuta',
+  requirement_unmet: 'No se preguntó: depende de un paso anterior que no llegó a presentarse',
 };
+const DEPENDENCY = { requires: 'Necesita', recall: 'Recuerda', context: 'Depende de' } as const;
 const ORIGIN: Record<string, string> = {
   patient_reported: 'declarado por la persona',
   manual_simulation: 'simulación manual',
@@ -55,6 +58,8 @@ const EVIDENCE_SOURCE: Record<string, string> = {
 const OUTCOME = { completed: 'Completo', partial: 'Parcial', cancelled: 'Cancelado', interrupted: 'Interrumpido' };
 
 type Variable = { id: number; name: string; instrument: string };
+/** «−1», «−0,5»: what a mark takes off according to the UAH document (asterisk variables weigh half). */
+const score = (value: number) => `−${String(Math.abs(value)).replace('.', ',')}`;
 const key = (t: { nodeId: string; visitId: string }) => `${t.nodeId}@${t.visitId}`;
 /** «1 tarea», «3 tareas»: Spanish plurals of the counts shown. */
 const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -77,7 +82,12 @@ function Visit({ v }: { v: VisitDetail }) {
     <li>
       Visita {v.ordinal}
       {v.presenting ? ' · se está presentando ahora' : ''} — {STATUS[v.status]}
-      {v.reason ? <div>{REASON[v.reason]}</div> : null}
+      {v.reason ? (
+        <div>
+          {REASON[v.reason]}
+          {v.requirement ? ` (${v.requirement})` : ''}
+        </div>
+      ) : null}
       {v.variants && v.variants.length > 1 ? (
         <div>La adaptación de comunicación cambió durante esta visita: {v.variants.map((x) => (x === 'supported' ? 'adaptada' : 'estándar')).join(' → ')}</div>
       ) : v.variant === 'supported' ? (
@@ -99,12 +109,27 @@ function Visit({ v }: { v: VisitDetail }) {
 function Chip({ e, names }: { e: Evidence; names: Map<number, Variable> }) {
   return (
     <span className="evidence-chip" data-status={e.status}>
-      {e.variable} · {names.get(e.variable)?.name ?? `Variable ${e.variable}`} · {EVIDENCE_STATUS[e.status].toLowerCase()}
+      {variableLabel(e.variable, names)} · {EVIDENCE_STATUS[e.status].toLowerCase()}
+      {e.status === 'observed' ? ` · ${score(e.weight)}` : ''}
     </span>
   );
 }
 
-function TaskRow({ t, result, names, evidence }: { t: TaskResult; result: ProtocolResult; names: Map<number, Variable>; evidence: Evidence[] }) {
+function TaskRow({
+  t,
+  result,
+  names,
+  evidence,
+  titles,
+}: {
+  t: TaskResult;
+  result: ProtocolResult;
+  names: Map<number, Variable>;
+  evidence: Evidence[];
+  titles: Map<string, string>;
+}) {
+  const meta = result.structure?.nodes[t.nodeId];
+  const unmet = t.visitDetails?.find((v) => v.visitId === t.visitId)?.requirement;
   const pain = t.type === 'pain' ? result.pain.find((p) => p.nodeId === t.nodeId && p.visitId === t.visitId) : undefined;
   const from = origin(t);
   const reps = t.repetitions.requested + t.repetitions.automatic;
@@ -115,6 +140,7 @@ function TaskRow({ t, result, names, evidence }: { t: TaskResult; result: Protoc
       <th scope="row">
         {t.title}
         {t.current ? <small className="muted"> · en curso</small> : null}
+        {meta?.code ? <small className="task-code">{meta.code}</small> : null}
       </th>
       <td>
         <span className="result-chip" data-tone={TONE[t.status]}>
@@ -136,6 +162,11 @@ function TaskRow({ t, result, names, evidence }: { t: TaskResult; result: Protoc
               )}
             </span>
           ) : null}
+          {unmet ? (
+            <span>
+              No se preguntó porque «{titles.get(unmet) ?? unmet}» no llegó a presentarse.
+            </span>
+          ) : null}
           {t.response && !pain ? <span>{t.response.description}</span> : null}
           {t.observed?.map((o) => <span key={o.branchId}>{o.description}</span>)}
           {reps > 0 ? (
@@ -150,6 +181,12 @@ function TaskRow({ t, result, names, evidence }: { t: TaskResult; result: Protoc
             </span>
           ) : null}
           {t.scoreNote === 'no_observation' ? <span className="muted">Sin observación disponible</span> : null}
+          {meta?.dependsOn?.map((d) => (
+            <span key={d.node} className="task-dependency">
+              {DEPENDENCY[d.kind as keyof typeof DEPENDENCY] ?? 'Depende de'} «{titles.get(d.node) ?? d.node}»: {d.note}
+              {d.expected ? ` · respuesta esperada: «${d.expected}»` : ''}
+            </span>
+          ))}
           {evidence.length ? (
             <span className="evidence-chips">
               {evidence.map((e) => (
@@ -193,11 +230,22 @@ function reviewItems(result: ProtocolResult, names: Map<number, Variable>, title
     if (t.status === 'invalid_exhausted') items.push(`${t.title}: sin respuesta válida tras agotar los intentos.`);
     if (t.status === 'presented') items.push(`${t.title}: se presentó, pero no hubo respuesta.`);
     if (t.status === 'withdrawn') items.push(`${t.title}: la persona pidió retirarse.`);
+    const unmet = t.visitDetails?.find((v) => v.visitId === t.visitId)?.requirement;
+    if (unmet) items.push(`${t.title}: no se preguntó porque «${titles.get(unmet) ?? unmet}» no llegó a presentarse.`);
+  }
+  // R3: dysarthria is judged by ear whenever the person speaks; nothing marks it automatically.
+  const r3 = result.structure?.rules.find((r) => r.id === 'R3');
+  const spoke = (result.answers ?? []).some((a) => a.source === 'patient');
+  if (r3 && spoke) {
+    const v = r3.variables[0];
+    items.push(
+      `${v ? variableLabel(v, names) : 'Disartria'}: valore la articulación en las respuestas de la persona (regla R3); el sistema no la marca automáticamente.`,
+    );
   }
   const unknown = new Map<string, Evidence[]>();
   for (const e of result.evidence) if (e.status === 'unknown') unknown.set(e.nodeId, [...(unknown.get(e.nodeId) ?? []), e]);
   for (const [nodeId, list] of unknown) {
-    const vars = [...new Set(list.map((e) => `${names.get(e.variable)?.name ?? 'Variable'} (${e.variable})`))].join(' y ');
+    const vars = [...new Set(list.map((e) => variableLabel(e.variable, names)))].join(', ');
     const why = list[0]!.rule ? `según la regla ${list[0]!.rule}` : list[0]!.text;
     items.push(`${vars} en «${titles.get(nodeId) ?? nodeId}»: observación sin determinar${why ? `; ${why}` : ''}.`);
   }
@@ -218,13 +266,20 @@ function Variables({ result, names, titles, painVariable }: { result: ProtocolRe
       <div>
         <h3 id="report-variables">Variables observadas</h3>
         <p className="muted">
-          {ids.length ? 'Pulse una variable para ver en qué tareas se observó y por qué regla.' : 'No hay observaciones candidatas en esta sesión.'}
+          {ids.length ? 'Pulse una variable para ver en qué tareas se observó, con qué criterio y por qué regla.' : 'No hay observaciones candidatas en esta sesión.'}
         </p>
+        {ids.length && result.structure ? (
+          <p className="muted variables-scale">
+            Cada marca observada resta 1 (0,5 en las variables con asterisco), según el protocolo de la UAH. La suma es
+            orientativa: no es la puntuación del instrumento de referencia.
+          </p>
+        ) : null}
       </div>
       {ids.map((id) => {
         const v = names.get(id);
         const items = groups.get(id)!;
         const seen = items.filter((e) => e.status === 'observed').length;
+        const total = items.filter((e) => e.status === 'observed').reduce((sum, e) => sum + e.weight, 0);
         const expanded = open === id;
         return (
           <div key={id} className="variable" data-open={expanded}>
@@ -232,10 +287,13 @@ function Variables({ result, names, titles, painVariable }: { result: ProtocolRe
               <span className="variable-id">{id}</span>
               <span className="variable-name">
                 <strong>{v?.name ?? `Variable ${id}`}</strong>
-                {v?.instrument ? <small>Referencia: {v.instrument}</small> : null}
+                <small>
+                  Variable {id}
+                  {v?.instrument ? ` · referencia: ${v.instrument}` : ''}
+                </small>
               </span>
               <span className="variable-count">
-                {seen ? `${seen} observad${seen === 1 ? 'a' : 'as'}` : `${items.length} sin confirmar`}
+                {seen ? `${seen} observad${seen === 1 ? 'a' : 'as'}${result.structure ? ` · ${score(total)}` : ''}` : `${items.length} sin confirmar`}
               </span>
             </button>
             {expanded ? (
@@ -246,10 +304,11 @@ function Variables({ result, names, titles, painVariable }: { result: ProtocolRe
                       <strong className="evidence-status">{EVIDENCE_STATUS[e.status]}</strong> · {titles.get(e.nodeId) ?? e.nodeId}
                     </span>
                     {e.text && !(e.rule && e.text.trim().toLowerCase() === `regla ${e.rule}`.toLowerCase()) ? <span>{e.text}</span> : null}
+                    {e.criterion ? <span className="evidence-criterion">Criterio: {e.criterion}</span> : null}
                     <small className="muted">
                       {EVIDENCE_SOURCE[e.source] ?? e.source}
                       {e.rule ? ` · regla ${e.rule}` : ''}
-                      {e.weight === 0.5 ? ' · peso 0,5' : ''}
+                      {result.structure ? ` · ${score(e.weight)}` : e.weight === 0.5 ? ' · peso 0,5' : ''}
                     </small>
                   </li>
                 ))}
@@ -263,8 +322,8 @@ function Variables({ result, names, titles, painVariable }: { result: ProtocolRe
           <h4>Sin observaciones ({quiet.length})</h4>
           <ul>
             {quiet.map((v) => (
-              <li key={v.id}>
-                {v.id} · {v.name}
+              <li key={v.id} title={v.instrument ? `Referencia: ${v.instrument}` : undefined}>
+                {variableLabel(v.id, names)}
               </li>
             ))}
           </ul>
@@ -276,11 +335,17 @@ function Variables({ result, names, titles, painVariable }: { result: ProtocolRe
 
 /** Structured summary of the guided walkthrough. It is not an instrument score: no scoring rule is configured. */
 export function ProtocolResultView({ result }: { result: ProtocolResult }) {
-  const names = new Map((result.variables ?? []).map((v) => [v.id, v]));
+  // Results saved before they carried the catalogue still get the names of the activity.
+  const names = variableNames(result.variables);
   const titles = new Map<string, string>([...result.notReached, ...result.tasks].map((t) => [t.nodeId, t.title]));
   const byTask = new Map<string, Evidence[]>();
   for (const e of result.evidence) byTask.set(key(e), [...(byTask.get(key(e)) ?? []), e]);
   const phases = [...new Set([...result.tasks, ...result.notReached].map((t) => t.phase))].sort((a, b) => a - b);
+  const structure = result.structure;
+  // Protocol order when the structure is known; otherwise the order in which the result lists them.
+  const order = new Map(Object.keys(structure?.nodes ?? {}).map((id, i) => [id, i]));
+  const byOrder = <T extends { nodeId: string }>(list: T[]) =>
+    order.size ? [...list].sort((a, b) => (order.get(a.nodeId) ?? 999) - (order.get(b.nodeId) ?? 999)) : list;
 
   const mainReached = new Set(result.tasks.filter((t) => t.lane === 'main').map((t) => t.nodeId)).size;
   const motor = result.tasks.filter((t) => t.type === 'motor' && t.status === 'completed');
@@ -358,14 +423,22 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
             clínico: abra «Visitas» para verlas todas.
           </p>
           {phases.map((phase) => {
-            const tasks = result.tasks.filter((t) => t.phase === phase);
+            const tasks = byOrder(result.tasks.filter((t) => t.phase === phase));
             const missing = result.notReached.filter((t) => t.phase === phase);
+            const phaseName = structure?.phases.find((p) => p.id === phase)?.name;
+            const rows = byOrder<{ nodeId: string; task?: TaskResult; title: string }>([
+              ...tasks.map((t) => ({ nodeId: t.nodeId, task: t, title: t.title })),
+              ...missing.map((t) => ({ nodeId: t.nodeId, title: t.title })),
+            ]);
             const done = tasks.filter((t) => t.status === 'completed' || t.status === 'answered').length;
             const flagged = tasks.filter((t) => byTask.has(key(t))).length;
             return (
               <details key={phase} className="report-card phase" open>
                 <summary>
-                  <h3>Fase {phase}</h3>
+                  <h3>
+                    Fase {phase}
+                    {phaseName ? ` · ${phaseName}` : ''}
+                  </h3>
                   <span className="muted">
                     {n(tasks.length + missing.length, 'tarea', 'tareas')} · {n(done, 'resuelta', 'resueltas')}
                     {flagged ? ` · ${flagged} con observaciones` : ''}
@@ -383,21 +456,35 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {tasks.map((t) => (
-                        <TaskRow key={key(t)} t={t} result={result} names={names} evidence={byTask.get(key(t)) ?? []} />
-                      ))}
-                      {missing.map((t) => (
-                        <tr key={t.nodeId}>
-                          <th scope="row">{t.title}</th>
-                          <td>
-                            <span className="result-chip" data-tone="neutral">
-                              {STATUS.not_reached}
-                            </span>
-                          </td>
-                          <td />
-                          <td className="muted">—</td>
-                        </tr>
-                      ))}
+                      {rows.map((r, i) => {
+                        const step = structure?.nodes[r.nodeId]?.step;
+                        const stepHeader =
+                          step && step !== structure?.nodes[rows[i - 1]?.nodeId ?? '']?.step ? (
+                            <tr key={`step-${step}-${r.nodeId}`} className="step-row">
+                              <th scope="rowgroup" colSpan={4}>
+                                Paso {step.slice(1)} · {structure?.steps.find((x) => x.id === step)?.name ?? step}
+                              </th>
+                            </tr>
+                          ) : null;
+                        const row = r.task ? (
+                          <TaskRow key={key(r.task)} t={r.task} result={result} names={names} evidence={byTask.get(key(r.task)) ?? []} titles={titles} />
+                        ) : (
+                          <tr key={r.nodeId}>
+                            <th scope="row">
+                              {r.title}
+                              {structure?.nodes[r.nodeId]?.code ? <small className="task-code">{structure.nodes[r.nodeId]!.code}</small> : null}
+                            </th>
+                            <td>
+                              <span className="result-chip" data-tone="neutral">
+                                {STATUS.not_reached}
+                              </span>
+                            </td>
+                            <td />
+                            <td className="muted">—</td>
+                          </tr>
+                        );
+                        return stepHeader ? [stepHeader, row] : row;
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -413,7 +500,7 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
               <div className="pain-heading">
                 {painVariable ? <span className="variable-id">{painVariable}</span> : null}
                 <div>
-                  <h3 id="report-pain">Dolor</h3>
+                  <h3 id="report-pain">{painVariable ? variableLabel(painVariable, names) : 'Dolor'}</h3>
                   <small className="muted">
                     {painVariable && names.get(painVariable)?.instrument ? `Referencia: ${names.get(painVariable)!.instrument} · ` : ''}escala 0–5
                   </small>
@@ -431,6 +518,29 @@ export function ProtocolResultView({ result }: { result: ProtocolResult }) {
                 ))}
               </ol>
             </section>
+          ) : null}
+          {structure?.rules.length ? (
+            <details className="report-card protocol-rules">
+              <summary>
+                <h3>Criterios del protocolo</h3>
+              </summary>
+              <dl>
+                {structure.rules.map((r) => (
+                  <div key={r.id}>
+                    <dt>{r.id}</dt>
+                    <dd>
+                      {r.description}
+                      {r.variables.length ? ` (${r.variables.map((v) => variableLabel(v, names)).join(', ')})` : ''}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {structure.exclusions.length ? (
+                <p className="muted">
+                  <strong>Población excluida:</strong> {structure.exclusions.join(' ')}
+                </p>
+              ) : null}
+            </details>
           ) : null}
           {result.invalidAttempts?.length ? (
             <section className="report-card" aria-labelledby="report-invalid">

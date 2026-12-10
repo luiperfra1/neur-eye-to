@@ -1,5 +1,13 @@
 import type { Evaluation } from '../shared/domain';
-import type { ProtocolResult, TaskResultStatus } from '../shared/protocol';
+import type { EvidenceStatus, ProtocolResult, TaskResultStatus } from '../shared/protocol';
+import { variableNames } from '../shared/variables';
+
+const EVIDENCE_LABELS: Record<EvidenceStatus, string> = {
+  observed: 'Observado',
+  not_observed: 'No observado',
+  unknown: 'Sin determinar',
+  simulated: 'Simulado',
+};
 
 const STATUS_LABELS: Record<TaskResultStatus, string> = {
   completed: 'Completada',
@@ -51,9 +59,19 @@ export function buildResultExportJson(evaluation: Evaluation, result: ProtocolRe
       durationSeconds: evaluation.durationSeconds,
       therapist: evaluation.therapist,
     },
-    result,
+    result: withVariableNames(result),
   };
   return JSON.stringify(payload, null, 2);
+}
+
+/** The catalogue of variables and, on every mark, the name of its variable: a number alone means nothing to a reader. */
+function withVariableNames(result: ProtocolResult) {
+  const names = variableNames(result.variables);
+  return {
+    ...result,
+    variables: [...names.values()],
+    evidence: result.evidence.map((e) => ({ ...e, variableName: names.get(e.variable)?.name ?? null })),
+  };
 }
 
 export function buildResultExportCsv(evaluation: Evaluation, result: ProtocolResult): string {
@@ -76,7 +94,13 @@ export function buildResultExportCsv(evaluation: Evaluation, result: ProtocolRes
     'repeticiones_automaticas',
     'visitas',
     'observaciones',
+    'variable',
+    'nombre_variable',
+    'valor_marca',
+    'criterio',
   ];
+  const names = variableNames(result.variables);
+  const none = ['', '', '', ''];
   const base = [
     evaluation.patientCode,
     evaluation.startedAt,
@@ -113,6 +137,7 @@ export function buildResultExportCsv(evaluation: Evaluation, result: ProtocolRes
       String(t.repetitions.automatic),
       String(t.visits ?? t.visitDetails?.length ?? 1),
       observations,
+      ...none,
     ]);
   }
   for (const item of result.notReached) {
@@ -132,6 +157,7 @@ export function buildResultExportCsv(evaluation: Evaluation, result: ProtocolRes
       '0',
       '0',
       '',
+      ...none,
     ]);
   }
   for (const p of result.pain) {
@@ -150,6 +176,30 @@ export function buildResultExportCsv(evaluation: Evaluation, result: ProtocolRes
       '0',
       '1',
       '',
+      ...none,
+    ]);
+  }
+  const titles = new Map([...result.tasks, ...result.notReached].map((t) => [t.nodeId, t]));
+  for (const e of result.evidence) {
+    rows.push([
+      ...base,
+      'marca',
+      titles.has(e.nodeId) ? String(titles.get(e.nodeId)!.phase) : '',
+      e.nodeId,
+      titles.get(e.nodeId)?.title ?? '',
+      EVIDENCE_LABELS[e.status],
+      e.source,
+      e.text,
+      '',
+      '',
+      '',
+      '',
+      '',
+      e.rule ? `Regla ${e.rule}` : '',
+      String(e.variable),
+      names.get(e.variable)?.name ?? '',
+      e.status === 'observed' ? String(-e.weight) : '',
+      e.criterion ?? '',
     ]);
   }
   return '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';

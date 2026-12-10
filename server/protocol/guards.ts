@@ -29,7 +29,12 @@ export function evaluateGuard(condition: string | null | undefined, ctx: GuardCo
     return ctx.facts.mood === 'positive' ? 'not_applicable' : 'applies';
   }
   // The text alone cannot say whether the person remembers or sits in the right place.
-  if (condition === 'Si no recuerda la silla o no se sienta en la misma' || condition === 'Si no recuerda dónde los dejó')
+  // Neither can it say where the person looked (F0.2: it needs the gaze of the vision system or the therapist).
+  if (
+    condition === 'Si no recuerda la silla o no se sienta en la misma' ||
+    condition === 'Si no recuerda dónde los dejó' ||
+    condition === 'Si dirige la mirada hacia el imán'
+  )
     return 'unknown';
   if (condition.startsWith('Si se repite 2 veces')) return ctx.clarifyCount >= 2 ? 'applies' : 'not_applicable';
   return 'applies';

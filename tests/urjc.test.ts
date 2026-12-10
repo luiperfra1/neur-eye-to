@@ -14,6 +14,8 @@ import { createExecution, reduce } from '../server/protocol/reducer';
 import { ADAPTED_PROFILE, SOURCE_PROFILE } from '../server/protocol/interaction-config';
 import type { Effect, ProtocolEvent, ProtocolExecution, Target } from '../shared/protocol';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { buildProtocolResult } from '../server/protocol/result';
 import { resolve } from 'node:path';
 
 const L = loadDefinition('urjc-actividad01');
@@ -82,7 +84,8 @@ const ids = (s: ProtocolExecution) => s.visitedMainTasks.map((v) => v.taskId);
 test('urjc-fast: definition is complete, validated and keeps the Word as authority', () => {
   assert.equal(L.definition.nodes.length, 42);
   assert.equal(L.definition.nodes.filter((n) => n.lane === 'main').length, 27);
-  assert.equal(L.definition.nodes.reduce((t, n) => t + n.branches.length, 0), 244);
+  // 244 Word rows plus F0.2.b07 (UAH: looks at the magnet but cannot find it).
+  assert.equal(L.definition.nodes.reduce((t, n) => t + n.branches.length, 0), 245);
   const q3 = L.node('2.2.q3').branches.find((b) => b.id.endsWith('b02'))!;
   assert.deepEqual(q3.marks.map((m) => m.variable), [15]); // Word: «no» marks 15
   assert.equal(L.node('F2.5.esfuerzo').utterance, '¿Y considera que últimamente todo le cuesta un poco más?');
@@ -191,6 +194,81 @@ test('urjc-fast: jumps 1.1→1.3 and 1.2→F2.1, and «previous» follows what w
   assert.equal(b.main, 'F2.1');
   assert.ok(['1.3', '2.1', '3.1', '3.2', '4.1', '5.1', '5.2', '6.1', '7.1'].every((id) => b.s.skipped.some((k) => k.nodeId === id)));
   assert.ok(b.s.skipped.some((k) => k.nodeId === '2.2.q1'), 'unstarted dual blocks of skipped parents are recorded');
+});
+
+test('uah-adl: F2.2 is not asked when 1.3 was never presented, and the report says why', () => {
+  const b = new Sim().start();
+  b.goto('1.2');
+  b.send({ type: 'patient.answer', promptId: '1.2', answerCode: '1.2.b03' });
+  b.deliver();
+  assert.equal(b.main, 'F2.1');
+  b.send({ type: 'patient.answer', promptId: 'F2.1', answerCode: 'F2.1.b01' });
+  b.deliver();
+  assert.equal(b.main, 'F2.3.compania', 'the spoon question about 1.3 is skipped');
+  assert.ok(b.s.skipped.some((k) => k.nodeId === 'F2.2' && k.cause === 'requirement:1.3'));
+  const r = buildProtocolResult(L, b.s, 'partial', '2025-01-06T10:05:00.000Z');
+  const f22 = r.tasks.find((t) => t.nodeId === 'F2.2')!;
+  assert.equal(f22.status, 'skipped_branch');
+  assert.equal(f22.visitDetails![0]!.reason, 'requirement_unmet');
+  assert.equal(f22.visitDetails![0]!.requirement, '1.3');
+  assert.equal(r.structure!.phases.find((p) => p.id === 1)!.name, 'Poner la mesa');
+  assert.equal(r.structure!.nodes['1.1']!.code, 'F1.1.1');
+  assert.equal(r.structure!.nodes['1.1']!.step, 'P1');
+
+  const a = new Sim().start();
+  a.goto('F2.2');
+  assert.ok(!a.s.skipped.some((k) => k.nodeId === 'F2.2'), 'after 1.3 was presented, F2.2 is asked');
+});
+
+test('uah-adl: «deja cubiertos sin guardar» marks 5 and 6 with their criterion and ends 1.3 at the next silence', () => {
+  const sim = new Sim().start();
+  sim.goto('1.3');
+  sim.send({ type: 'observation', eventId: 'o1', kind: 'observation', code: '1.3.b03', source: 'manual_simulation' });
+  assert.equal(sim.main, '1.3', 'the observation keeps the step open');
+  const marks = sim.s.evidence.filter((e) => e.nodeId === '1.3');
+  assert.deepEqual(marks.map((e) => e.variable), [5, 6]);
+  assert.equal(marks[0]!.criterion, 'deja cubiertos sin guardar');
+  sim.send({ type: 'observation', eventId: 'o2', kind: 'task_not_completed', code: 'silence', source: 'manual_simulation' });
+  assert.equal(sim.main, '2.1', 'no repetition: the activity goes on to 2.1');
+  assert.ok(!sim.speaks().some((sp) => sp.promptId === '1.3'), 'nothing of 1.3 is repeated');
+  assert.equal(sim.s.evidence.filter((e) => e.nodeId === '1.3').length, 2, 'the exit adds no marks');
+  const t = buildProtocolResult(L, sim.s, 'partial', '2025-01-06T10:05:00.000Z').tasks.find((x) => x.nodeId === '1.3')!;
+  assert.equal(t.status, 'answered');
+  assert.equal(t.response?.description, 'Deja cubiertos sin guardar');
+  assert.deepEqual(t.observed, []);
+});
+
+test('uah-adl: «no encuentra los cubiertos» scores Memoria only if 1.3 was completed', () => {
+  const memory = (finish13: boolean) => {
+    const sim = new Sim().start();
+    sim.goto('1.3');
+    if (!finish13) sim.send({ type: 'observation', eventId: 'f', kind: 'task_not_completed', code: '1.3.fail', source: 'manual_simulation' });
+    sim.goto('4.1');
+    sim.send({ type: 'patient.answer', promptId: '4.1', answerCode: '4.1.b02' });
+    return sim.s.evidence.find((e) => e.nodeId === '4.1' && e.variable === 1)!.status;
+  };
+  assert.equal(memory(true), 'unknown', 'the text alone cannot say whether the person forgot');
+  assert.equal(memory(false), 'not_observed', 'the cutlery was never put away: it is not a memory failure');
+});
+
+test('uah-adl: the definition is up to date with the UAH annex and carries its criteria, rules and steps', () => {
+  const run = spawnSync(process.execPath, [resolve(import.meta.dirname, '../scripts/apply-uah-adl.mjs'), '--check'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const d = L.definition;
+  assert.equal(d.version, '1.1.0');
+  assert.deepEqual(d.rules!.map((r) => r.id), ['R1', 'R2', 'R3', 'R4', 'R5']);
+  assert.deepEqual(d.rules!.find((r) => r.id === 'R3')!.variables, [13]);
+  assert.deepEqual(d.steps!.find((s) => s.id === 'P2')!.nodes, ['2.1', '2.2.q1', '2.2.q2', '2.2.q3', '2.2.q4', '2.2.q5', '2.2.q6', '2.2.q7']);
+  const chairs = L.node('1.1').branches[0]!.marks;
+  assert.equal(chairs[0]!.criterion, 'Si no lo realiza o Se levanta y no llega a las sillas, o tarda más de la norma en llegar (trayecto T1)');
+  // Every mark with a red criterion in the document has it here.
+  const annex = JSON.parse(readFileSync(resolve(import.meta.dirname, '../config/protocols/sources/uah-adl-v2.json'), 'utf8'));
+  const inAnnex = annex.detail.flatMap((g: { branches: { marks: { criterion: string | null }[] }[] }) => g.branches.flatMap((b) => b.marks)).filter((m: { criterion: string | null }) => m.criterion).length;
+  const withCriterion = d.nodes.flatMap((n) => n.branches.flatMap((b) => b.marks)).filter((m) => m.criterion).length;
+  assert.equal(withCriterion, inAnnex);
+  assert.match(L.node('3.2').utterance, /un plato hondo para cada persona/);
+  assert.match(L.node('5.2').utterance, /coloque una en cada sitio de la mesa/);
+  assert.doesNotMatch(L.node('7.1').utterance, /vuelta alrededor/);
 });
 
 test('urjc-fast: a jump branch cancels an unstarted dual block; a normal exit still waits for it', () => {
@@ -1128,4 +1206,35 @@ test('urjc-fast: stock phrases keep the Word wording first and then vary; a word
   assert.equal(vary(state, instruction, 'F0.4.pan', true), `Como le decía, haga el gesto de cortar una barra de pan con un cuchillo y dígame ‘listo’ cuando termine.`);
   assert.equal(vary(state, '¿Qué día es hoy?', 'q', false), '¿Qué día es hoy?');
   assert.equal(vary(state, '¿Qué día es hoy?', 'q', false), '¿Qué día es hoy?', 'an instruction is never reworded');
+});
+
+test('variables: the shared catalogue names the same 16 variables as the definition', async () => {
+  const { VARIABLE_CATALOGUE, variableLabel, variableNames } = await import('../shared/variables');
+  assert.deepEqual(
+    [...VARIABLE_CATALOGUE],
+    L.definition.variables.map(({ id, name, instrument }) => ({ id, name, instrument })),
+  );
+  const names = variableNames(undefined);
+  assert.equal(variableLabel(16, names), 'Variable 16 (Ansiedad / depresión)');
+  assert.equal(variableLabel(99, names), 'Variable 99');
+});
+
+test('variables: the exports name every variable, also in results saved without the catalogue', async () => {
+  const { buildResultExportCsv, buildResultExportJson } = await import('../src/protocolExport');
+  const sim = new Sim().start();
+  sim.goto('1.3');
+  sim.send({ type: 'observation', eventId: 'o', kind: 'observation', code: '1.3.b03', source: 'manual_simulation' });
+  const { variables: _omit, ...old } = buildProtocolResult(L, sim.s, 'partial', '2025-01-06T10:05:00.000Z');
+  const evaluation = { id: 'e', patientCode: 'P-1', startedAt: '2025-01-06T10:00:00.000Z' } as never;
+  const json = JSON.parse(buildResultExportJson(evaluation, old as never));
+  assert.equal(json.result.variables.length, 16);
+  assert.equal(json.result.evidence[0].variableName, 'Hemianopsia');
+  const csv = buildResultExportCsv(evaluation, old as never);
+  assert.match(csv.split('\r\n')[0]!, /variable,nombre_variable,valor_marca,criterio$/);
+  assert.ok(csv.includes(',5,Hemianopsia,,deja cubiertos sin guardar'), 'a simulated mark has no value but keeps its criterion');
+});
+
+test('variables: a name with its own parenthesis is not nested in another', async () => {
+  const { variableLabel, variableNames } = await import('../shared/variables');
+  assert.equal(variableLabel(13, variableNames(undefined)), 'Variable 13 · Disartria (articulación / tono)');
 });

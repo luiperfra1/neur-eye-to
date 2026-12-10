@@ -60,7 +60,7 @@ export const MOTOR_OUTCOMES: Record<string, MotorOutcomeOption[]> = {
     { code: '3.1.fail', label: 'No consigue colocar los platos llanos', result: 'not_completed', kind: 'task_not_completed', advances: true },
   ],
   '3.2': [
-    { code: '3.2.ok', label: 'Coloca los 4 platos hondos correctamente encima de los llanos', result: 'completed', kind: 'task_completed', advances: true },
+    { code: '3.2.ok', label: 'Coloca un plato hondo para cada persona', result: 'completed', kind: 'task_completed', advances: true },
     { code: '3.2.wrong_order', label: 'Coloca los platos hondos en orden/posición incorrecta o incompletos', result: 'completed_with_errors', kind: 'task_completed', advances: true },
     { code: '3.2.b03', label: 'Pone platos llanos en vez de hondos', result: 'wrong_object', kind: 'branch', branchId: '3.2.b03', advances: true },
     { code: '3.2.fail', label: 'No consigue colocar los platos hondos', result: 'not_completed', kind: 'task_not_completed', advances: true },
@@ -77,7 +77,7 @@ export const MOTOR_OUTCOMES: Record<string, MotorOutcomeOption[]> = {
     { code: '5.1.fail', label: 'No consigue recoger las servilletas', result: 'not_completed', kind: 'task_not_completed', advances: true },
   ],
   '5.2': [
-    { code: '5.2.ok', label: 'Dobla las 4 servilletas por la mitad y las coloca encima de cada plato hondo sentado', result: 'completed', kind: 'task_completed', advances: true },
+    { code: '5.2.ok', label: 'Desdobla, dobla por la mitad y coloca una servilleta en cada sitio, sentado', result: 'completed', kind: 'task_completed', advances: true },
     { code: '5.2.wrong_fold', label: 'Dobla de forma incorrecta o coloca en posición errónea/incompleta', result: 'completed_with_errors', kind: 'task_completed', advances: true },
     { code: '5.2.b02', label: 'Se levanta para colocar las servilletas (observación)', result: 'observation', kind: 'branch', branchId: '5.2.b02', advances: false },
     { code: '5.2.fail', label: 'No consigue doblar ni colocar las servilletas', result: 'not_completed', kind: 'task_not_completed', advances: true },
@@ -89,9 +89,9 @@ export const MOTOR_OUTCOMES: Record<string, MotorOutcomeOption[]> = {
     { code: '6.1.fail', label: 'No consigue colocar los vasos', result: 'not_completed', kind: 'task_not_completed', advances: true },
   ],
   '7.1': [
-    { code: '7.1.ok', label: 'Revisa alrededor de la mesa y vuelve a sentarse en la silla inicial', result: 'completed', kind: 'task_completed', advances: true },
-    { code: '7.1.partial', label: 'Revisa parcialmente o se sienta en otra silla', result: 'completed_with_errors', kind: 'task_completed', advances: true },
-    { code: '7.1.fail', label: 'No revisa la mesa ni vuelve a sentarse', result: 'not_completed', kind: 'task_not_completed', advances: true },
+    { code: '7.1.ok', label: 'Vuelve a sentarse en la silla inicial', result: 'completed', kind: 'task_completed', advances: true },
+    { code: '7.1.partial', label: 'Se sienta en otra silla', result: 'completed_with_errors', kind: 'task_completed', advances: true },
+    { code: '7.1.fail', label: 'No vuelve a sentarse', result: 'not_completed', kind: 'task_not_completed', advances: true },
   ],
 };
 

@@ -21,6 +21,10 @@ export const markSchema = z
     weight: z.union([z.literal(1), z.literal(0.5)]),
     text: z.string(),
     condition: z.string().nullable(),
+    /** Scoring criterion of the UAH document (its red «marcar (-1)/(-0,5)» text). The mark scores −weight. */
+    criterion: z.string().nullable().optional(),
+    /** The mark only applies when an earlier step ended this way (e.g. «no recuerda dónde los dejó» needs 1.3 done). */
+    requires: z.object({ node: z.string(), outcome: z.literal('completed') }).strict().optional(),
   })
   .strict();
 export const branchSchema = z
@@ -41,6 +45,20 @@ export const branchSchema = z
     conditionSource: z.string(),
     nextSource: z.string(),
     sourceRef,
+    /** An observation that keeps the step open but ends it at the next silence («Esperar 10 s; si no continúa → 2.1»). */
+    afterSilence: z.object({ to: z.string(), jump: z.boolean() }).strict().optional(),
+  })
+  .strict();
+/** How a step depends on an earlier one: it needs it (and is skipped otherwise), recalls what it said, or uses its result. */
+export const dependencySchema = z
+  .object({
+    node: z.string(),
+    kind: z.enum(['requires', 'recall', 'context']),
+    note: z.string(),
+    /** Expected answer, for a recall of something said earlier («izquierda», «Marta»…). */
+    expected: z.string().optional(),
+    /** Only with kind «requires»: the step is skipped when the earlier one was never presented. */
+    onUnmet: z.literal('skip').optional(),
   })
   .strict();
 export const nodeVisionSchema = z
@@ -81,6 +99,12 @@ export const nodeSchema = z
     noAutoRepeat: z.boolean().optional(),
     /** ENG-UAH Vision subsystem metadata (phase codes, active detectors and motor rescue window). */
     vision: nodeVisionSchema.optional(),
+    /** Code of the step in the UAH document (F0.1.L1, F1.1.1, F1.2.2.L3…). */
+    code: z.string().optional(),
+    /** Step of the table-setting phase it belongs to (P1–P7). */
+    step: z.string().optional(),
+    /** Earlier steps this one depends on. */
+    dependsOn: z.array(dependencySchema).optional(),
   })
   .strict();
 export const definitionSchema = z
@@ -102,6 +126,15 @@ export const definitionSchema = z
       z.object({ parent: z.string(), trigger: z.string(), children: z.array(z.string()).min(1), triggerLabel: z.string() }),
     ),
     nodes: z.array(nodeSchema),
+    /** Names of the phases (F0–F3) and of the table-setting steps (P1–P7). */
+    phases: z.array(z.object({ id: z.number().int().min(0).max(3), code: z.string(), name: z.string() }).strict()).optional(),
+    steps: z.array(z.object({ id: z.string(), name: z.string(), nodes: z.array(z.string()).min(1) }).strict()).optional(),
+    /** Cross-cutting rules (R1–R5) and the population the activity is not meant for. */
+    rules: z.array(z.object({ id: z.string(), description: z.string(), variables: z.array(z.number().int()) }).strict()).optional(),
+    exclusions: z.array(z.string()).optional(),
+    scoringNotes: z.array(z.string()).optional(),
+    /** Further documents merged into the definition, besides the primary source. */
+    sources: z.array(z.object({ file: z.string(), sha256: z.string(), author: z.string(), role: z.string() }).strict()).optional(),
   })
   .strict();
 export const interactionOverlaySchema = z
@@ -159,6 +192,8 @@ export type Evidence = {
   rule: string | null;
   /** The rule text of the source document, never the patient's words. */
   text: string;
+  /** Scoring criterion of the UAH document, when it gives one. */
+  criterion?: string;
   at: string;
 };
 export type PainMeasure = {
@@ -474,7 +509,9 @@ export type VisitDetail = Omit<TaskResult, 'visits' | 'visitDetails' | 'selectio
   /** Every variant presented inside this visit, in order, when the adaptation changed during it. */
   variants?: Array<'standard' | 'supported'>;
   /** Why the step was not asked or not evaluated, when it was not. */
-  reason: 'communication_support' | 'branch_jump' | 'manual_skip' | null;
+  reason: 'communication_support' | 'branch_jump' | 'manual_skip' | 'requirement_unmet' | null;
+  /** With reason «requirement_unmet»: the earlier step that was never presented. */
+  requirement?: string;
   /** True while this visit is the one being presented. */
   presenting: boolean;
   answers: Array<AnswerRecord & { description: string | null }>;
@@ -510,6 +547,15 @@ export type ProtocolResult = {
   protocol: { id: string; title: string; definitionVersion: string; definitionHash: string; interactionProfileVersion: string };
   /** Catalogue of the observed variables (1–16) with their names; absent in results saved before it existed. */
   variables?: Array<{ id: number; name: string; instrument: string }>;
+  /** Structure and rules of the protocol, to read the report; absent in results saved before it existed. */
+  structure?: {
+    phases: Array<{ id: number; code: string; name: string }>;
+    steps: Array<{ id: string; name: string; nodes: string[] }>;
+    rules: Array<{ id: string; description: string; variables: number[] }>;
+    exclusions: string[];
+    /** UAH code of every node, and the earlier steps it depends on. */
+    nodes: Record<string, { code?: string; step?: string; dependsOn?: Array<{ node: string; kind: string; note: string; expected?: string }> }>;
+  };
   outcome: 'completed' | 'partial' | 'cancelled' | 'interrupted';
   generatedAt: string;
   communicationSupport: { enabled: boolean; changes: InteractionState['changes'] };

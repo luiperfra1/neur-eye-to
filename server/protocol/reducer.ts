@@ -259,7 +259,8 @@ class Machine {
     if (b.trigger === 'complete' && source !== 'mqtt') return;
     const clarifyCount = this.s.log.filter((l) => l.code === b.id && l.visitId === this.s.visitId).length;
     for (const m of b.marks) {
-      const guard = evaluateGuard(m.condition, { facts, referenceDate: this.s.referenceDate, clarifyCount });
+      const met = !m.requires || this.completedNode(m.requires.node);
+      const guard = met ? evaluateGuard(m.condition, { facts, referenceDate: this.s.referenceDate, clarifyCount }) : 'not_applicable';
       // A completion event proves the task ended, not every metric attached to that row.
       const status: EvidenceStatus =
         guard === 'not_applicable'
@@ -280,6 +281,7 @@ class Machine {
         source,
         rule: b.rule,
         text: m.condition ? `${m.condition}: ${m.text}` : m.text,
+        ...(m.criterion ? { criterion: m.criterion } : {}),
         at: this.ctx.at,
       });
     }
@@ -345,9 +347,31 @@ class Machine {
       : this.text(node);
   }
 
+  /** An earlier step this one needs and that was never presented (F2.2 recalls what 1.3 said). */
+  private unmetRequirement(node: ProtocolNode): string | null {
+    for (const d of node.dependsOn ?? [])
+      if (d.onUnmet === 'skip' && !this.s.exposures.some((e) => e.nodeId === d.node)) return d.node;
+    return null;
+  }
+  /** The step was done: completed, or ended by an observation that lets it go on (cutlery partly put away). */
+  private completedNode(id: string): boolean {
+    const n = this.node(id);
+    return (
+      this.s.completions.some((c) => c.taskId === id) ||
+      (this.s.answers ?? []).some((a) => a.nodeId === id && !!n.branches.find((b) => b.id === a.branchId)?.afterSilence)
+    );
+  }
+
   enterMain(id: string, replaceTop = false): void {
     const s = this.s;
     const node = this.node(id);
+    const unmet = this.unmetRequirement(node);
+    if (unmet) {
+      // Asking about something the person never heard would be meaningless: the step is skipped and says why.
+      s.visitId = this.ctx.id();
+      s.skipped.push({ nodeId: node.id, visitId: s.visitId, cause: `requirement:${unmet}` });
+      return node.next === COMPLETED ? this.finish() : this.enterMain(node.next, replaceTop);
+    }
     const sup = this.adapted ? node.communicationSupport : undefined;
     if (sup?.mode === 'omit') {
       // A purely oral question is not asked: it is recorded as omitted and the structural order continues.
@@ -546,8 +570,19 @@ class Machine {
   }
 
   silenceStep(node: ProtocolNode, source: EventSource) {
+    const s = this.s;
     const r = this.rep(node.id);
     const pick = (t: Branch['trigger']) => node.branches.find((b) => b.trigger === t)!;
+    // «Deja cubiertos sin guardar — esperar 10 s; si no continúa → 2.1»: the observation already marked; no repetitions.
+    const held = node.branches.find(
+      (b) => b.afterSilence && s.log.some((l) => l.visitId === s.visitId && l.nodeId === node.id && l.code === b.id),
+    );
+    if (held) {
+      const { to, jump } = held.afterSilence!;
+      return this.takeBranch(node, { ...held, trigger: 'answer', to, jump, reply: null, silent: true, marks: [] }, source, undefined, undefined, null, {
+        logAs: 'after_silence',
+      });
+    }
     if (node.noAutoRepeat || r.automatic >= 2) return this.takeBranch(node, pick('silence_final'), source);
     const b = pick(r.automatic === 0 ? 'silence1' : 'silence2');
     r.automatic++;

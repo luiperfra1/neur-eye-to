@@ -1,0 +1,4964 @@
+{
+ "document": "ADL_v2.xlsx",
+ "sha256": "607f88530bd350a926a9b759986e32c19830e89b4fbfba2b7ddda280eba8fc84",
+ "author": "UAH",
+ "legend": {
+  "exclusions": [
+   "Pacientes con hipoacusia, Minimental bajo y afasia mixta o sensitiva."
+  ],
+  "rules": [
+   {
+    "id": "R1",
+    "description": "Tras cada locución del asistente se esperan 10 segundos antes de evaluar la respuesta.",
+    "variables": []
+   },
+   {
+    "id": "R2",
+    "description": "Si la persona no responde o no actúa en 10 s, se repite hasta 2 veces: la 1.ª repetición es la misma pregunta («Si no le importa, le repito…»); la 2.ª es una frase más directa. Al llegar a la 2.ª repetición se marcan las variables. Si sigue sin responder, se continúa según el paso.",
+    "variables": []
+   },
+   {
+    "id": "R3",
+    "description": "Siempre que la persona hable, en cualquier momento de la actividad: valorar disartria.",
+    "variables": [
+     13
+    ]
+   },
+   {
+    "id": "R4",
+    "description": "En la tarea cuando se solicita a la persona decir “listo” o “ya está” es el momento en el que la parte visual debe interactuar con la que emite el mensaje para pasar a la siguiente acción",
+    "variables": []
+   },
+   {
+    "id": "R5",
+    "description": "Si la persona pide que se le repita («¿Me lo puede repetir?») en cualquier pregunta o instrucción: el asistente dice «Claro, se lo repito» y repite la locución.",
+    "variables": []
+   }
+  ],
+  "routes": [
+   {
+    "id": "T1",
+    "description": "Desde la silla hasta coger la primera silla para levantarla.",
+    "step": "1.1"
+   },
+   {
+    "id": "T2",
+    "description": "Desde la mesa (tras bajar las sillas) hasta la encimera donde están los cubiertos.",
+    "step": "1.3"
+   },
+   {
+    "id": "T3",
+    "description": "Desde que coge el mantel hasta la mesa.",
+    "step": "2.1"
+   },
+   {
+    "id": "T4",
+    "description": "Desde que coge las servilletas hasta que se sienta.",
+    "step": "5.1"
+   },
+   {
+    "id": "T5",
+    "description": "Desde que se levanta de la silla hasta que se pone enfrente del armario de los vasos.",
+    "step": "6.1"
+   }
+  ],
+  "notes": [
+   "Los números del 1 al 16 que aparecen en este documento identifican VARIABLES (p. ej. 1 = Memoria), no son puntos. La lista completa está en el apartado 2.",
+   "Las variables marcadas con asterisco (p. ej. 8*) se puntúan con 0,5; el resto, con 1.",
+   "Se pregunta 3 veces (F0.1, 2.2 y F2.4) y se registran las 3 medidas.",
+   "Si no completa el trayecto o tarda más que la norma → 7 · Marcha."
+  ]
+ },
+ "variables": [
+  {
+   "id": 1,
+   "name": "Memoria",
+   "instrument": "RBMT",
+   "steps": "F0.3 · 1.3 · 3.1 · 4.1 · 5.1 · 6.3 · 7.1 · F2.2 · F3.1 + todos (R5)"
+  },
+  {
+   "id": 2,
+   "name": "Apraxia",
+   "instrument": "TULIA",
+   "steps": "F0.4 · 5.2"
+  },
+  {
+   "id": 3,
+   "name": "Atención / funciones ejecutivas / velocidad de procesamiento",
+   "instrument": "TMT A-B",
+   "steps": "F0.2 · 1.3 · 2.2 + todos (R2, R5)"
+  },
+  {
+   "id": 4,
+   "name": "Dolor",
+   "instrument": "BPI y Algometría",
+   "steps": "F0.1 · 2.2 · F2.4"
+  },
+  {
+   "id": 5,
+   "name": "Hemianopsia",
+   "instrument": "FLASH",
+   "steps": "F0.2 · 1.3"
+  },
+  {
+   "id": 6,
+   "name": "Heminegligencia",
+   "instrument": "Cancelación de estrellas",
+   "steps": "F0.2 · 1.3 · 2.1 · 3.1 · 3.2 · 4.1 · 5.2 · 6.1"
+  },
+  {
+   "id": 7,
+   "name": "Marcha",
+   "instrument": "TUG",
+   "steps": "1.1 · 1.3 · 2.1 · 5.1 · 6.1"
+  },
+  {
+   "id": 8,
+   "name": "Equilibrio estático",
+   "instrument": "SOT/LOS",
+   "steps": "1.1 · 1.2 · 1.3 · 2.1 · 3.1 · 3.2 · 4.1 · 5.1 · 6.1"
+  },
+  {
+   "id": 9,
+   "name": "Control motor grueso",
+   "instrument": "BBT",
+   "steps": "1.1 · 1.2 · 2.1 · 3.1 · 3.2 · 6.1"
+  },
+  {
+   "id": 10,
+   "name": "Control motor fino",
+   "instrument": "NHPT",
+   "steps": "1.3 · 2.1 · 4.1 · 5.2"
+  },
+  {
+   "id": 11,
+   "name": "Hemiplejia / hemiparesia (usa solo un lado)",
+   "instrument": "Diagnóstico médico (Matilde/Áurea)",
+   "steps": "1.1 · 1.2 · 3.1 · 3.2 · 4.1 · 5.1 · 5.2 · 6.1"
+  },
+  {
+   "id": 12,
+   "name": "Pérdida de fuerza",
+   "instrument": "Dinamómetro (sillas)",
+   "steps": "1.1 · 1.2"
+  },
+  {
+   "id": 13,
+   "name": "Disartria (articulación / tono)",
+   "instrument": "Diagnóstico médico (Matilde)",
+   "steps": "Todos (regla R3: siempre que hable)"
+  },
+  {
+   "id": 14,
+   "name": "Afasia motora (lenguaje ininteligible)",
+   "instrument": "QAB",
+   "steps": "2.2 · 4.2 + todos (R2)"
+  },
+  {
+   "id": 15,
+   "name": "Anhedonia / apatía",
+   "instrument": "LARS",
+   "steps": "2.2 · 4.2 · 6.2 · F2.3 · F2.5"
+  },
+  {
+   "id": 16,
+   "name": "Ansiedad / depresión",
+   "instrument": "Mini-DASS",
+   "steps": "F0.1 · 2.2 · 4.2 · 6.4 · F2.3 · F2.5"
+  }
+ ],
+ "phases": [
+  {
+   "id": 0,
+   "code": "F0",
+   "name": "Entrada y orientación"
+  },
+  {
+   "id": 1,
+   "code": "F1",
+   "name": "Poner la mesa"
+  },
+  {
+   "id": 2,
+   "code": "F2",
+   "name": "Conversación sentado"
+  },
+  {
+   "id": 3,
+   "code": "F3",
+   "name": "Memoria prospectiva y cierre"
+  }
+ ],
+ "steps": [
+  {
+   "id": "P1",
+   "name": "Sillas y clasificación de cubiertos",
+   "firstCode": "F1.1.1"
+  },
+  {
+   "id": "P2",
+   "name": "Extender el mantel",
+   "firstCode": "F.1.2"
+  },
+  {
+   "id": "P3",
+   "name": "Poner los platos",
+   "firstCode": "F1.3.1"
+  },
+  {
+   "id": "P4",
+   "name": "Poner los cubiertos",
+   "firstCode": "F1.4.1"
+  },
+  {
+   "id": "P5",
+   "name": "Poner las servilletas",
+   "firstCode": "F1.5.1"
+  },
+  {
+   "id": "P6",
+   "name": "Poner los vasos",
+   "firstCode": "F1.6"
+  },
+  {
+   "id": "P7",
+   "name": "Fin de la tarea",
+   "firstCode": "F1.7.1"
+  }
+ ],
+ "detail": [
+  {
+   "code": "F0.1",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "F0.1 · Saludo inicial, estado del día y dolor"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F0.1.L1",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "Locución 1 — Saludo"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "Hola, le doy la bienvenida. Soy Marta y voy a acompañarle durante toda la actividad. Estaré aquí, aunque no me vea. ¿Cómo se encuentra hoy?",
+   "branches": [
+    {
+     "row": 9,
+     "condition": "Responde normal (“bien”, “regular”, “un poco cansado”…)",
+     "reply": "Entendido, gracias por decírmelo. A continuación, vamos a comenzar con una pequeña prueba para valorar cómo se encuentra. No es un examen, simplemente queremos conocer su estado actual. Le iré indicando lo que tiene que hacer paso a paso y, si en algún momento necesita parar, me lo dice sin problema.",
+     "next": "→ Locución 2 (dolor)",
+     "marks": [
+      {
+       "row": 9,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "Si el contenido no es positivo",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 10,
+     "condition": "Dice que se encuentra muy mal o no quiere seguir",
+     "reply": "No se preocupe. Vamos a parar y enseguida entrará alguien a estar con usted.",
+     "next": "DETENER ACTIVIDAD",
+     "marks": []
+    },
+    {
+     "row": 11,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 11,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 12,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿cómo se encuentra hoy?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 13,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor, ¿cómo se encuentra hoy?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 13,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 14,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 15,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Locución 2 (dolor)",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F0.1.L2",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "Locución 2 — Dolor (1.ª medida)"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "Del 0 al 5, donde 0 es nada de dolor y 5 el peor dolor imaginable, ¿cuánto dolor tiene ahora?",
+   "branches": [
+    {
+     "row": 20,
+     "condition": "Responde un número",
+     "reply": "Vale, vamos a continuar.",
+     "next": "→ F0.2",
+     "marks": [
+      {
+       "row": 20,
+       "variable": 4,
+       "weight": 1,
+       "label": "Dolor",
+       "description": "Anotar el número (1.ª medida)",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 21,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 21,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 22,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 23,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: del 0 al 5, ¿cuánto dolor tiene ahora?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 24,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame un número del 0 al 5: ¿cuánto le duele ahora?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 24,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 25,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 26,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F0.2",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F0.2",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "F0.2 · Instrucción de memoria prospectiva (imán)"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Antes de empezar, una cosa importante: ¿ve el imán que está pegado en la puerta de la nevera? Fíjese bien, porque al final de la actividad le preguntaré sobre él.",
+   "branches": [
+    {
+     "row": 31,
+     "condition": "Responde cualquier cosa (sí, no, pregunta, duda…)",
+     "reply": "Tan solo fíjese bien en ese imán, le preguntaré sobre él al final. Continuamos.",
+     "next": "→ F0.3",
+     "marks": [
+      {
+       "row": 31,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": null,
+       "criterion": "si no dirige la mirada hacia el imán",
+       "score": -1.0
+      },
+      {
+       "row": 32,
+       "variable": 5,
+       "weight": 1,
+       "label": "Hemianopsia",
+       "description": null,
+       "criterion": "si dirige la mirada hacia el imán F02 pero pregunta donde está o indica que no lo ve (Información de movimiento + asistente conversacional)",
+       "score": -1.0
+      },
+      {
+       "row": 33,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 34,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 34,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 35,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿ve el imán que está pegado en la puerta de la nevera?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 36,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Mire la puerta de la nevera, por favor. ¿Ve el imán?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 36,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 37,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 38,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "No se preocupe. Tan solo recuerde que le preguntaré sobre ese imán al final. Continuamos.",
+     "next": "→ F0.3",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F0.3",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "F0.3 · Orientación temporal y autobiográfica"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F0.3.L1",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "Locución 1 — Día de la semana"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "Dígame, ¿sabe qué día de la semana es hoy?",
+   "branches": [
+    {
+     "row": 44,
+     "condition": "Dice un día",
+     "reply": "Vale.",
+     "next": "→ Locución 2",
+     "marks": [
+      {
+       "row": 44,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Si el día no es correcto",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 45,
+     "condition": "Responde solo “Sí”",
+     "reply": "¿Qué día?",
+     "next": "Esperar 10 s → Locución 2",
+     "marks": [
+      {
+       "row": 45,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Si el día no es correcto",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 46,
+     "condition": "Responde “No” / no sabe",
+     "reply": "Vale.",
+     "next": "→ Locución 2",
+     "marks": [
+      {
+       "row": 46,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No sabe el día",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 47,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 47,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 48,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿sabe qué día de la semana es hoy?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 49,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor, ¿qué día de la semana es hoy?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 49,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 50,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 51,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Locución 2",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F0.3.L2",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "Locución 2 — Memoria autobiográfica"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "¿Qué ha hecho esta mañana antes de venir aquí?",
+   "branches": [
+    {
+     "row": 56,
+     "condition": "Responde cualquier cosa",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F0.4",
+     "marks": []
+    },
+    {
+     "row": 57,
+     "condition": "Dice “no sé” o “no me acuerdo”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F0.4",
+     "marks": [
+      {
+       "row": 57,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No recuerda",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 58,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 58,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 59,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿qué ha hecho esta mañana antes de venir aquí?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 60,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Cuénteme, por favor, qué ha hecho esta mañana.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 60,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 61,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 62,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F0.4",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F0.4",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "F0.4 · Gestos de praxia y explicación de la actividad"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F0.4.L1",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "Locución 1 — Gesto de tomar sopa"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "Perfecto. Antes de comenzar la actividad necesito que compruebe si esta mesa es adecuada para comer. Necesito que haga el gesto como si tomara sopa con una cuchara. Cuando termine dígame ‘listo’ o ‘ya está’ y pasamos al siguiente.",
+   "branches": [
+    {
+     "row": 68,
+     "condition": "Hace el gesto o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Locución 2",
+     "marks": []
+    },
+    {
+     "row": 69,
+     "condition": "Pregunta qué tiene que hacer",
+     "reply": "Haga el gesto de tomar una sopa con una cuchara y dígame ‘listo’ cuando termine.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 69,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Si se repite 2 veces, Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 70,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 70,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 72,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Haga el gesto de tomar una sopa con una cuchara y dígame ‘listo’ cuando termine.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 73,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, haga como si comiera sopa con una cuchara.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 73,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 74,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 75,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos al siguiente.",
+     "next": "→ Locución 2",
+     "marks": [
+      {
+       "row": 75,
+       "variable": 2,
+       "weight": 1,
+       "label": "Apraxia",
+       "description": "No hace el gesto de tomar sopa con cuchara",
+       "criterion": "Si no hace el gesto de tomar sopa con cuchara F04",
+       "score": -1.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F0.4.L2",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "Locución 2 — Gesto de cortar pan"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "Ahora necesito que haga el gesto de cortar una barra de pan con un cuchillo. Cuando termine dígame ‘listo’ o ‘ya está’ y pasamos al siguiente.",
+   "branches": [
+    {
+     "row": 80,
+     "condition": "Hace el gesto o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Locución 3",
+     "marks": []
+    },
+    {
+     "row": 81,
+     "condition": "Pregunta qué tiene que hacer",
+     "reply": "Haga el gesto de cortar una barra de pan con un cuchillo y dígame ‘listo’ cuando termine.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 81,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Si se repite 2 veces, Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 82,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 83,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 83,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 84,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 85,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Haga el gesto de cortar una barra de pan con un cuchillo y dígame ‘listo’ cuando termine.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 86,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, haga como si cortara pan con un cuchillo.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 86,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 87,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 88,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos al siguiente.",
+     "next": "→ Locución 3",
+     "marks": [
+      {
+       "row": 88,
+       "variable": 2,
+       "weight": 1,
+       "label": "Apraxia",
+       "description": "No hace el gesto de cortar pan con cuchillo",
+       "criterion": "Si No hace el gesto de cortar pan con cuchillo F04",
+       "score": -1.0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F0.4.L3",
+   "phase": "FASE 0 — Entrada y orientación",
+   "titles": [
+    "Locución 3 — Explicación de la actividad"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "Perfecto. La actividad de hoy es poner la mesa para cuatro personas, como si fueran a sentarse a comer ahora mismo. Yo le voy a ir diciendo lo que hay que hacer paso a paso. Cuando termine cada cosa, dígame ‘listo’ o ‘ya está’ y pasamos al siguiente. ¿De acuerdo?",
+   "branches": [
+    {
+     "row": 93,
+     "condition": "Confirma que lo ha entendido (sí, de acuerdo…) o comienza a hacer la actividad",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 1.1",
+     "marks": []
+    },
+    {
+     "row": 94,
+     "condition": "Dice que no entiende o hace preguntas",
+     "reply": "Le decía que vamos a poner la mesa para cuatro personas. Yo le iré guiando paso a paso y usted me dice ‘listo’ cuando termine cada cosa.",
+     "next": "→ Paso 1.1",
+     "marks": []
+    },
+    {
+     "row": 95,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 95,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 96,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Le decía que vamos a poner la mesa para cuatro personas. Yo le iré guiando paso a paso y usted me dice ‘listo’ cuando termine cada cosa. ¿De acuerdo?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 97,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Vamos a poner la mesa para cuatro personas. ¿Empezamos?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 97,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 98,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 99,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 1.1",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "PASO 1 — Sillas y clasificación de cubiertos"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.1.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "1.1 · Subir dos sillas encima de la mesa"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "¡Muy bien! Ahora necesito que compruebe que estas sillas son firmes y robustas para sentarse. Para ello, por favor levántese y suba encima de la mesa las dos sillas que están al otro lado de la mesa. Cuando termine, dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 106,
+     "condition": "Sube las sillas o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 1.2",
+     "marks": [
+      {
+       "row": 106,
+       "variable": 7,
+       "weight": 1,
+       "label": "Marcha",
+       "description": "Se levanta y no llega a las sillas, o tarda más de la norma en llegar (trayecto T1)",
+       "criterion": "Si no lo realiza o Se levanta y no llega a las sillas, o tarda más de la norma en llegar (trayecto T1)",
+       "score": -1.0
+      },
+      {
+       "row": 107,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Estando de pie y parado, delante de las sillas la línea de gravedad sale de la base de sustentación.",
+       "criterion": "Si no lo realiza o Estando de pie y parado, delante de las sillas la línea de gravedad sale de la base de sustentación",
+       "score": -1.0
+      },
+      {
+       "row": 108,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Se apoya durante la acción",
+       "criterion": "Si no lo realiza o apoya durante la acción",
+       "score": -1.0
+      },
+      {
+       "row": 109,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": "Cambia las manos de posición más de dos veces al coger las sillas",
+       "criterion": "Si no lo realiza o Cambia las manos de posición más de dos veces al coger las sillas",
+       "score": -1.0
+      },
+      {
+       "row": 110,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Coge y sube las sillas con un solo brazo",
+       "criterion": "Si no lo realiza o Coge y sube las sillas con un solo brazo",
+       "score": -1.0
+      },
+      {
+       "row": 111,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": "Sube una sola silla",
+       "criterion": "Si no lo realiza o Sube una sola silla",
+       "score": -1.0
+      },
+      {
+       "row": 112,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": "Se le cae una silla",
+       "criterion": "Si no lo realiza o se le cae una silla",
+       "score": -1.0
+      },
+      {
+       "row": 113,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": "Se le cae una silla",
+       "criterion": "Si no lo realiza o se le cae una silla",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 114,
+     "condition": "Duda o pide ayuda",
+     "reply": "[Frase de aclaración de la duda]",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 115,
+     "condition": "Verbaliza que no puede hacerlo",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 1.3 (se salta 1.2)",
+     "marks": [
+      {
+       "row": 115,
+       "variable": 7,
+       "weight": 1,
+       "label": "Marcha",
+       "description": "Fallo y marcar",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 116,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 117,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 118,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 119,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 119,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 120,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Por favor, levántese y suba encima de la mesa las dos sillas que están al otro lado de la mesa. Cuando termine, dígame ‘listo’ o ‘ya está’.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 121,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, suba ahora las dos sillas encima de la mesa.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 121,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 122,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 123,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 1.3 (se salta 1.2)",
+     "marks": [
+      {
+       "row": 123,
+       "variable": 7,
+       "weight": 1,
+       "label": "Marcha",
+       "description": "NO se levanta de su silla",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 124,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 125,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 126,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.1.2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "1.2 · Bajar las sillas"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Muchas gracias por esforzarse, ahora puede bajarlas y dejarlas tal y como estaban, por favor. Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 131,
+     "condition": "Baja las sillas",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 1.3",
+     "marks": [
+      {
+       "row": 131,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Estando de pie y parado delante de las sillas, la línea de gravedad sale de la base de sustentación",
+       "criterion": "Si no lo realiza o Estando de pie y parado delante de las sillas, la línea de gravedad sale de la base de sustentación",
+       "score": -1.0
+      },
+      {
+       "row": 132,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Se apoya durante la acción",
+       "criterion": "Si no lo realiza o Se apoya durante la acción",
+       "score": -1.0
+      },
+      {
+       "row": 133,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": "Si al coger las sillas cambia las manos de posición mas de dos veces",
+       "criterion": "Si no lo realiza o Si al coger las sillas cambia las manos de posición más de dos veces",
+       "score": -1.0
+      },
+      {
+       "row": 134,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Coge y baja las sillas con un solo brazo",
+       "criterion": "Si no lo realiza o Coge y baja las sillas con un solo brazo",
+       "score": -1.0
+      },
+      {
+       "row": 135,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": "Baja una sola silla",
+       "criterion": "Si no lo realiza o Baja una sola silla",
+       "score": -1.0
+      },
+      {
+       "row": 136,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": "Si le cae una silla",
+       "criterion": "Si no lo realiza o se le cae una silla",
+       "score": -1.0
+      },
+      {
+       "row": 137,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": "Si le cae una silla",
+       "criterion": "Si no lo realiza o se le cae una silla",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 138,
+     "condition": "Duda o pide ayuda",
+     "reply": "[Frase de aclaración de la duda]",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 139,
+     "condition": "Verbaliza que no puede, o dice “listo” sin haberlo hecho",
+     "reply": "No se preocupe, vamos a dejarlo. Siéntese por favor en cualquier silla y continuamos.",
+     "next": "→ F2.1 (sin sillas no se puede poner la mesa: se omite el resto de la Fase 1)",
+     "marks": [
+      {
+       "row": 139,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": "Fallo y marcar",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 140,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 141,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 142,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 142,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 143,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Puede bajar las sillas y dejarlas donde estaban, por favor. Cuando termine, dígame ‘listo’ o ‘ya está’.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 144,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, baje ahora las sillas de la mesa.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 144,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 145,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 146,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, vamos a dejarlo. Siéntese por favor en cualquier silla y continuamos.",
+     "next": "→ F2.1 (se omite el resto de la Fase 1)",
+     "marks": [
+      {
+       "row": 146,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 147,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 148,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 149,
+       "variable": 12,
+       "weight": 1,
+       "label": "Pérdida de fuerza",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.1.3",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "1.3 · Clasificación de cubiertos en el cajón 3"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Genial, ahora es necesario que ordene los cubiertos. Acérquese a la encimera y coloque en el cajón número 3 los cubiertos que están encima de la encimera. Ponga las cucharas en el hueco del cajón que está más a la izquierda, los cuchillos en el del medio y los tenedores en el de la derecha. Cuando los haya guardado todos, por favor cierre el cajón y dígame que ha terminado.",
+   "branches": [
+    {
+     "row": 154,
+     "condition": "Guarda los cubiertos o avisa de que ha terminado",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 2.1",
+     "marks": [
+      {
+       "row": 154,
+       "variable": 7,
+       "weight": 1,
+       "label": "Marcha",
+       "description": "No llega a la encimera o tarda más de la norma en llegar (trayecto T2)",
+       "criterion": "Si no lo realiza o No llega a la encimera o tarda más de la norma en llegar (trayecto T2)",
+       "score": -1.0
+      },
+      {
+       "row": 155,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "De pie y parado delante del cajón número 3, la línea de gravedad sale de la base de sustentación",
+       "criterion": "Si no lo realiza o De pie y parado delante del cajón número 3, la línea de gravedad sale de la base de sustentación",
+       "score": -1.0
+      },
+      {
+       "row": 156,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Se apoya durante la acción",
+       "criterion": "Si no lo realiza o Se apoya durante la acción",
+       "score": -1.0
+      },
+      {
+       "row": 157,
+       "variable": 10,
+       "weight": 1,
+       "label": "Control motor fino",
+       "description": "En ningún momento coge los cubiertos individualmente",
+       "criterion": "Si no lo realiza o en ningún momento coge los cubiertos individualmente",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 158,
+     "condition": "Pregunta dónde va cada cubierto",
+     "reply": "Colóquelos como usted crea que es correcto.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 158,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Fallo y marcar",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 159,
+     "condition": "Deja cubiertos sin guardar",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "Esperar 10 s; si no continúa → Paso 2.1",
+     "marks": [
+      {
+       "row": 159,
+       "variable": 5,
+       "weight": 1,
+       "label": "Hemianopsia",
+       "description": "Fallo y marcar",
+       "criterion": "deja cubiertos sin guardar",
+       "score": -1.0
+      },
+      {
+       "row": 160,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 161,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Por favor, acérquese a la encimera y guarde los cubiertos en el cajón número 3. Ponga las cucharas en el hueco del cajón que está más a la izquierda, los cuchillos en el del medio y los tenedores en el de la derecha. Cuando los haya guardado todos, por favor cierre el cajón y dígame que ha terminado.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 162,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, guarde ahora los cubiertos de la encimera en el cajón 3.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 162,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 163,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 164,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 2.1",
+     "marks": [
+      {
+       "row": 164,
+       "variable": 7,
+       "weight": 1,
+       "label": "Marcha",
+       "description": "no llega a la encimera o tarda más de la norma en llegar (trayecto T2)",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 165,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 166,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 167,
+       "variable": 10,
+       "weight": 1,
+       "label": "Control motor fino",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "PASO 2 — Extender el mantel"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.2.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "2.1 · Coger y extender el mantel (bimanual). En paralelo: Mientras se ejecuta este paso se lanza la conversación 2.2 (doble tarea)."
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "¡Buen trabajo! Ahora vamos con el siguiente paso: extienda el mantel sobre la mesa. El mantel está doblado en el cajón 1. Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 173,
+     "condition": "Extiende el mantel o avisa de que ha terminado",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 3.1",
+     "marks": [
+      {
+       "row": 173,
+       "variable": 7,
+       "weight": 0.5,
+       "label": "Marcha",
+       "description": "No llega a la mesa o tarda más de la norma en llegar (trayecto T3)",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 174,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": "al agacharse a coger el mentel",
+       "criterion": "al agacharse a coger el mantel",
+       "score": -0.5
+      },
+      {
+       "row": 175,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": "Se apoya al agacharse o al colocar el mantel en la mesa",
+       "criterion": "Se apoya al agacharse o al colocar el mantel en la mesa",
+       "score": -0.5
+      },
+      {
+       "row": 176,
+       "variable": 9,
+       "weight": 0.5,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": "No coge el mantel o se le cae",
+       "score": -0.5
+      },
+      {
+       "row": 177,
+       "variable": 10,
+       "weight": 0.5,
+       "label": "Control motor fino",
+       "description": null,
+       "criterion": "No coge el mantel o se le cae",
+       "score": -0.5
+      },
+      {
+       "row": 178,
+       "variable": 6,
+       "weight": 0.5,
+       "label": "Heminegligencia",
+       "description": "Extendido, pero deja una parte grande sin tapar (p. ej. una mitad)",
+       "criterion": "Extendido, pero deja una parte grande sin tapar (p. ej. una mitad)",
+       "score": -0.5
+      }
+     ]
+    },
+    {
+     "row": 179,
+     "condition": "No encuentra el mantel",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 3.1",
+     "marks": [
+      {
+       "row": 179,
+       "variable": 7,
+       "weight": 0.5,
+       "label": "Marcha",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 180,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 181,
+       "variable": 9,
+       "weight": 0.5,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 182,
+       "variable": 10,
+       "weight": 0.5,
+       "label": "Control motor fino",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 183,
+       "variable": 6,
+       "weight": 0.5,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 184,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 184,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 185,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 186,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Por favor, extienda el mantel sobre la mesa, está doblado en el cajón 1. Cuando termine dígame ‘listo’ o ‘ya está’.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 187,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, coja el mantel del cajón 1 y póngalo en la mesa.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 187,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 188,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 189,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 3.1",
+     "marks": [
+      {
+       "row": 189,
+       "variable": 7,
+       "weight": 0.5,
+       "label": "Marcha",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 190,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 191,
+       "variable": 9,
+       "weight": 0.5,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 192,
+       "variable": 10,
+       "weight": 0.5,
+       "label": "Control motor fino",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 193,
+       "variable": 6,
+       "weight": 0.5,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.2.2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "2.2 · Conversación durante el mantel [DOBLE TAREA]. Se activa cuando la persona se pone delante del cajón 1. Las 7 preguntas van seguidas; la persona sigue con el mantel."
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.2.2.L1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 1 de 7",
+   "utterance": "Cuando come en casa, ¿acostumbra a poner mantel o no utiliza ninguno?",
+   "branches": [
+    {
+     "row": 198,
+     "condition": "Responde cualquier cosa (sí, no, a veces…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 2",
+     "marks": []
+    },
+    {
+     "row": 199,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: cuando come en casa, ¿suele poner mantel o no utiliza ninguno?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 199,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "No responde",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 200,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor, ¿pone mantel cuando come en casa?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 200,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Sigue sin responder tras 2 repeticiones",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 201,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 2",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.2.2.L2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 2 de 7",
+   "utterance": "¿Y le gustaría comer más veces acompañado?",
+   "branches": [
+    {
+     "row": 205,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": [
+      {
+       "row": 205,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 206,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": []
+    },
+    {
+     "row": 207,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": []
+    },
+    {
+     "row": 208,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿y le gustaría comer más veces acompañado?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 209,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿le gustaría comer acompañado más a menudo?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 209,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 210,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 211,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.2.2.L3",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 3 de 7",
+   "utterance": "¿Le gusta estar acompañado de gente?",
+   "branches": [
+    {
+     "row": 215,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": []
+    },
+    {
+     "row": 216,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": [
+      {
+       "row": 216,
+       "variable": 15,
+       "weight": 1,
+       "label": "Anhedonia/apatía",
+       "description": "No",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 217,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": []
+    },
+    {
+     "row": 218,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿le gusta estar acompañado de gente?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 219,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿le gusta estar con gente?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 219,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 220,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 221,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.2.2.L4",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 4 de 7",
+   "utterance": "¿Usted disfruta cuando come?",
+   "branches": [
+    {
+     "row": 225,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 5",
+     "marks": []
+    },
+    {
+     "row": 226,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 5",
+     "marks": [
+      {
+       "row": 226,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "No",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 227,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 5",
+     "marks": []
+    },
+    {
+     "row": 228,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿usted disfruta cuando come?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 229,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿disfruta comiendo?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 229,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 230,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 231,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 5",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.2.2.L5",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 5 de 7",
+   "utterance": "¿Está usted preocupado por no hacer esta actividad bien?",
+   "branches": [
+    {
+     "row": 235,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 6",
+     "marks": [
+      {
+       "row": 235,
+       "variable": 15,
+       "weight": 1,
+       "label": "Anhedonia/apatía",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 236,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 237,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 6",
+     "marks": []
+    },
+    {
+     "row": 238,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 6",
+     "marks": []
+    },
+    {
+     "row": 239,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿está usted preocupado por no hacer esta actividad bien?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 240,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿le preocupa hacer mal esta actividad?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 240,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 241,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 242,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 6",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.2.2.L6",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 6 de 7",
+   "utterance": "¿Se siente nervioso ahora mismo?",
+   "branches": [
+    {
+     "row": 246,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 7",
+     "marks": [
+      {
+       "row": 246,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 247,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 7",
+     "marks": []
+    },
+    {
+     "row": 248,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 7",
+     "marks": []
+    },
+    {
+     "row": 249,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿se siente nervioso ahora mismo?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 250,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿está nervioso ahora?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 250,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 251,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 252,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 7",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.2.2.L7",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 7 de 7 — Dolor (2.ª medida)",
+   "utterance": "Del 0 al 5, donde 0 es nada de dolor y 5 el peor dolor imaginable, ¿cuánto dolor tiene ahora?",
+   "branches": [
+    {
+     "row": 256,
+     "condition": "Responde un número",
+     "reply": "Vale, continuamos",
+     "next": "→ Paso 3.1 (al terminar el mantel)",
+     "marks": [
+      {
+       "row": 256,
+       "variable": 4,
+       "weight": 1,
+       "label": "Dolor",
+       "description": "Anotar el número (2.ª medida) (hay que recoger el número que ha dicho)",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 257,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 257,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 258,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 259,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: del 0 al 5, ¿cuánto dolor tiene ahora?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 260,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame un número del 0 al 5: ¿cuánto le duele ahora?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 260,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 261,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 262,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 3.1 (al terminar el mantel)",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.3",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "PASO 3 — Poner los platos"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.3.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "3.1 · Platos llanos"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.3.1.L1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "Locución 1 — Instrucción"
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "Ahora vamos a colocar los platos. Por favor, coloque un plato llano en cada sitio de la mesa, uno para cada persona. Los platos están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 269,
+     "condition": "Coloca los platos llanos o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 3.2",
+     "marks": [
+      {
+       "row": 269,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Al estar enfrente del armario 2 y coger o colocar, la línea de gravedad sale de la base de sustentación",
+       "criterion": "Si no lo realiza o Al estar enfrente del armario 2 y coger o colocar, la línea de gravedad sale de la base de sustentación",
+       "score": -1.0
+      },
+      {
+       "row": 270,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 271,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": "Coloca platos solo en un lado de la mesa",
+       "criterion": "Coloca platos solo en un lado de la mesa",
+       "score": -1.0
+      },
+      {
+       "row": 272,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": "Se le cae algún plato",
+       "criterion": "No lo hace o No coloca todos los platos o se le caen",
+       "score": -1.0
+      },
+      {
+       "row": 273,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Transporta los platos con una sola mano",
+       "criterion": "Transporta los platos con una sola mano",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 274,
+     "condition": "No encuentra los platos",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 3.2",
+     "marks": []
+    },
+    {
+     "row": 275,
+     "condition": "Pone platos hondos en vez de llanos",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 4.1 (se salta 3.2; no se marca ninguna variable)",
+     "marks": []
+    },
+    {
+     "row": 276,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Coloque un plato llano en cada sitio de la mesa, están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 277,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, ponga ahora un plato llano para cada persona.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 277,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 278,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 279,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 3.2",
+     "marks": [
+      {
+       "row": 279,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 280,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 281,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 282,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 283,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.3.1.L2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "Locución 2 — ¿Para cuántas personas? Cuándo se activa: Se activa cuando la persona empieza a abrir el armario 2 (platos)."
+   ],
+   "delivery": "LOCUCIÓN · después esperar 10 s",
+   "utterance": "¿Se acuerda usted para cuántas personas había que poner la mesa?",
+   "branches": [
+    {
+     "row": 288,
+     "condition": "Dice “cuatro personas”",
+     "reply": "Muy bien. Continúe, por favor.",
+     "next": "Sigue con la Locución 1",
+     "marks": []
+    },
+    {
+     "row": 289,
+     "condition": "Dice otro número o que no se acuerda",
+     "reply": "Es para cuatro personas. Continúe, por favor.",
+     "next": "Sigue con la Locución 1",
+     "marks": [
+      {
+       "row": 289,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No recuerda",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 290,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿para cuántas personas había que poner la mesa?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 291,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿para cuántas personas ponemos la mesa?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 291,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 292,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 293,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "Es para cuatro personas. Continúe, por favor.",
+     "next": "Sigue con la Locución 1",
+     "marks": [
+      {
+       "row": 293,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No contesta “4”",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.3.2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "3.2 · Platos hondos"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo para cada persona. Los platos hondos están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 298,
+     "condition": "Coloca los platos hondos o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 4.1",
+     "marks": [
+      {
+       "row": 298,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Al estar enfrente del armario 2 y coger o colocar la línea de gravedad sale de la base de sustentación",
+       "criterion": "Si no lo realiza o Al estar enfrente del armario 2 y coger o colocar, la línea de gravedad sale de la base de sustentación",
+       "score": -1.0
+      },
+      {
+       "row": 299,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Se apoya al coger o colocar los platos en la mesa",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 300,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": "Coloca platos solo en un lado de la mesa",
+       "criterion": "Coloca platos solo en un lado de la mesa",
+       "score": -1.0
+      },
+      {
+       "row": 301,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": "Se le cae algún plato",
+       "criterion": "No coloca todos los platos o se le caen",
+       "score": -1.0
+      },
+      {
+       "row": 302,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Transporta los platos con una sola mano",
+       "criterion": "Transporta los platos con una sola mano",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 303,
+     "condition": "No encuentra los platos",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 4.1",
+     "marks": []
+    },
+    {
+     "row": 304,
+     "condition": "Pone platos llanos en vez de hondos",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 4.1 (no se marca ninguna variable)",
+     "marks": []
+    },
+    {
+     "row": 305,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Coloque un plato hondo en cada sitio de la mesa, están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 306,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, ponga ahora un plato hondo para cada persona.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 306,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 307,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 308,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 4.1",
+     "marks": [
+      {
+       "row": 308,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 309,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 310,
+       "variable": 9,
+       "weight": 1,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 311,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.4",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "PASO 4 — Poner los cubiertos"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.4.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "4.1 · Colocación de cubiertos. En paralelo: Mientras se ejecuta este paso se lanza la conversación 4.2 (doble tarea)."
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Ahora vamos a colocar los cubiertos en la mesa. Para ello debe poner para cada persona un tenedor, una cuchara y un cuchillo. Los cubiertos están donde los dejó antes. El tenedor va a la izquierda del plato y la cuchara y el cuchillo a la derecha del plato. Cuando los haya colocado todos, por favor dígame que ha terminado.",
+   "branches": [
+    {
+     "row": 317,
+     "condition": "Coloca los cubiertos o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 5.1",
+     "marks": [
+      {
+       "row": 317,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": "Al coger o colocar, la línea de gravedad sale de la base de sustentación",
+       "criterion": "No lo hace o Al coger o colocar, la línea de gravedad sale de la base de sustentación",
+       "score": -0.5
+      },
+      {
+       "row": 318,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": "Se apoya al coger o colocar los cubiertos en la mesa",
+       "criterion": "No lo hace o Se apoya al coger o colocar los cubiertos en la mesa",
+       "score": -0.5
+      },
+      {
+       "row": 319,
+       "variable": 6,
+       "weight": 0.5,
+       "label": "Heminegligencia",
+       "description": "Coloca cubiertos solo en un lado de la mesa",
+       "criterion": "Coloca cubiertos solo en un lado de la mesa",
+       "score": -0.5
+      },
+      {
+       "row": 320,
+       "variable": 10,
+       "weight": 0.5,
+       "label": "Control motor fino",
+       "description": "Se le cae algún cubierto",
+       "criterion": "No lo hace o Se le cae algún cubierto",
+       "score": -0.5
+      },
+      {
+       "row": 321,
+       "variable": 11,
+       "weight": 0.5,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Transporta los cubiertos con una sola mano",
+       "criterion": "Transporta los cubiertos con una sola mano",
+       "score": -0.5
+      }
+     ]
+    },
+    {
+     "row": 322,
+     "condition": "No los encuentra",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 5.1",
+     "marks": [
+      {
+       "row": 322,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Si no recuerda dónde los dejó",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 323,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Coloque un tenedor, una cuchara y un cuchillo para cada persona. Los cubiertos están donde los dejó antes. Coloque el tenedor a la izquierda del plato y la cuchara y el cuchillo a la derecha del plato. Cuando los haya colocado todos, por favor dígame que ha terminado.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 324,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, ponga ahora un tenedor, una cuchara y un cuchillo para cada persona.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 324,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 325,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 326,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 5.1",
+     "marks": [
+      {
+       "row": 326,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 327,
+       "variable": 6,
+       "weight": 0.5,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 328,
+       "variable": 10,
+       "weight": 0.5,
+       "label": "Control motor fino",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 329,
+       "variable": 11,
+       "weight": 0.5,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.4.2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "4.2 · Conversación durante los cubiertos [DOBLE TAREA]. Cuándo se activa: Se activa cuando la persona se pone delante del cajón. Las 4 preguntas van seguidas."
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.4.2.L1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 1 de 4",
+   "utterance": "¿Me puede decir cómo se llama el cubierto que se usa para comer la sopa?",
+   "branches": [
+    {
+     "row": 334,
+     "condition": "Dice “cuchara”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 2",
+     "marks": []
+    },
+    {
+     "row": 335,
+     "condition": "Dice otra palabra o es ininteligible",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 2",
+     "marks": [
+      {
+       "row": 335,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "No dice “cuchara”",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 336,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿me puede decir cómo se llama el cubierto que se usa para comer la sopa?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 337,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿con qué cubierto se come la sopa?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 337,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 338,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 339,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 2",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.4.2.L2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 2 de 4",
+   "utterance": "¿Le gusta aprender a hacer cosas nuevas?",
+   "branches": [
+    {
+     "row": 343,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": []
+    },
+    {
+     "row": 344,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": [
+      {
+       "row": 344,
+       "variable": 15,
+       "weight": 1,
+       "label": "Anhedonia/apatía",
+       "description": "No",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 345,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": []
+    },
+    {
+     "row": 346,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿le gusta aprender a hacer cosas nuevas?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 347,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿le gusta aprender cosas nuevas?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 347,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 348,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 349,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 3",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.4.2.L3",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 3 de 4",
+   "utterance": "¿Normalmente se emociona con facilidad?",
+   "branches": [
+    {
+     "row": 353,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": [
+      {
+       "row": 353,
+       "variable": 15,
+       "weight": 1,
+       "label": "Anhedonia/apatía",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 354,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": []
+    },
+    {
+     "row": 355,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": []
+    },
+    {
+     "row": 356,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿normalmente se emociona con facilidad?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 357,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿se emociona fácilmente?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 357,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 358,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 359,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Pregunta 4",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.4.2.L4",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [],
+   "delivery": "LOCUCIÓN · 4 de 4",
+   "utterance": "¿Se suele sentir útil al hacer las cosas?",
+   "branches": [
+    {
+     "row": 363,
+     "condition": "Responde afirmativamente (sí, mucho, a veces sí…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 5.1 (al terminar los cubiertos)",
+     "marks": []
+    },
+    {
+     "row": 364,
+     "condition": "Responde negativamente (no, nunca, poco…)",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 5.1 (al terminar los cubiertos)",
+     "marks": [
+      {
+       "row": 364,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "No",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 365,
+     "condition": "Responde otra cosa / no sabe",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 5.1 (al terminar los cubiertos)",
+     "marks": []
+    },
+    {
+     "row": 366,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿se suele sentir útil al hacer las cosas?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 367,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿se siente útil cuando hace cosas?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 367,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 368,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 369,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 5.1 (al terminar los cubiertos)",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.5",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "PASO 5 — Poner las servilletas"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.5.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "5.1 · Coger las servilletas y sentarse"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Ahora vamos a poner las servilletas. Las servilletas están en el cajón 1. Por favor coja las servilletas y siéntese en la silla en la que se encontraba al inicio.” Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 375,
+     "condition": "Coge las servilletas y se sienta, o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 5.2",
+     "marks": [
+      {
+       "row": 375,
+       "variable": 7,
+       "weight": 1,
+       "label": "Marcha",
+       "description": "No llega a la silla o tarda más de la norma en llegar (trayecto T4)",
+       "criterion": "Si no lo realiza o No llega a la silla o tarda más de la norma en llegar (trayecto T4)",
+       "score": -1.0
+      },
+      {
+       "row": 376,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Al agacharse a coger las servilletas, la línea de gravedad sale de la base de sustentación",
+       "criterion": "Si no lo realiza o Al agacharse a coger las servilletas, la línea de gravedad sale de la base de sustentación",
+       "score": -1.0
+      },
+      {
+       "row": 377,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": "Se apoya durante la acción",
+       "criterion": "Si no lo realiza o Se apoya durante la acción",
+       "score": -1.0
+      },
+      {
+       "row": 378,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Transporta las servilletas con una sola mano",
+       "criterion": "Si Transporta las servilletas con una sola mano",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 379,
+     "condition": "No se sienta o pregunta cuál era la silla",
+     "reply": "Por favor, siéntese donde usted crea que estaba.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 379,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Si no recuerda la silla o no se sienta en la misma",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 380,
+     "condition": "No encuentra las servilletas",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 6.1",
+     "marks": []
+    },
+    {
+     "row": 381,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Por favor, coja las servilletas del cajón 1 y siéntese en la silla donde estaba al principio.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 382,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, coja ahora las servilletas y siéntese.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 382,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 383,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 384,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 6.1",
+     "marks": [
+      {
+       "row": 384,
+       "variable": 7,
+       "weight": 1,
+       "label": "Marcha",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 385,
+       "variable": 8,
+       "weight": 1,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 386,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.5.2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "5.2 · Doblar y colocar las servilletas (sentado)"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Ahora, desdoble completamente las servilletas y dóblelas por la mitad. Después, coloque una en cada sitio de la mesa. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado. Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 391,
+     "condition": "Dobla y coloca las servilletas o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 6.1",
+     "marks": [
+      {
+       "row": 391,
+       "variable": 2,
+       "weight": 1,
+       "label": "Apraxia",
+       "description": "No dobla las servilletas",
+       "criterion": "No dobla las servilletas",
+       "score": -1.0
+      },
+      {
+       "row": 392,
+       "variable": 10,
+       "weight": 1,
+       "label": "Control motor fino",
+       "description": "No dobla las servilletas",
+       "criterion": "No dobla las servilletas",
+       "score": -1.0
+      },
+      {
+       "row": 393,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": "Coloca servilletas solo en un lado de la mesa",
+       "criterion": "Coloca servilletas solo en un lado de la mesa",
+       "score": -1.0
+      },
+      {
+       "row": 394,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Dobla las servilletas con una sola mano",
+       "criterion": "Dobla las servilletas con una sola mano",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 395,
+     "condition": "Se levanta para colocarlas",
+     "reply": "Recuerde que no puede levantarse, colóquelas desde donde está sentado.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 396,
+     "condition": "Dice que no puede / que es imposible sin levantarse",
+     "reply": "No se preocupe, ponga las que pueda sin levantarse y pasamos a la siguiente tarea.",
+     "next": "→ Paso 6.1",
+     "marks": []
+    },
+    {
+     "row": 397,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Por favor, desdoble las servilletas, dóblelas por la mitad y coloque una en cada sitio de la mesa, sin levantarse. Cuando termine dígame ‘listo’ o ‘ya está’.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 398,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, doble ahora las servilletas y póngalas en la mesa sin levantarse.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 398,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 399,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 400,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 6.1",
+     "marks": [
+      {
+       "row": 400,
+       "variable": 2,
+       "weight": 1,
+       "label": "Apraxia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 401,
+       "variable": 10,
+       "weight": 1,
+       "label": "Control motor fino",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 402,
+       "variable": 6,
+       "weight": 1,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 403,
+       "variable": 11,
+       "weight": 1,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.6",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "PASO 6 — Poner los vasos"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.6.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "6.1 · Buscar y colocar los vasos. En paralelo: Mientras se ejecuta este paso se lanzan las conversaciones 6.2 → 6.3 → 6.4 (doble tarea)."
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Está haciendo un buen trabajo. Ya casi tenemos la mesa puesta, ¡vamos muy bien! Ahora vamos a poner los vasos. Los vasos están en el armario 2. Ponga un vaso en cada sitio. Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 409,
+     "condition": "Coloca los vasos o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 7.1",
+     "marks": [
+      {
+       "row": 409,
+       "variable": 7,
+       "weight": 0.5,
+       "label": "Marcha",
+       "description": "Desde que se levanta, no llega al armario o tarda más de la norma (trayecto T5)",
+       "criterion": "No lo hace o Desde que se levanta, no llega al armario o tarda más de la norma (trayecto T5)",
+       "score": -0.5
+      },
+      {
+       "row": 410,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": "Al coger o colocar enfrente del armario 2, la línea de gravedad sale de la base de sustentación",
+       "criterion": "No lo hace o Al coger o colocar enfrente del armario 2, la línea de gravedad sale de la base de sustentación",
+       "score": -0.5
+      },
+      {
+       "row": 411,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": "Se apoya al coger o colocar los vasos en la mesa",
+       "criterion": "Se apoya al coger o colocar los vasos en la mesa",
+       "score": -0.5
+      },
+      {
+       "row": 412,
+       "variable": 6,
+       "weight": 0.5,
+       "label": "Heminegligencia",
+       "description": "Coloca vasos solo en un lado de la mesa Coloca vasos solo en un lado de la mesa",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 413,
+       "variable": 9,
+       "weight": 0.5,
+       "label": "Control motor grueso",
+       "description": "Se le cae algún vaso",
+       "criterion": "No lo hace o Se le cae algún vaso",
+       "score": -0.5
+      },
+      {
+       "row": 414,
+       "variable": 11,
+       "weight": 0.5,
+       "label": "Hemiplejia/hemiparesia",
+       "description": "Transporta los vasos con una sola mano",
+       "criterion": "Transporta los vasos con una sola mano",
+       "score": -0.5
+      }
+     ]
+    },
+    {
+     "row": 415,
+     "condition": "No encuentra los vasos",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 7.1",
+     "marks": []
+    },
+    {
+     "row": 416,
+     "condition": "Coloca otro objeto",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 7.1",
+     "marks": []
+    },
+    {
+     "row": 417,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Ponga un vaso en cada sitio de la mesa, están en el armario 2. Cuando termine dígame ‘listo’ o ‘ya está’.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 418,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, ponga ahora un vaso para cada persona.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 418,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 419,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 420,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ Paso 7.1",
+     "marks": [
+      {
+       "row": 420,
+       "variable": 7,
+       "weight": 0.5,
+       "label": "Marcha",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 421,
+       "variable": 8,
+       "weight": 0.5,
+       "label": "Equilibrio estático",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 422,
+       "variable": 6,
+       "weight": 0.5,
+       "label": "Heminegligencia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 423,
+       "variable": 9,
+       "weight": 0.5,
+       "label": "Control motor grueso",
+       "description": null,
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 424,
+       "variable": 11,
+       "weight": 0.5,
+       "label": "Hemiplejia/hemiparesia",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "code": "F1.6.2",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "6.2 · Conversación durante los vasos — gente nueva [DOBLE TAREA]. Cuando se activa: Se activa cuando la persona está delante del armario 2."
+   ],
+   "delivery": "LOCUCIÓN INICIAL",
+   "utterance": "¿Le gusta conocer a gente nueva?",
+   "branches": [
+    {
+     "row": 429,
+     "condition": "Responde afirmativamente",
+     "reply": "Entendido, gracias.",
+     "next": "→ 6.3",
+     "marks": []
+    },
+    {
+     "row": 430,
+     "condition": "Responde negativamente",
+     "reply": "Entendido, gracias.",
+     "next": "→ 6.3",
+     "marks": [
+      {
+       "row": 430,
+       "variable": 15,
+       "weight": 1,
+       "label": "Anhedonia/apatía",
+       "description": "No",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 431,
+     "condition": "Dice que no sabe / no se acuerda",
+     "reply": "No se preocupe, no pasa nada.",
+     "next": "→ 6.3",
+     "marks": []
+    },
+    {
+     "row": 432,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿le gusta conocer a gente nueva?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 433,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿le gusta conocer gente?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 433,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 434,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 435,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ 6.3",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.6.3",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "6.3 · Conversación durante los vasos — nombre del asistente [DOBLE TAREA]"
+   ],
+   "delivery": "LOCUCIÓN INICIAL",
+   "utterance": "¿Se acuerda de mi nombre? Dígame por favor cómo me llamo.",
+   "branches": [
+    {
+     "row": 440,
+     "condition": "Dice “Marta”",
+     "reply": "Genial.",
+     "next": "→ 6.4",
+     "marks": []
+    },
+    {
+     "row": 441,
+     "condition": "Dice otro nombre",
+     "reply": "Genial.",
+     "next": "→ 6.4",
+     "marks": [
+      {
+       "row": 441,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No dice “Marta”",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 442,
+     "condition": "Dice que no se acuerda / no sabe",
+     "reply": "No se preocupe, no pasa nada.",
+     "next": "→ 6.4",
+     "marks": [
+      {
+       "row": 442,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No dice “Marta”",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 443,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, dígame por favor cómo me llamo.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 444,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "¿Cuál es mi nombre?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 444,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 445,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 446,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ 6.4",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.6.4",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "6.4 · Conversación durante los vasos — miedo [DOBLE TAREA]"
+   ],
+   "delivery": "LOCUCIÓN INICIAL ·",
+   "utterance": "Me gustaría conocerle un poco más. ¿En algún momento siente miedo sin ningún motivo?",
+   "branches": [
+    {
+     "row": 451,
+     "condition": "Responde afirmativamente",
+     "reply": "Gracias por contármelo. Por favor avíseme cuando haya terminado de colocar los vasos.",
+     "next": "→ Paso 7.1 (al terminar los vasos)",
+     "marks": [
+      {
+       "row": 451,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 452,
+     "condition": "Responde negativamente u otra cosa",
+     "reply": "Gracias por contármelo. Por favor avíseme cuando haya terminado de colocar los vasos.",
+     "next": "→ Paso 7.1 (al terminar los vasos)",
+     "marks": []
+    },
+    {
+     "row": 453,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, dígame: ¿en algún momento siente miedo sin ningún motivo?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 454,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿siente a veces miedo sin motivo?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 454,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 455,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 456,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Paso 7.1 (al terminar los vasos)",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F1.7",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "PASO 7 — Fin de la tarea"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F1.7.1",
+   "phase": "FASE 1 — Poner la mesa",
+   "titles": [
+    "7.1 · Volver a sentarse"
+   ],
+   "delivery": "LOCUCIÓN INICIAL ·",
+   "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, siéntese en la silla en la que estaba cuando empezamos. Cuando termine dígame ‘listo’ o ‘ya está’.",
+   "branches": [
+    {
+     "row": 462,
+     "condition": "Se sienta en cualquier silla o dice “listo / ya está”",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F2.1",
+     "marks": []
+    },
+    {
+     "row": 463,
+     "condition": "Pregunta cuál era la silla",
+     "reply": "Por favor, siéntese donde usted crea que estaba.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 463,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Si no recuerda la silla o no se sienta en la misma",
+       "criterion": "Si no recuerda la silla o no se sienta en la misma (Información de movimiento + asistente conversacional)",
+       "score": -1.0
+      }
+     ]
+    },
+    {
+     "row": 464,
+     "condition": "Pide que se lo repita («¿Me lo puede repetir?»)",
+     "reply": "Claro, se lo repito. [Repite la locución]",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 464,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 465,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R5",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 466,
+     "condition": "No hace nada o no responde en 10 s (1.ª vez)",
+     "reply": "Por favor, siéntese en la silla en la que estaba al principio.",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 467,
+     "condition": "Sigue sin hacerlo (2.ª vez)",
+     "reply": "Por favor, siéntese ahora.",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 467,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 468,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 469,
+     "condition": "Sigue sin hacerlo tras la 2.ª repetición",
+     "reply": "No se preocupe, pasamos a la siguiente tarea.",
+     "next": "→ F2.1",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F2.1",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "F2.1 · Introducción"
+   ],
+   "delivery": "LOCUCIÓN INICIAL ·",
+   "utterance": "Hoy hemos hecho un buen trabajo. Si le parece bien, vamos a charlar un poco para descansar.",
+   "branches": [
+    {
+     "row": 475,
+     "condition": "Responde afirmativamente",
+     "reply": "Perfecto, muchas gracias.",
+     "next": "→ F2.2",
+     "marks": []
+    },
+    {
+     "row": 476,
+     "condition": "Dice que no quiere hablar",
+     "reply": "No hay problema, pasamos a la última parte.",
+     "next": "→ F3.1",
+     "marks": []
+    },
+    {
+     "row": 477,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Vamos a charlar un poco para descansar. ¿Le parece bien?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 478,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "¿Charlamos un poco?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 478,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 479,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 480,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F2.2",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F2.2",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "F2.2 · Pregunta de memoria (cucharas)"
+   ],
+   "delivery": "LOCUCIÓN INICIAL",
+   "utterance": "¿Recuerda dónde debía poner las cucharas cuando tuvo que ordenar los cubiertos al principio de la actividad? ¿A la derecha, a la izquierda o en el centro?",
+   "branches": [
+    {
+     "row": 485,
+     "condition": "Dice “izquierda” (correcto)",
+     "reply": "Genial.",
+     "next": "→ F2.3",
+     "marks": []
+    },
+    {
+     "row": 486,
+     "condition": "Dice “derecha” o “centro”",
+     "reply": "Genial.",
+     "next": "→ F2.3",
+     "marks": [
+      {
+       "row": 486,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Respuesta incorrecta",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 487,
+     "condition": "Dice que no se acuerda o que no sabe",
+     "reply": "No se preocupe, no pasa nada.",
+     "next": "→ F2.3",
+     "marks": [
+      {
+       "row": 487,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No recuerda",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 488,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "¿Dónde había que colocar las cucharas dentro del cajón: a la derecha, a la izquierda o en el centro?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 489,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: las cucharas, ¿iban a la derecha, a la izquierda o en el centro?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 489,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 490,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 491,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F2.3",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F2.3",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "F2.3 · Aislamiento social"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F2.3.L1",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "Locución 1 — Compañía en casa"
+   ],
+   "delivery": "LOCUCIÓN ·",
+   "utterance": "Cambiando de tema, le voy a hacer varias preguntas algo más personales. ¿Le gustaría sentirse más acompañado en casa?",
+   "branches": [
+    {
+     "row": 497,
+     "condition": "Responde afirmativamente",
+     "reply": "Gracias por contármelo.",
+     "next": "→ Locución 2",
+     "marks": [
+      {
+       "row": 497,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 498,
+     "condition": "Responde negativamente u otra cosa",
+     "reply": "Gracias por contármelo.",
+     "next": "→ Locución 2",
+     "marks": []
+    },
+    {
+     "row": 499,
+     "condition": "No quiere responder / prefiere no hablar de eso",
+     "reply": "Lo entiendo, no hay problema.",
+     "next": "→ F2.4",
+     "marks": []
+    },
+    {
+     "row": 500,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Por favor, ¿podría decirme si le gustaría sentirse más acompañado en casa?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 501,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿le gustaría tener más compañía en casa?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 501,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 502,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 503,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Locución 2",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F2.3.L2",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "Locución 2 — Salir a la calle"
+   ],
+   "delivery": "LOCUCIÓN ·",
+   "utterance": "¿Y le gustaría salir más a la calle?",
+   "branches": [
+    {
+     "row": 508,
+     "condition": "Responde afirmativamente",
+     "reply": "Gracias por compartirlo conmigo. Es importante poder hablar de estas cosas.",
+     "next": "→ F2.4",
+     "marks": []
+    },
+    {
+     "row": 509,
+     "condition": "Responde negativamente",
+     "reply": "Gracias por compartirlo conmigo. Es importante poder hablar de estas cosas.",
+     "next": "→ F2.4",
+     "marks": [
+      {
+       "row": 509,
+       "variable": 15,
+       "weight": 1,
+       "label": "Anhedonia/apatía",
+       "description": "No",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 510,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 511,
+     "condition": "No quiere responder / prefiere no hablar de eso",
+     "reply": "Lo entiendo, no hay problema.",
+     "next": "→ F2.4",
+     "marks": []
+    },
+    {
+     "row": 512,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Por favor, ¿podría decirme si le gustaría salir más a la calle?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 513,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿le gustaría salir más de casa?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 513,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 514,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 515,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F2.4",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F2.4",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "F2.4 · Estado físico actual (dolor)"
+   ],
+   "delivery": "LOCUCIÓN INICIAL ·",
+   "utterance": "Vamos a hablar ahora de cómo se encuentra físicamente. Del 0 al 5, donde 0 es nada de dolor y 5 el peor dolor imaginable, ¿cuánto dolor tiene ahora?",
+   "branches": [
+    {
+     "row": 521,
+     "condition": "Responde un número (o cualquier cosa)",
+     "reply": "Vale. Ya casi hemos terminado, no se preocupe.",
+     "next": "→ F2.5",
+     "marks": [
+      {
+       "row": 521,
+       "variable": 4,
+       "weight": 1,
+       "label": "Dolor",
+       "description": "Hay que recoger el número que ha dicho. Anotar el número (3.ª medida)",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 522,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Por favor, ¿podría decirme si ahora mismo siente dolor?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 523,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame un número del 0 al 5: ¿cuánto le duele ahora?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 523,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 524,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 525,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F2.5",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F2.5",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "F2.5 · Estado de ánimo"
+   ],
+   "delivery": null,
+   "utterance": null,
+   "branches": []
+  },
+  {
+   "code": "F2.5.L1",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "Locución 1 — Ganas de hacer cosas"
+   ],
+   "delivery": "LOCUCIÓN ·",
+   "utterance": "En cuanto a su estado de ánimo, ¿se ve con ganas de hacer cosas?",
+   "branches": [
+    {
+     "row": 531,
+     "condition": "Dice que tiene ganas",
+     "reply": "Gracias por explicarlo.",
+     "next": "→ Locución 2",
+     "marks": []
+    },
+    {
+     "row": 532,
+     "condition": "Dice que no tiene ganas",
+     "reply": "Gracias por explicarlo.",
+     "next": "→ Locución 2",
+     "marks": [
+      {
+       "row": 532,
+       "variable": 15,
+       "weight": 1,
+       "label": "Anhedonia/apatía",
+       "description": "Sin ganas",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 533,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": null,
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 534,
+     "condition": "No quiere responder / prefiere no hablar de eso",
+     "reply": "Lo entiendo, no hay problema.",
+     "next": "→ F3.1",
+     "marks": []
+    },
+    {
+     "row": 535,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Por favor, ¿podría decirme si últimamente se ve con ganas de hacer cosas?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 536,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿tiene ganas de hacer cosas últimamente?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 536,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 537,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 538,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ Locución 2",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F2.5.L2",
+   "phase": "FASE 2 — Conversación sentado",
+   "titles": [
+    "Locución 2 — Preocupaciones"
+   ],
+   "delivery": "LOCUCIÓN ·",
+   "utterance": "¿Y considera que últimamente todo le cuesta un poco más?",
+   "branches": [
+    {
+     "row": 543,
+     "condition": "Responde afirmativamente",
+     "reply": "Gracias por contármelo. Vamos con la última parte.",
+     "next": "→ F3.1",
+     "marks": [
+      {
+       "row": 543,
+       "variable": 16,
+       "weight": 1,
+       "label": "Ansiedad/depresión",
+       "description": "Sí",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 544,
+     "condition": "Responde negativamente u otra cosa",
+     "reply": "Gracias por contármelo. Vamos con la última parte.",
+     "next": "→ F3.1",
+     "marks": []
+    },
+    {
+     "row": 545,
+     "condition": "No quiere responder / prefiere no hablar de eso",
+     "reply": "Lo entiendo, no hay problema. Vamos con la última parte.",
+     "next": "→ F3.1",
+     "marks": []
+    },
+    {
+     "row": 546,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Por favor, ¿podría decirme si hay cosas que le preocupan mucho ahora mismo?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 547,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿hay algo que le preocupe mucho ahora?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 547,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 548,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 549,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "— (no dice nada, solo avanza)",
+     "next": "→ F3.1",
+     "marks": []
+    }
+   ]
+  },
+  {
+   "code": "F3.1",
+   "phase": "FASE 3 — Memoria prospectiva y cierre",
+   "titles": [
+    "F3.1 · Recuerdo del imán y despedida"
+   ],
+   "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
+   "utterance": "Al inicio de la actividad le he pedido que se fijara y se acordara de algo que hay en la cocina para cuando termináramos nuestra actividad. ¿Se acuerda de lo que era?",
+   "branches": [
+    {
+     "row": 555,
+     "condition": "Responde “el imán” (correcto)",
+     "reply": "Genial. Ya hemos terminado. ¡Ha sido un placer conocerle y trabajar con usted, ha hecho muy buen trabajo!",
+     "next": "FIN",
+     "marks": []
+    },
+    {
+     "row": 556,
+     "condition": "Responde otro objeto",
+     "reply": "Genial. Ya hemos terminado. ¡Ha sido un placer conocerle y trabajar con usted, ha hecho muy buen trabajo!",
+     "next": "FIN",
+     "marks": [
+      {
+       "row": 556,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "Objeto incorrecto",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 557,
+     "condition": "Dice que no se acuerda / no sabe",
+     "reply": "No se preocupe, no pasa nada. Ya hemos terminado. ¡Ha sido un placer conocerle y trabajar con usted, ha hecho muy buen trabajo!",
+     "next": "FIN",
+     "marks": [
+      {
+       "row": 557,
+       "variable": 1,
+       "weight": 1,
+       "label": "Memoria",
+       "description": "No recuerda",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 558,
+     "condition": "No responde en 10 s (1.ª vez)",
+     "reply": "Si no le importa, le repito la pregunta: ¿se acuerda de lo que le pedí que recordara al principio?",
+     "next": "Esperar 10 s",
+     "marks": []
+    },
+    {
+     "row": 559,
+     "condition": "Sigue sin responder (2.ª vez)",
+     "reply": "Dígame, por favor: ¿qué había en la nevera que tenía que recordar?",
+     "next": "Esperar 10 s",
+     "marks": [
+      {
+       "row": 559,
+       "variable": 3,
+       "weight": 1,
+       "label": "Atención",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      },
+      {
+       "row": 560,
+       "variable": 14,
+       "weight": 1,
+       "label": "Afasia motora",
+       "description": "Regla R2",
+       "criterion": null,
+       "score": null
+      }
+     ]
+    },
+    {
+     "row": 561,
+     "condition": "Sigue sin responder tras la 2.ª repetición",
+     "reply": "Ya hemos terminado. ¡Ha sido un placer conocerle y trabajar con usted, ha hecho muy buen trabajo!",
+     "next": "FIN",
+     "marks": []
+    }
+   ]
+  }
+ ]
+}

@@ -51,7 +51,7 @@ export function buildProtocolResult(
     const open: Array<string | null> = [...mine.map((a) => a.branchId), ...(mine.length ? [] : logs.map((l) => (['observation', 'answer'].includes(l.kind) ? l.code : null)))];
     for (const code of open) {
       const b = code ? node.branches.find((x) => x.id === code) : undefined;
-      if (b && b.to === null && b.trigger !== 'clarify' && b.trigger !== 'stop' && !observed.some((o) => o.branchId === b.id))
+      if (b && b.to === null && b.trigger !== 'clarify' && b.trigger !== 'stop' && b.id !== branch?.id && !observed.some((o) => o.branchId === b.id))
         observed.push({ branchId: b.id, description: b.description });
     }
     const withdrawn = mine.some((a) => a.trigger === 'stop') || logs.some((l) => l.kind === 'withdrawal');
@@ -123,9 +123,12 @@ export function buildProtocolResult(
           ? 'communication_support'
           : t.status === 'skipped_manual'
             ? 'manual_skip'
-            : t.status === 'skipped_branch' || skipped?.cause.startsWith('branch_jump')
-              ? 'branch_jump'
-              : null,
+            : skipped?.cause.startsWith('requirement:')
+              ? 'requirement_unmet'
+              : t.status === 'skipped_branch' || skipped?.cause.startsWith('branch_jump')
+                ? 'branch_jump'
+                : null,
+      ...(skipped?.cause.startsWith('requirement:') ? { requirement: skipped.cause.slice('requirement:'.length) } : {}),
       presenting: presentingVisit === t.visitId && ex.mainTaskId === t.nodeId,
       answers: answers
         .filter((a) => a.nodeId === t.nodeId && a.visitId === t.visitId)
@@ -152,6 +155,7 @@ export function buildProtocolResult(
       interactionProfileVersion: ex.interaction?.profile.version ?? 'unknown',
     },
     variables: loaded.definition.variables.map(({ id, name, instrument }) => ({ id, name, instrument })),
+    ...(loaded.definition.phases ? { structure: structureOf(loaded) } : {}),
     outcome,
     generatedAt: at,
     communicationSupport: { enabled: !!ex.interaction?.communicationSupport, changes: ex.interaction?.changes ?? [] },
@@ -163,5 +167,26 @@ export function buildProtocolResult(
     answers,
     ...(ex.invalidAttempts?.length ? { invalidAttempts: ex.invalidAttempts } : {}),
     scoring: { status: 'not_configured', rulesVersion: null },
+  };
+}
+
+/** What the report needs to read the protocol: names of phases and steps, rules, and how steps depend on each other. */
+function structureOf(loaded: LoadedDefinition): NonNullable<ProtocolResult['structure']> {
+  const d = loaded.definition;
+  return {
+    phases: d.phases ?? [],
+    steps: d.steps ?? [],
+    rules: d.rules ?? [],
+    exclusions: d.exclusions ?? [],
+    nodes: Object.fromEntries(
+      d.nodes.map((n) => [
+        n.id,
+        {
+          ...(n.code ? { code: n.code } : {}),
+          ...(n.step ? { step: n.step } : {}),
+          ...(n.dependsOn ? { dependsOn: n.dependsOn.map(({ node, kind, note, expected }) => ({ node, kind, note, ...(expected ? { expected } : {}) })) } : {}),
+        },
+      ]),
+    ),
   };
 }

@@ -13,7 +13,7 @@
     "F0.2": {
       "support": {
         "mode": "inform",
-        "utterance": "Antes de empezar, una cosa importante: fíjese bien en el imán que está pegado en la puerta de la nevera."
+        "utterance": "Antes de empezar, una cosa importante: fíjese bien en el imán que está pegado en la puerta de la nevera, porque al final de la actividad le preguntaré sobre él."
       }
     },
     "F0.4.explicacion": {
@@ -196,7 +196,7 @@
       },
       "support": {
         "mode": "motor",
-        "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo encima de cada plato llano. Los platos hondos están en el armario 2.",
+        "utterance": "Ahora vamos a colocar los platos hondos, colocaremos un plato hondo para cada persona. Los platos hondos están en el armario 2.",
         "replies": {}
       }
     },
@@ -241,7 +241,7 @@
       },
       "support": {
         "mode": "motor",
-        "utterance": "Ahora, doble las servilletas por la mitad y colóquelas encima de cada plato hondo. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado.",
+        "utterance": "Ahora, desdoble completamente las servilletas y dóblelas por la mitad. Después, coloque una en cada sitio de la mesa. Es importante que no se levante para colocarlas, sino que las coloque desde el sitio en el que está sentado.",
         "replies": {}
       }
     },
@@ -263,13 +263,12 @@
         "allowPatientConfirmation": true,
         "cues": [
           "silla",
-          "sentad",
-          "revis"
+          "sentad"
         ]
       },
       "support": {
         "mode": "motor",
-        "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, dé una vuelta alrededor de la mesa y revise si todo está correcto; si ve algo erróneo, puede corregirlo. Cuando esté todo bien, siéntese en la silla en la que estaba cuando empezamos.",
+        "utterance": "¡Fenomenal! Ya hemos terminado de poner la mesa. Por favor, siéntese en la silla en la que estaba cuando empezamos.",
         "replies": {}
       }
     }
