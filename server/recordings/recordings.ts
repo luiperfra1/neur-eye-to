@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { accessSync, appendFileSync, closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppError, terminal, type Evaluation, type RecordingPart } from '../../shared/domain';
 import type { Store } from '../database';
@@ -21,6 +21,31 @@ export const RECORDING_LIMITS = {
   /** Bytes read to find and patch the WebM header. */
   headBytes: 64 * 1024,
 };
+
+/** Why recordings cannot be kept in `dir` (created if missing), or null when they can. Checked at start-up. */
+export function recordingsDirProblem(dir: string): string | null {
+  try {
+    mkdirSync(dir, { recursive: true });
+    accessSync(dir, constants.W_OK);
+    return null;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code ?? (error as Error).message;
+  }
+}
+
+/** A file-system failure told as what it is (and logged for the administrator), instead of a bare «error 500». */
+function storageError(error: unknown, dir: string): unknown {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === 'ENOSPC' || code === 'EDQUOT') {
+    console.error(`Grabaciones: no queda espacio en el disco de ${dir} (${code}).`);
+    return new AppError(507, 'No queda espacio en el disco del servidor.');
+  }
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'ENOENT' || code === 'ENOTDIR') {
+    console.error(`Grabaciones: no se puede escribir en ${dir} (${code}). Revisa RECORDINGS_DIR.`);
+    return new AppError(500, 'El servidor no puede escribir en su carpeta de grabaciones (RECORDINGS_DIR).');
+  }
+  return error;
+}
 
 type Row = {
   id: string;
@@ -75,8 +100,12 @@ export class Recordings {
         (this.store.db.prepare('SELECT COALESCE(MAX(part),0)+1 AS n FROM recordings WHERE evaluation_id=?').get(evaluationId) as { n: number }).n,
       );
       const file = `${String(part).padStart(3, '0')}-${id}.${MIME[mime]}`;
-      mkdirSync(join(this.dir, evaluationId), { recursive: true });
-      writeFileSync(join(this.dir, evaluationId, file), data, { flag: 'wx' });
+      try {
+        mkdirSync(join(this.dir, evaluationId), { recursive: true });
+        writeFileSync(join(this.dir, evaluationId, file), data, { flag: 'wx' });
+      } catch (error) {
+        throw storageError(error, this.dir);
+      }
       this.store.db
         .prepare(
           'INSERT INTO recordings (id,evaluation_id,part,mime,file,started_at,last_chunk_at,chunks,bytes,duration_ms,finished) VALUES (?,?,?,?,?,?,?,?,?,NULL,0)',
@@ -89,7 +118,11 @@ export class Recordings {
     if (row.finished) throw new AppError(409, 'Esta parte de la grabación ya está cerrada.');
     if (seq < row.chunks) return;
     if (seq > row.chunks) throw new AppError(409, 'Falta un fragmento anterior de la grabación.');
-    appendFileSync(this.path(row), data);
+    try {
+      appendFileSync(this.path(row), data);
+    } catch (error) {
+      throw storageError(error, this.dir);
+    }
     this.store.db
       .prepare('UPDATE recordings SET chunks=chunks+1, bytes=bytes+?, last_chunk_at=? WHERE id=?')
       .run(data.length, at, id);

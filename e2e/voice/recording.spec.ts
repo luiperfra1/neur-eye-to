@@ -111,3 +111,19 @@ test('recording: without consent nothing is recorded and the evaluation says so'
   await page.getByRole('tab', { name: /^Conversación/ }).click();
   await expect(page.getByText('No se grabó el audio', { exact: false })).toBeVisible();
 });
+
+test('recording: a long session keeps uploading past the 64 KB the browser allows for keepalive requests', async ({ page }) => {
+  test.setTimeout(60_000);
+  await installProbe(page);
+  await login(page, stack);
+  const id = await openSession(page, stack, { recordAudio: true });
+  const api = (path: string) => `${stack.origin}${stack.prefix}/api${path}`;
+  const bytes = async () => (((await (await page.request.get(api(`/evaluations/${id}/recordings`))).json()) as Part[])[0]?.bytes ?? 0);
+  await page.getByRole('button', { name: 'Activar voz' }).click();
+  await expect(page.getByTestId('voice-recording')).toHaveText(/Grabando audio/);
+  // Pieces of real size: every keepalive request held its body until read, and the third one never left the browser.
+  await expect.poll(bytes, { timeout: 40_000, intervals: [1000] }).toBeGreaterThan(96 * 1024);
+  await expect(page.getByText('No se pudo guardar la grabación', { exact: false })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Detener voz' }).click();
+  await expectNoResidue(page);
+});

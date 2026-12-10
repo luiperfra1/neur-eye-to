@@ -504,7 +504,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
     res.json(store.patients());
   });
   app.use('/api', (_req, _res, next) => next(new AppError(404, 'Recurso no encontrado.')));
-  const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
+  const errors: ErrorRequestHandler = (error: unknown, req, res, _next) => {
     if (res.headersSent) {
       res.end();
       return;
@@ -521,6 +521,14 @@ export function createApp(store: Store, options: AppOptions = {}) {
       res.status(400).json({ error: 'JSON no válido.' });
       return;
     }
+    // Body parsers reject an oversized or malformed body with a 4xx of their own; it is not a server failure.
+    const parser = (error ?? {}) as { status?: unknown; expose?: unknown };
+    if (typeof parser.status === 'number' && parser.status >= 400 && parser.status < 500 && parser.expose === true) {
+      res.status(parser.status).json({ error: parser.status === 413 ? 'El envío es demasiado grande.' : 'Solicitud no válida.' });
+      return;
+    }
+    // The person sees a generic message; the administrator finds the cause in the service log (journalctl).
+    console.error(`Error no previsto en ${req.method} ${req.path}:`, error);
     res.status(500).json({ error: 'No se pudo completar la operación. Inténtalo de nuevo.' });
   };
   return { app, store, sessions, errors, auth, leases, config };

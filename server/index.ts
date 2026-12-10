@@ -6,6 +6,7 @@ import { Store } from './database';
 import { createApp } from './app';
 import { attachMediaGateway } from './conversation/media-gateway';
 import { MqttTransport, readMqttConfig } from './protocol/mqtt';
+import { recordingsDirProblem } from './recordings/recordings';
 
 const envFile = existsSync('.env') ? '.env' : resolve(import.meta.dirname, '../.env');
 if (existsSync(envFile)) loadEnvFile(envFile);
@@ -13,10 +14,16 @@ const dev = process.argv.includes('--dev');
 const mqttTransport = new MqttTransport(readMqttConfig());
 const databasePath = resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite');
 const store = new Store(databasePath);
+// Recordings live next to the database unless placed elsewhere: same disk, same backups.
+const recordingsDir = process.env.RECORDINGS_DIR ? resolve(process.env.RECORDINGS_DIR) : join(dirname(databasePath), 'recordings');
+const recordingsProblem = recordingsDirProblem(recordingsDir);
+if (recordingsProblem)
+  console.error(
+    `Grabaciones de audio: no se puede escribir en ${recordingsDir} (${recordingsProblem}). Revisa RECORDINGS_DIR: las sesiones funcionan, pero su audio no se guardará.`,
+  );
 const { app, sessions, errors, auth, leases } = createApp(store, {
   dev,
-  // Recordings live next to the database unless placed elsewhere: same disk, same backups.
-  recordingsDir: process.env.RECORDINGS_DIR ? resolve(process.env.RECORDINGS_DIR) : join(dirname(databasePath), 'recordings'),
+  recordingsDir,
   mqtt: mqttTransport,
   secure: process.env.COOKIE_SECURE === 'true',
   publicOrigin: process.env.PUBLIC_ORIGIN || undefined,

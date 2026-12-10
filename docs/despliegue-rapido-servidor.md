@@ -167,6 +167,22 @@ sudo journalctl -u neur-eye-to-voice -n 80 --no-pager
 sudo journalctl -u neur-eye-to-web -n 80 --no-pager
 ```
 
+### Si aparece «No se pudo guardar la grabación del audio»
+
+El aviso dice el motivo detrás de los dos puntos o, si el servidor no lo dio, el código de error. El servicio web lo anota también en su registro:
+
+```bash
+sudo journalctl -u neur-eye-to-web -n 200 --no-pager | grep -E "Grabaciones|Error no previsto"
+ls -ld /home/lsoriamo/neur-eye-to-state /home/lsoriamo/neur-eye-to-state/recordings
+df -h /home/lsoriamo/neur-eye-to-state
+```
+
+- **«no se puede escribir en … (EACCES/ENOENT/…)»**: la carpeta de `RECORDINGS_DIR` no existe y no se puede crear, o no es del usuario `lsoriamo`. Corrige la ruta en `.env` o el propietario (`sudo chown -R lsoriamo:lsoriamo /home/lsoriamo/neur-eye-to-state/recordings`) y reinicia `neur-eye-to-web`. Al arrancar, el servicio ya avisa en el registro si la carpeta no sirve.
+- **«no queda espacio en el disco»**: libera espacio (por ejemplo, modelos de Ollama que ya no uses: `ollama list` y `ollama rm <modelo>`).
+- **`(sin conexión con el servidor)`**: la red del navegador o Nginx cortó la subida; revisa `sudo tail -n 60 /var/log/nginx/error.log`.
+
+En el Mac, un `.env` copiado del servidor deja `RECORDINGS_DIR` y `SERVICE_STATE_DIR` apuntando a `/home/lsoriamo/…`, que no existe: para probar en local, comenta esas dos líneas.
+
 ---
 
 ## 5. Rollback rápido a un commit anterior

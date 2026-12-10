@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Store } from '../server/database';
 import { createApp } from '../server/app';
 import { setWebmDuration, webmDuration } from '../server/recordings/webm';
+import { recordingsDirProblem } from '../server/recordings/recordings';
+import { recordingFailureText } from '../src/audio/recording-failure';
 import { patientInput, type Evaluation, type RecordingPart } from '../shared/domain';
 
 // ---------- A minimal WebM head as MediaRecorder writes it: EBML, Segment of unknown size, Info, Tracks, Cluster ----------
@@ -39,10 +41,10 @@ test('recordings: the duration is written into a WebM header that has none, and 
   assert.equal(setWebmDuration(Buffer.from('not a webm file'), 1000), null);
 });
 
-async function server() {
+async function server(recordingsAt = (dir: string) => join(dir, 'recordings')) {
   const dir = mkdtempSync(join(tmpdir(), 'neur-rec-'));
   const store = new Store(':memory:');
-  const { app, errors } = createApp(store, { recordingsDir: join(dir, 'recordings'), narrator: async () => null });
+  const { app, errors } = createApp(store, { recordingsDir: recordingsAt(dir), narrator: async () => null });
   app.use(errors);
   const http = app.listen(0, '127.0.0.1');
   await new Promise<void>((r) => http.once('listening', r));
@@ -207,4 +209,55 @@ test('recordings: the permission is on by default, can be turned off, and an old
   } finally {
     s.close();
   }
+});
+
+test('recordings: a folder the server cannot write in is said so, at start-up, in the log and to the clinician', async () => {
+  // A path below a file can never be created (ENOTDIR), whatever the user running the tests.
+  const blocked = (dir: string) => {
+    writeFileSync(join(dir, 'blocked'), '');
+    return join(dir, 'blocked', 'recordings');
+  };
+  const s = await server(blocked);
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args.map(String).join(' '));
+  try {
+    assert.equal(recordingsDirProblem(join(s.dir, 'blocked', 'recordings')), 'ENOTDIR');
+    assert.equal(recordingsDirProblem(join(s.dir, 'fine', 'recordings')), null, 'a missing folder is created');
+    const e = s.evaluation(true);
+    const res = await s.piece(e.id, randomUUID(), 0, Buffer.from('webm-bytes'));
+    assert.equal(res.status, 500);
+    const { error } = (await res.json()) as { error: string };
+    assert.match(error, /RECORDINGS_DIR/);
+    assert.ok(logged.some((line) => line.includes('ENOTDIR') && line.includes('RECORDINGS_DIR')), 'the administrator sees why');
+    assert.equal(
+      recordingFailureText(500, error),
+      'No se pudo guardar la grabación del audio: El servidor no puede escribir en su carpeta de grabaciones (RECORDINGS_DIR). La sesión continúa, pero la grabación quedará incompleta.',
+    );
+  } finally {
+    console.error = original;
+    s.close();
+  }
+});
+
+test('recordings: an oversized piece is refused as such (413), not as a server failure', async () => {
+  const s = await server();
+  try {
+    const e = s.evaluation(true);
+    const res = await s.piece(e.id, randomUUID(), 0, Buffer.alloc(1024 * 1024 + 1));
+    assert.equal(res.status, 413);
+    assert.equal(((await res.json()) as { error: string }).error, 'El envío es demasiado grande.');
+  } finally {
+    s.close();
+  }
+});
+
+test('recordings: the clinician reads why the recording stopped, never a bare generic message', () => {
+  const tail = '. La sesión continúa, pero la grabación quedará incompleta.';
+  assert.equal(recordingFailureText(507, 'No queda espacio en el disco del servidor.'), `No se pudo guardar la grabación del audio: No queda espacio en el disco del servidor${tail}`);
+  assert.equal(recordingFailureText(500, 'No se pudo completar la operación. Inténtalo de nuevo.'), `No se pudo guardar la grabación del audio (error 500 del servidor)${tail}`);
+  assert.equal(recordingFailureText(502, ''), `No se pudo guardar la grabación del audio (error 502 del servidor)${tail}`);
+  assert.equal(recordingFailureText(0, ''), `No se pudo guardar la grabación del audio (sin conexión con el servidor)${tail}`);
+  assert.equal(recordingFailureText(403, 'Esta evaluación no tiene autorizada la grabación de audio.'), 'La grabación de audio no está autorizada para esta evaluación.');
+  assert.equal(recordingFailureText(403, 'Origen no autorizado.'), `No se pudo guardar la grabación del audio: Origen no autorizado${tail}`);
 });

@@ -1,11 +1,16 @@
 // Records one activation of the voice (patient on the left channel, assistant on the right) and uploads it in
 // pieces while the session runs, so a closed tab loses at most the last few seconds.
 import { publicUrl } from '../api';
+import { recordingFailureText } from './recording-failure';
 
 export const RECORDING_SLICE_MS = 4000;
 const BITRATE = 48_000;
 const RETRIES = 4;
-/** keepalive fetches survive the page closing, but only below this body size. */
+/**
+ * keepalive fetches survive the page closing, but the browser gives all of them together only 64 KB, held until
+ * each response is read: on every piece it ran out at the third one (2 × 24 KB) and the upload failed before
+ * reaching the server. So it is used only once the recording is stopping, and every response is read.
+ */
 const KEEPALIVE_BYTES = 60_000;
 
 /** The first container this browser records audio in: WebM/Opus (Chrome, Firefox) or MP4 (Safari). */
@@ -71,14 +76,23 @@ export class SessionRecorder {
     if (this.failed) return;
     for (let attempt = 0; ; attempt++) {
       let status = 0;
+      let reason = '';
       try {
         const res = await fetch(publicUrl(`api/evaluations/${this.evaluationId}/recordings/${this.id}/${path}`), {
           credentials: 'same-origin',
-          keepalive: bytes < KEEPALIVE_BYTES,
+          // A keepalive the browser refuses is retried as an ordinary request.
+          keepalive: this.stopping !== null && attempt === 0 && bytes < KEEPALIVE_BYTES,
           ...init,
         });
-        if (res.ok) return;
+        if (res.ok) {
+          await res.arrayBuffer().catch(() => undefined);
+          return;
+        }
         status = res.status;
+        reason = await res
+          .json()
+          .then((body: { error?: unknown }) => (typeof body?.error === 'string' ? body.error : ''))
+          .catch(() => '');
       } catch {
         status = 0;
       }
@@ -86,11 +100,7 @@ export class SessionRecorder {
       const permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;
       if (permanent || attempt >= RETRIES) {
         this.failed = true;
-        this.onFailure(
-          status === 403
-            ? 'La grabación de audio no está autorizada para esta evaluación.'
-            : 'No se pudo guardar la grabación del audio. La sesión continúa, pero la grabación quedará incompleta.',
-        );
+        this.onFailure(recordingFailureText(status, reason));
         return;
       }
       await new Promise((r) => setTimeout(r, 500 * 2 ** attempt));
