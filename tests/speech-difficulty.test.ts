@@ -58,6 +58,26 @@ test('speech difficulty: fluent speech, the synthetic voice and paraphasias alon
   assert.deepEqual(turnMarkers({ acoustic: acoustic({ voicedSegments: 0, articulationMs: 0 }), text: null, shortAnswer: true }), []);
 });
 
+test('speech difficulty: rushed answers and repeated sounds are flagged; emphasis and short phrases are not', () => {
+  const quick = 'Pues mire, ahora mismo me encuentro bastante bien, gracias.'; // 18 syllables
+  // In 1.8 s of articulation it is 10 syl/s; in 2.8 s, 6.4.
+  assert.deepEqual(turnMarkers({ acoustic: acoustic({ articulationMs: 1800 }), text: measureText(quick), shortAnswer: false }), ['fast_rate']);
+  assert.deepEqual(turnMarkers({ acoustic: acoustic({ articulationMs: 2800 }), text: measureText(quick), shortAnswer: false }), []);
+  // Under 1.5 s the cut of the first and last sounds decides the rate: not judged.
+  assert.deepEqual(turnMarkers({ acoustic: acoustic({ articulationMs: 1400 }), text: measureText('Ahora mismo me encuentro bien.'), shortAnswer: false }), []);
+  // Heard by the voice service, though the recognizer wrote it clean.
+  const heard = acoustic({ articulationMs: 1600, repeats: 1, repeatMs: 900 });
+  assert.deepEqual(turnMarkers({ acoustic: heard, text: measureText('Tengo frío en las manos.'), shortAnswer: false }), ['sound_repetition']);
+  // Written by the recognizer, whatever the voice service heard.
+  assert.deepEqual(turnMarkers({ acoustic: acoustic({ articulationMs: 1600 }), text: measureText('Ta ta ta tengo frío en las manos.'), shortAnswer: false }), ['sound_repetition']);
+  // An emphatic «no, no, no» explains what was heard.
+  assert.deepEqual(turnMarkers({ acoustic: acoustic({ articulationMs: 700, repeats: 1, repeatMs: 700 }), text: measureText('No, no, no.'), shortAnswer: true }), []);
+  // Two voice points in one answer are enough to listen with more patience.
+  const m = new DifficultyMonitor();
+  assert.equal(m.add('t1', turnMarkers({ acoustic: acoustic({ articulationMs: 1800, repeats: 1 }), text: measureText(quick), shortAnswer: false })), true);
+  assert.deepEqual(m.reasons(), ['fast_rate', 'sound_repetition']);
+});
+
 test('speech difficulty: without a transcript the rate comes from the voiced nuclei, and failure to understand is noted', () => {
   const untranscribed = turnMarkers({ acoustic: acoustic({ transcribedSegments: 0, articulationMs: 2000, nuclei: 5, emsMs: 900 }), text: null, shortAnswer: true });
   assert.deepEqual(untranscribed, ['slow_rate', 'unintelligible']);

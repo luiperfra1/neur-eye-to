@@ -10,6 +10,20 @@ const FILLER = /^(?:e+h+m*|e+m+|m{2,}|h+m+|m+h+m+|a+h+|u+h+m*|u+m+)$/;
 /** Doubled for emphasis in ordinary Spanish («no, no», «sí, sí», «muy muy»): not a disfluency. */
 const EMPHATIC = new Set(['si', 'sí', 'no', 'ya', 'vale', 'bien', 'claro', 'muy', 'mucho', 'poco', 'nada', 'nunca', 'siempre', 'venga', 'bueno']);
 
+/** Real Spanish words of up to three letters, colloquial ones included («pa» for «para»): before a word that starts
+ * like them they are not a stutter («de decir», «pa pasear»). */
+const SHORT_WORDS = new Set(
+  (
+    'a e o u y al de del el en es ha he la las le les lo los me mi mis mí no nos ni os se sé si sí su sus te tú tu ' +
+    'un una uno ya yo va ve vi da di dé fe ir oí hay voy vas fue fui son soy sea ser ver dar dos mes día sol mar pan ' +
+    'té que qué con por sin más mas muy hoy ahí ay eso esa ese esto así bus gas luz paz vez cal sal col ojo oro año ' +
+    'tan mal bar dio vio fin mil pie rey ley sur tío tía mío mía han has van ven ves veo doy das dan era ' +
+    'pa pal na'
+  ).split(' '),
+);
+/** A piece of a word rather than a word: up to three letters and not one of the short Spanish words. */
+const isFragment = (t: string) => t.length <= 3 && !SHORT_WORDS.has(t) && !/^\d+$/.test(t);
+
 export function tokens(text: string): string[] {
   return text.normalize('NFC').toLowerCase().match(/[a-záéíóúüñ0-9]+/g) ?? [];
 }
@@ -48,13 +62,58 @@ export function measureText(text: string): TextMeasures {
   const fillers = all.filter(isFiller).length;
   const words = all.filter((t) => !isFiller(t));
   let repetitions = 0;
-  for (let i = 1; i < words.length; i++) if (words[i] === words[i - 1] && !EMPHATIC.has(words[i]!)) repetitions++;
+  let emphatic = 0;
+  for (let i = 1; i < words.length; i++)
+    if (words[i] === words[i - 1]) {
+      if (EMPHATIC.has(words[i]!)) emphatic++;
+      else repetitions++;
+    }
   return {
     words: words.length,
     syllables: words.reduce((n, w) => n + syllables(w), 0),
     fillers,
     repetitions,
+    partWords: partWords(words),
+    iterations: iterations(words),
+    emphatic,
   };
+}
+
+/** «ca casa», «pe pe pero», «t t tengo»: a fragment (once or repeated) and then the word it begins. */
+function partWords(words: string[]): number {
+  let count = 0;
+  for (let i = 0; i < words.length; ) {
+    const piece = words[i]!;
+    let end = i;
+    while (words[end + 1] === piece) end++;
+    const next = words[end + 1];
+    const begins = next !== undefined && next !== piece && (next.startsWith(piece) || (end > i && next[0] === piece[0]));
+    if (isFragment(piece) && begins) count++;
+    i = end + 1;
+  }
+  return count;
+}
+
+/** A word, or a phrase of two or three words, said three times or more in a row; emphatic words and fragments
+ * (counted as part-words) aside. Each run counts once. */
+function iterations(words: string[]): number {
+  let count = 0;
+  for (let i = 0; i < words.length; i++) {
+    for (let n = 1; n <= 3; n++) {
+      const unit = words.slice(i, i + n);
+      if (unit.length < n || (n === 1 && (EMPHATIC.has(unit[0]!) || isFragment(unit[0]!)))) continue;
+      // «sí sí sí sí sí sí» is one word said over and over, already judged as a single word.
+      if (n > 1 && unit.every((w) => w === unit[0])) continue;
+      let times = 1;
+      while (words.slice(i + times * n, i + (times + 1) * n).join(' ') === unit.join(' ')) times++;
+      if (times >= 3) {
+        count++;
+        i += times * n - 1;
+        break;
+      }
+    }
+  }
+  return count;
 }
 
 /**

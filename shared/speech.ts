@@ -42,22 +42,47 @@ export const speechSummary = z
     emsSlow: z.number().min(0).max(1).nullable().optional(),
     emsSyllabic: z.number().min(0).max(1).nullable().optional(),
     emsFast: z.number().min(0).max(1).nullable().optional(),
+    /** Places where a sound, syllable or short word was said three times or more in a row, and how long they
+     * lasted together (the recognizer tends to leave these iterations out of the text). */
+    repeats: count.optional(),
+    repeatMs: ms.optional(),
   })
   .strict();
 export type SpeechSummary = z.infer<typeof speechSummary>;
 
 /** What the live screening heard in how the person speaks (server/speech/difficulty.ts). */
-export type DifficultyMarker = 'slow_modulation' | 'slow_rate' | 'long_pause' | 'low_confidence' | 'unintelligible';
+export type DifficultyMarker =
+  | 'slow_modulation'
+  | 'slow_rate'
+  | 'fast_rate'
+  | 'sound_repetition'
+  | 'long_pause'
+  | 'low_confidence'
+  | 'unintelligible';
 export const DIFFICULTY_MARKER_LABEL: Record<DifficultyMarker, string> = {
   slow_modulation: 'ritmo del habla alterado',
   slow_rate: 'habla muy lenta',
+  fast_rate: 'habla muy rápida',
+  sound_repetition: 'repite sonidos, sílabas o palabras',
   long_pause: 'pausas largas al responder',
   low_confidence: 'voz difícil de reconocer',
   unintelligible: 'respuestas que no se entienden',
 };
 
 /** Counts taken from the transcript when the turn arrives; the words themselves are never stored here. */
-export type TextMeasures = { words: number; syllables: number; fillers: number; repetitions: number };
+export type TextMeasures = {
+  words: number;
+  syllables: number;
+  fillers: number;
+  /** The same word twice in a row, emphatic doubles («no, no», «sí, sí») excluded. */
+  repetitions: number;
+  /** A fragment followed by the word it begins («ca casa», «t-t-tengo»). Absent before it was counted. */
+  partWords?: number;
+  /** A word or a phrase of two or three words said three times or more in a row («la mesa la mesa la mesa»). */
+  iterations?: number;
+  /** Emphatic doubles («no, no», «sí, sí»): they explain a repetition the voice service hears. */
+  emphatic?: number;
+};
 
 export type SpeechTurn = {
   /** Step where the turn began (null outside a guided protocol). */

@@ -23,7 +23,7 @@ micrófono ─▶ VAD ─▶ segmento PCM 16 kHz ─▶ Whisper ─▶ texto
                                ─▶ SpeechMeter (por turno) ─▶ patient.transcript / patient.turn_empty { speech }
                                                                    │
 Node: sessions.recordSpeech ◀──────────────────────────────────────┘
-      + recuentos del texto (palabras, sílabas, titubeos, repeticiones) + nodo del protocolo
+      + recuentos del texto (palabras, sílabas, titubeos, repeticiones, fragmentos) + nodo del protocolo
       ─▶ evaluation.speech (solo números)
 ```
 
@@ -35,12 +35,13 @@ Node: sessions.recordSpeech ◀────────────────�
    - Variación de la intensidad, en dB.
    - Núcleos silábicos: máximos locales del nivel en tramos sonoros, dentro de 25 dB del máximo y separados por una caída de al menos 2 dB (método de de Jong y Wempe, 2009). Dan una velocidad de articulación que no depende de lo que Whisper haya entendido.
    - Espectro de modulación de la envolvente (EMS; Liss *et al.*, 2010): la envolvente de amplitud del tramo hablado (1 s o más), sin su media y con ventana de Hann, pasa por una FFT. Se guarda qué parte de la energía de modulación cae en 0,5–3 Hz (lenta), 3–6 Hz (silábica) y 6–10 Hz (rápida). El habla sana se organiza en sílabas de unos 4–5 por segundo; la disartria la ralentiza y la desordena, y la energía se va a la banda lenta.
+   - Repeticiones de un sonido, una sílaba o una palabra corta tres veces o más seguidas (iteraciones de tipo tartamudeo o palilalia; Benke *et al.*, 2000). Se buscan en la señal porque Whisper suele dejarlas fuera del texto. Método en [Habla apresurada y repeticiones](#habla-apresurada-y-repeticiones).
    - SNR del segmento.
    - Confianza media de Whisper (log-probabilidad).
    - Tiempo desde que termina de sonar la pregunta hasta que la persona empieza a hablar, o si empezó antes de que terminara.
 
    Un turno junta sus segmentos y calcula las pausas entre ellos. Se analizan también los turnos con voz que Whisper no transcribe: el registro dice cuántos fueron.
-2. **Texto, en Node** (`server/speech/text.ts`). Cuenta las palabras y las sílabas, con un silabeo ortográfico del español. Cuenta también los titubeos («eh», «mmm»…) y las repeticiones inmediatas, y calcula la diversidad léxica (MATTR con ventana de 25 palabras; Covington y McFall, 2010) solo sobre las respuestas a preguntas abiertas. **Las palabras no se guardan**: solo sus recuentos.
+2. **Texto, en Node** (`server/speech/text.ts`). Cuenta las palabras y las sílabas, con un silabeo ortográfico del español. Cuenta también los titubeos («eh», «mmm»…), las repeticiones inmediatas, los fragmentos de palabra («ca casa», «t-t-tengo»), las palabras o frases cortas dichas tres veces seguidas («la mesa la mesa la mesa») y las repeticiones enfáticas («no, no, no»), y calcula la diversidad léxica (MATTR con ventana de 25 palabras; Covington y McFall, 2010) solo sobre las respuestas a preguntas abiertas. **Las palabras no se guardan**: solo sus recuentos.
 3. **Contexto del protocolo.** Cada turno lleva el tipo de paso: pregunta, dolor, motor o memoria. Así se excluyen del ritmo los pasos motores, en los que la persona habla mientras hace otra cosa, y de la latencia los de memoria, en los que pensar antes de responder es lo esperable.
 
 ## Los indicadores
@@ -66,6 +67,8 @@ Dirección significa la dirección en la que la literatura asocia el cambio al p
 | Confianza del reconocimiento de voz (%) | media de exp(log-probabilidad) de Whisper | ↓ | 5 puntos |
 | Turnos con voz que no se pudieron transcribir (%) | turnos con 0,5 s o más de voz y sin texto | ↑ | 5 puntos |
 | Relación armónicos-ruido (dB) | media ponderada por tramas sonoras | ↓ | 2 |
+| Respuestas dichas muy deprisa (%) | respuestas con 1,5 s o más articulando y 8,5 síl/s o más / respuestas de 1,5 s o más (5 como mínimo) | ↑ | 10 puntos |
+| Repeticiones de sonidos, sílabas o palabras por minuto de habla | por turno, el mayor de lo escrito (fragmentos + series de tres) y lo oído (repeticiones acústicas menos las enfáticas del texto); 20 s de habla como mínimo; no se da con ruido ni en valoraciones anteriores a la medida | ↑ | 0,5 |
 
 **Lenguaje y coherencia (afasia)**
 
@@ -102,17 +105,19 @@ Los indicadores anteriores solo se usan en el informe, al terminar. Esta parte u
 
 **Por qué.** En grabaciones reales de conversaciones con personas con alteraciones de la comunicación (no incluidas en el repositorio) el asistente repetía preguntas que sí se habían respondido. «Hola, bem» (por «bien»), una parafasia o un «tre» mal reconocido se trataban como respuestas incoherentes o poco claras. La persona tenía que repetir, y no podía hacerlo mejor.
 
-**Marcas por turno** (`server/speech/difficulty.ts`). Se calculan sobre cada turno con voz. Los tres primeros miden **cómo suena la voz**; los dos últimos, cómo le fue al reconocedor, y solo apoyan a los anteriores.
+**Marcas por turno** (`server/speech/difficulty.ts`). Se calculan sobre cada turno con voz. Los cinco primeros miden **cómo suena la voz**; los dos últimos, cómo le fue al reconocedor, y solo apoyan a los anteriores.
 
 | Marca | Se activa si | Etiqueta para la terapeuta |
 | --- | --- | --- |
 | `slow_modulation` | 1 s o más de habla y 82 % o más de la energía de modulación por debajo de 3 Hz | ritmo del habla alterado |
 | `slow_rate` | con 3 sílabas o más en el texto: menos de 2,5 síl/s articulando; con 1–2 sílabas: 700 ms o más por sílaba; sin texto: menos de 3,2 núcleos/s (4 núcleos y 1,2 s como mínimo) | habla muy lenta |
+| `fast_rate` | 1,5 s o más articulando, 8 sílabas o más en el texto y 8,5 síl/s o más | habla muy rápida |
+| `sound_repetition` | un sonido, sílaba o palabra tres veces seguidas: oído por el servicio de voz (y no explicado por un «no, no, no» enfático del texto) o escrito por Whisper («ca casa», «ta ta ta tengo», «yo yo yo») | repite sonidos, sílabas o palabras |
 | `long_pause` | pausa interna de 1,5 s o más en una respuesta corta que no es de memoria | pausas largas al responder |
 | `low_confidence` | hay texto y la log-probabilidad media de Whisper es −1 o menor | voz difícil de reconocer |
 | `unintelligible` | 300 ms o más de voz sin texto útil, o una respuesta que no se ha podido entender | respuestas que no se entienden |
 
-**Cuándo se activa.** Cada turno aporta como mucho 2 puntos. La escucha adaptada se activa sola con 2 puntos, siempre que al menos una marca sea de la voz (`slow_modulation`, `slow_rate` o `long_pause`): un ruido o una respuesta fuera de tema no bastan. Se activa una sola vez y nunca si la terapeuta ya ha tocado la casilla. Se registra la auditoría `protocol.speech_tolerance.detected.<marcas>`. Si la ficha del paciente tiene la dificultad «comunicación», la sesión empieza ya con la escucha adaptada.
+**Cuándo se activa.** Cada turno aporta como mucho 2 puntos. La escucha adaptada se activa sola con 2 puntos, siempre que al menos una marca sea de la voz (`slow_modulation`, `slow_rate`, `fast_rate`, `sound_repetition` o `long_pause`): un ruido o una respuesta fuera de tema no bastan. Se activa una sola vez y nunca si la terapeuta ya ha tocado la casilla. Se registra la auditoría `protocol.speech_tolerance.detected.<marcas>`. Si la ficha del paciente tiene la dificultad «comunicación», la sesión empieza ya con la escucha adaptada.
 
 **Qué cambia.**
 
@@ -142,6 +147,60 @@ La HNR, la prominencia del pico cepstral (CPPS; Jannetts y Lowit, 2014) y la var
 - **Por qué estas medidas.** El EMS y la velocidad son las medidas automáticas que mejor predicen cuánto cuesta entender a una persona con disartria (Fletcher *et al.*, 2017), también en español (Moya-Galé *et al.*, 2023). Se calculan sobre respuestas cortas y espontáneas, sin tareas especiales. Otras medidas clásicas, como la centralización de formantes (Sapir *et al.*, 2010) o las baterías de Rusz *et al.* (2011), piden vocales sostenidas, diadococinesias o lectura, que esta actividad no incluye.
 - **Clasificadores espectrales.** Los estudios con MFCC o energía en bandas de Bark en las transiciones sonoro/sordo (Orozco-Arroyave *et al.*, 2016; Vásquez-Correa *et al.*, 2019) discriminan mejor, pero necesitan datos en español etiquetados por logopedas para entrenarse. La gravedad de la disartria entre hablantes distintos sigue siendo difícil de clasificar (Joshy y Rajan, 2022, en torno a un 49 % de acierto), y los modelos se degradan al cambiar de idioma o de enfermedad (Rios-Urrego *et al.*, 2024).
 
+### Habla apresurada y repeticiones
+
+**Por qué.** Hasta ahora la escucha adaptada solo reconocía el habla lenta de la disartria. Pero en las alteraciones de la comunicación el habla también puede acelerarse o atropellarse, y repetir sonidos, sílabas o palabras:
+
+- En la enfermedad de Parkinson aparecen repeticiones de dos tipos, unas hiperfluentes parecidas a la palilalia y otras disfluentes parecidas al tartamudeo. Las tenía el 28,3 % de los pacientes, casi todos en fase avanzada (Benke *et al.*, 2000).
+- El habla se acelera a lo largo de una lectura más que en los controles (Skodda y Schlegel, 2008). Una sílaba repetida pierde el ritmo y se acelera (Skodda *et al.*, 2010). La «festinación oral» se vio en el 45 % de los pacientes (Moreau *et al.*, 2007).
+- Las disfluencias de tipo tartamudeo aumentan con años de tratamiento dopaminérgico (Tykalová *et al.*, 2015).
+
+**Por qué no se veía.** Whisper transcribe el habla que se quería decir: suele quitar las repeticiones y los fragmentos. Los modelos automáticos detectan bien los titubeos y los fragmentos, pero fallan sobre todo con las repeticiones de sonidos y las múltiples (Romana *et al.*, 2024). El texto solo, por tanto, no basta.
+
+**Repeticiones en la señal** (`speech_features._repetitions`). Se basa en que, si una unidad se repite, el espectro se parece a sí mismo desplazado un periodo:
+
+1. Coeficientes cepstrales MFCC 1–12: 26 bandas mel de 100 a 7600 Hz y tramas de 25 ms cada 10 ms. A cada banda se le resta su suelo de ruido (percentil 10) antes del logaritmo, y se normalizan media y varianza sobre las tramas de voz.
+2. Para cada periodo L entre 0,12 y 0,8 s se mide la distancia de cada trama a la que está un periodo después. Se permite un desfase de ±L/8 (2 tramas como mínimo), porque las repeticiones no son exactas, y las dos tramas deben ser de voz.
+3. Hay repetición en t si se cumplen tres condiciones:
+   - la unidad 1 se parece a la 2;
+   - la 2 se parece a la 3: tres veces como mínimo, como en el tartamudeo y la palilalia, porque dos pueden ser énfasis;
+   - el parecido al periodo L es al menos 1,6 veces mayor que a medio periodo, para que una vocal sostenida no cuente.
+
+   «Se parece» significa una distancia media, sobre L, menor que 0,65 veces la mediana del segmento.
+4. Los tramos solapados se unen. Se guardan el número de repeticiones y su duración total, no el audio ni el texto. Los segmentos de más de 30 s no se analizan. Cuesta unos 50 ms por cada 10 s de habla y 0,15 s por un segmento de 25 s.
+
+**Repeticiones en el texto** (`server/speech/text.ts`).
+
+- *Fragmentos*: hasta tres letras que no son una palabra corta del español, una o varias veces, delante de la palabra que empiezan («ca casa», «pe pe pero», «t-t-tengo»). «De decir» o «pa pasear» no cuentan.
+- *Series*: una palabra o una frase de dos o tres palabras tres veces seguidas («yo yo yo», «la mesa la mesa la mesa»). Cada serie cuenta una vez.
+- Las palabras enfáticas («no, no, no», «sí, sí») no cuentan, pero se registran: si el servicio de voz oyó una repetición y el texto tiene un «no, no, no», esa repetición queda explicada y se descuenta.
+- Por turno, se toma el mayor de lo escrito y lo oído, sin sumarlos: suele ser la misma repetición vista de dos maneras.
+
+**Habla apresurada.** Son las sílabas del texto por segundo articulando: 8,5 o más en una respuesta con 1,5 s o más de articulación. El español se habla a unas 7,8 síl/s (Pellegrino *et al.*, 2011). En respuestas más cortas no se juzga, porque dónde se cortan el primer y el último sonido cambia demasiado la velocidad. Una frase real de 1,3 s de la persona con afasia fluente da 9,5 o 7,7 síl/s según ese corte. Los núcleos silábicos y el centro del espectro de modulación no separaron el habla rápida de la normal, y no se usan para esto.
+
+**Validación** (provisional):
+
+- Corpus sintético en español con 4 voces de macOS (`say`): 7 frases normales (dos de ellas con «No, no, no» y «Sí, sí»), 3 dichas muy deprisa y 7 con sílabas, sonidos o palabras repetidos, con ruido blanco añadido.
+
+  | Ruido (SNR) | Repeticiones halladas | Falsas alarmas en frases sin repetir |
+  | --- | --- | --- |
+  | 50 dB | 28 de 28 | 0 de 36 |
+  | 40 dB | 26 de 28 | 0 de 36 |
+  | 30 dB | 20 de 28 | 0 de 36 |
+
+  El «No, no, no» enfático se oye como repetición (4 de 4 a 50 dB), como se espera; el texto lo explica y se descuenta.
+
+- Velocidad: las frases normales iban de 4,5 a 8,1 síl/s y las rápidas de 8,2 a 15. Con 8,5 síl/s se detectan 11 de las 12 rápidas y ninguna normal.
+- En las grabaciones reales disponibles (SNR mediana de 44 dB) no hubo falsas alarmas ni de repetición ni de habla rápida. Esas grabaciones no tienen repeticiones verdaderas.
+- Las falsas alarmas empiezan con un umbral de 0,7 en lugar de 0,65, en frases normales sintéticas y en un tramo real con «sí, sí» y perseveración.
+
+**Límites.**
+
+- **Sin validación en pacientes.** Los umbrales salen de voz sintética y de pocas grabaciones reales sin repeticiones. Hay que validarlos con grabaciones de la URJC de personas que aceleran o repiten, etiquetadas por una logopeda. Los metaanálisis de detección automática del tartamudeo dan un acierto medio del 87 % con una heterogeneidad muy alta entre estudios (Jokar *et al.*, 2026).
+- **Ruido.** Con ruido se pierden repeticiones (20 de 28 a 30 dB). Nunca aparecen de más, pero una bajada entre sesiones puede deberse solo al ruido. Con una SNR mediana por debajo de 15 dB el informe no da este indicador.
+- **Qué no distingue.** No separa el tartamudeo adquirido de la palilalia ni de una repetición voluntaria. Tampoco detecta los bloqueos (silencios con tensión), que aparecen como pausas.
+- **Énfasis.** Una repetición enfática que Whisper no escriba («no, no, no» transcrito como «no») cuenta como repetición.
+
 ## Calidad de la muestra
 
 Los umbrales están en `config/clinical/speech-indicators.v1.json → quality`:
@@ -155,7 +214,7 @@ Los umbrales están en `config/clinical/speech-indicators.v1.json → quality`:
 
 - **Inespecificidad.** La lentitud, las pausas y la monotonía aparecen en la depresión, pero también en la disartria, la afasia, la fatiga, el deterioro cognitivo, la apatía y con fármacos sedantes. Los tres perfiles se solapan y no permiten distinguir entre ellos.
 - **Dispositivo y sala.** El micrófono, la distancia, el ruido y el eco cambian la HNR, la intensidad y la confianza del reconocimiento. Solo deben compararse valoraciones hechas en condiciones parecidas.
-- **Whisper normaliza.** Tiende a omitir titubeos y repeticiones, por lo que esos recuentos son mínimos. Y puede «corregir» palabras mal articuladas, por lo que la confianza del reconocimiento es poco sensible a la disartria leve (Gutz *et al.*, 2022).
+- **Whisper normaliza.** Tiende a omitir titubeos y repeticiones, por lo que esos recuentos son mínimos. Las repeticiones de sonidos y sílabas se buscan también en la señal (ver [Habla apresurada y repeticiones](#habla-apresurada-y-repeticiones)). Y puede «corregir» palabras mal articuladas, por lo que la confianza del reconocimiento es poco sensible a la disartria leve (Gutz *et al.*, 2022).
 - **Silabeo ortográfico.** Es aproximado. Los números escritos en cifras se cuentan por su forma hablada hasta el 10 y, a partir de ahí, se estiman.
 - **Latencia técnica.** El tiempo hasta responder incluye el retardo del VAD y de la reproducción. Es constante con el mismo equipo, pero no es la latencia conversacional pura de Stivers *et al.* (2009).
 - **Segmentación.** Una pausa más larga que el silencio de fin de turno (1,4 s en preguntas abiertas y 0,9 s en cerradas, más la unión lógica de turnos) puede partir la respuesta. Entonces esa parte no cuenta como pausa interna.
@@ -222,6 +281,16 @@ Detección de disartria por la señal (escucha adaptada)
 - Sapir S *et al.* Formant centralization ratio: a proposal for a new acoustic measure of dysarthric speech. J Speech Lang Hear Res. 2010;53(1):114-25. [doi:10.1044/1092-4388(2009/08-0184)](https://doi.org/10.1044/1092-4388(2009/08-0184))
 - Jannetts S, Lowit A. Cepstral analysis of hypokinetic and ataxic voices: correlations with perceptual and other acoustic measures. J Voice. 2014;28(6):673-80. [doi:10.1016/j.jvoice.2014.01.013](https://doi.org/10.1016/j.jvoice.2014.01.013)
 - Joshy AA, Rajan R. Automated dysarthria severity classification: a study on acoustic features and deep learning techniques. IEEE Trans Neural Syst Rehabil Eng. 2022;30:1147-1157. [doi:10.1109/TNSRE.2022.3169814](https://doi.org/10.1109/TNSRE.2022.3169814)
+
+Habla apresurada y repeticiones
+- Benke T, Hohenstein C, Poewe W, Butterworth B. Repetitive speech phenomena in Parkinson's disease. J Neurol Neurosurg Psychiatry. 2000;69(3):319-24. [doi:10.1136/jnnp.69.3.319](https://doi.org/10.1136/jnnp.69.3.319)
+- Skodda S, Schlegel U. Speech rate and rhythm in Parkinson's disease. Mov Disord. 2008;23(7):985-992. [doi:10.1002/mds.21996](https://doi.org/10.1002/mds.21996)
+- Skodda S, Flasskamp A, Schlegel U. Instability of syllable repetition as a model for impaired motor processing: is Parkinson's disease a "rhythm disorder"? J Neural Transm (Vienna). 2010;117(5):605-12. [doi:10.1007/s00702-010-0390-y](https://doi.org/10.1007/s00702-010-0390-y)
+- Moreau C *et al.* Oral festination in Parkinson's disease: biomechanical analysis and correlation with festination and freezing of gait. Mov Disord. 2007;22(10):1503-1506. [doi:10.1002/mds.21549](https://doi.org/10.1002/mds.21549)
+- Tykalová T *et al.* Effect of dopaminergic medication on speech dysfluency in Parkinson's disease: a longitudinal study. J Neural Transm (Vienna). 2015;122(8):1135-42. [doi:10.1007/s00702-015-1363-y](https://doi.org/10.1007/s00702-015-1363-y)
+- Romana A, Niu M, Perez M, Mower Provost E. FluencyBank Timestamped: an updated data set for disfluency detection and automatic intended speech recognition. J Speech Lang Hear Res. 2024;67(11):4203-4215. [doi:10.1044/2024_JSLHR-24-00070](https://doi.org/10.1044/2024_JSLHR-24-00070)
+- Jokar *et al.* J Fluency Disord. 2026;88:106222 (metaanálisis de detección automática del tartamudeo). [doi:10.1016/j.jfludis.2026.106222](https://doi.org/10.1016/j.jfludis.2026.106222)
+- Pellegrino F, Coupé C, Marsico E. A cross-language perspective on speech information rate. Language. 2011;87(3):539-558. [doi:10.1353/lan.2011.0057](https://doi.org/10.1353/lan.2011.0057)
 
 Lenguaje y afasia
 - Covington MA, McFall JD. J Quant Linguist. 2010;17(2):94-100.

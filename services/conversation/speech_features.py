@@ -16,6 +16,10 @@ Methods (sources and limits in docs/speech-indicators.md):
 - Envelope modulation spectrum (Liss et al. 2010): spectrum of the level envelope over the speech span, split
   into slow (0.5–3 Hz), syllabic (3–6 Hz) and fast (6–10 Hz) modulation. Dysarthric speech moves energy out of
   the syllabic band into the slow one.
+- Repetitions of a sound, syllable or short word (stuttering-like iterations, palilalia; Benke et al. 2000): the
+  spectral envelope (MFCC after removing each band's noise floor) compared with itself one period later, for
+  periods of 0.12–0.8 s. A unit said three times in a row looks like itself over two whole periods while it
+  changes inside (consonant → vowel); the recognizer tends to clean these iterations out of the text.
 """
 
 from __future__ import annotations
@@ -48,6 +52,11 @@ NUCLEUS_DIP_DB = 2.0
 NUCLEUS_RANGE_DB = 25.0
 EMS_MIN_S = 1.0  # shorter spans do not resolve the slow band
 EMS_BANDS = ((0.5, 3.0), (3.0, 6.0), (6.0, 10.0))
+REPEAT_PERIODS = range(12, 81)  # frames: 0.12–0.8 s per repeated unit
+REPEAT_RATIO = 0.65  # distance one period later / the segment's typical distance (provisional, see docs)
+REPEAT_CONTRAST = 1.6  # half a period later it must look this much less alike: the unit changes inside
+REPEAT_MAX_FRAMES = 3000  # 30 s: longer segments are not searched (time bound)
+MEL_BANDS, CEPSTRA, NFFT = 26, 12, 512
 MAX_LATENCY_S = 30.0
 
 
@@ -75,6 +84,8 @@ class SegmentMeasure:
     nuclei: int = 0
     ems_s: float = 0.0  # speech span that entered the modulation spectrum
     ems: tuple[float, float, float] = (0.0, 0.0, 0.0)  # band shares times ems_s, so turns add up by duration
+    repeats: int = 0  # places where a sound, syllable or short word was said three times or more in a row
+    repeat_s: float = 0.0  # how long those stretches last together
 
 
 def _runs(mask: np.ndarray) -> list[tuple[bool, int, int]]:
@@ -176,6 +187,94 @@ def _ems(db: np.ndarray, first: int, last: int) -> tuple[float, float, float] | 
     return bands[0] / total, bands[1] / total, bands[2] / total
 
 
+def _mel_bank() -> np.ndarray:
+    mel = lambda f: 2595 * np.log10(1 + f / 700)  # noqa: E731
+    edges = 700 * (10 ** (np.linspace(mel(100.0), mel(7600.0), MEL_BANDS + 2) / 2595) - 1)
+    bins = np.floor((NFFT + 1) * edges / SR).astype(int)
+    bank = np.zeros((MEL_BANDS, NFFT // 2 + 1))
+    for i in range(MEL_BANDS):
+        a, b, c = bins[i], bins[i + 1], bins[i + 2]
+        bank[i, a:b] = (np.arange(a, b) - a) / max(b - a, 1)
+        bank[i, b:c] = (c - np.arange(b, c)) / max(c - b, 1)
+    return bank
+
+
+_MEL = _mel_bank()
+_DCT = np.cos(np.pi * np.outer(np.arange(1, CEPSTRA + 1), 2 * np.arange(MEL_BANDS) + 1) / (2 * MEL_BANDS))
+
+
+def _cepstra(x: np.ndarray, frames: int) -> np.ndarray:
+    """MFCC 1–12 per 10 ms frame, after taking each mel band's background level (its quietest tenth) away."""
+    y = np.append(x[0], x[1:] - 0.97 * x[:-1])
+    windows = np.lib.stride_tricks.sliding_window_view(y, WIN)[::HOP][:frames] * np.hamming(WIN)
+    energy = (np.abs(np.fft.rfft(windows, NFFT)) ** 2) @ _MEL.T + 1e-10
+    noise = np.percentile(energy, 10, axis=0)
+    return np.log(np.maximum(energy - noise, 0.05 * noise)) @ _DCT.T
+
+
+def _lag_distance(c: np.ndarray, mask: np.ndarray, lag: int, jitter: int) -> np.ndarray:
+    """Per frame: distance to the most alike frame about one period later (both speech), inf where none."""
+    n = len(c)
+    out = np.full(n, np.inf)
+    for shift in range(max(1, lag - jitter), min(n - 1, lag + jitter) + 1):
+        d = np.full(n, np.inf)
+        d[: n - shift] = np.sqrt(((c[: n - shift] - c[shift:]) ** 2).sum(axis=1))
+        d[: n - shift][~(mask[: n - shift] & mask[shift:])] = np.inf
+        out = np.minimum(out, d)
+    return out
+
+
+def _window_mean(d: np.ndarray, width: int) -> np.ndarray:
+    """Mean over each window of `width` frames, inf when less than 60 % of it could be compared."""
+    if len(d) < width:
+        return np.full(0, np.inf)
+    ok = np.isfinite(d)
+    total = np.lib.stride_tricks.sliding_window_view(np.where(ok, d, 0.0), width).sum(axis=1)
+    count = np.lib.stride_tricks.sliding_window_view(ok.astype(np.float64), width).sum(axis=1)
+    return np.where(count >= 0.6 * width, total / np.maximum(count, 1), np.inf)
+
+
+def _repetitions(x: np.ndarray, mask: np.ndarray) -> tuple[int, float]:
+    """Stretches where one unit (a sound, syllable or short word) is said three times or more, and their length."""
+    n = len(mask)
+    if mask.sum() < 3 * REPEAT_PERIODS.start or n > REPEAT_MAX_FRAMES:
+        return 0, 0.0
+    c = _cepstra(x, n)
+    c = c - c[mask].mean(axis=0)
+    c = c / (c[mask].std(axis=0) + 1e-9)
+    curves: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []
+    for lag in REPEAT_PERIODS:
+        if 3 * lag + 2 >= n:
+            break
+        # One period at a time: unit 1 against unit 2 (at t) and unit 2 against unit 3 (at t + lag).
+        alike = _window_mean(_lag_distance(c, mask, lag, max(2, lag // 8)), lag)
+        both = _window_mean(_lag_distance(c, mask, lag, max(2, lag // 8)), 2 * lag)
+        half = _window_mean(_lag_distance(c, mask, max(3, lag // 2), 0), 2 * lag)
+        k = min(len(alike) - lag, len(both), len(half))
+        if k > 0:
+            curves.append((lag, alike[: k + lag], both[:k], half[:k]))
+    finite = [a[np.isfinite(a)] for _, a, _, _ in curves]
+    typical = np.concatenate(finite) if finite else np.array([])
+    if not len(typical):
+        return 0, 0.0
+    limit = REPEAT_RATIO * float(np.median(typical))
+    spans: list[tuple[int, int]] = []
+    for lag, alike, both, half in curves:
+        k = len(both)
+        hit = (alike[:k] < limit) & (alike[lag : lag + k] < limit) & (half >= REPEAT_CONTRAST * both)
+        spans.extend((int(t), int(t) + 3 * lag) for t in np.flatnonzero(hit))
+    if not spans:
+        return 0, 0.0
+    spans.sort()
+    merged = [list(spans[0])]
+    for a, b in spans[1:]:
+        if a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return len(merged), sum(b - a for a, b in merged) * HOP / SR
+
+
 def analyze_segment(audio: np.ndarray, *, pad_s: float = 0.0) -> SegmentMeasure | None:
     """Measures of one segment (float samples in [-1, 1] at 16 kHz). None when it holds no speech."""
     pad = int(round(pad_s * SR))
@@ -219,6 +318,7 @@ def analyze_segment(audio: np.ndarray, *, pad_s: float = 0.0) -> SegmentMeasure 
     voiced_frames[starts[voiced] // HOP] = True
     nuclei = _nuclei(db, mask, voiced_frames)
     shares = _ems(db, first, last)
+    repeats, repeat_s = _repetitions(x, mask)
     st = 12 * np.log2(f0[voiced] / 100.0)
     hv = hnr[voiced]
     if len(st):
@@ -245,6 +345,8 @@ def analyze_segment(audio: np.ndarray, *, pad_s: float = 0.0) -> SegmentMeasure 
         nuclei=nuclei,
         ems_s=span if shares else 0.0,
         ems=tuple(v * span for v in shares) if shares else (0.0, 0.0, 0.0),
+        repeats=repeats,
+        repeat_s=repeat_s,
     )
 
 
@@ -379,4 +481,6 @@ class SpeechMeter:
             "emsSlow": r(ems[0], 3),
             "emsSyllabic": r(ems[1], 3),
             "emsFast": r(ems[2], 3),
+            "repeats": int(sum(s.measure.repeats for s in voiced if s.measure)),
+            "repeatMs": round(sum(s.measure.repeat_s for s in voiced if s.measure) * 1000),
         }

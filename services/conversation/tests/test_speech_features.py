@@ -237,3 +237,51 @@ def test_the_turn_summary_adds_nuclei_and_weighs_the_modulation_shares_by_durati
     empty.add(measure(), stop_at=101.0, transcribed=True)
     e = empty.take()
     assert e and e["emsMs"] == 0 and e["emsSlow"] is None and e["nuclei"] == 0
+
+
+# Formants (Hz) of Spanish vowels and the band (Hz) of a few consonant noises, to build distinct syllables.
+VOWELS = {"a": (750, 1250, 2600), "e": (480, 1900, 2600), "i": (300, 2300, 3000), "o": (500, 900, 2500), "u": (330, 750, 2400)}
+CONSONANTS = {"t": (3000, 6000), "k": (1500, 2500), "s": (4500, 7500), "p": (400, 1200), "f": (6000, 7800), "x": (1000, 3500)}
+
+
+def syllable(c, v, f0=130.0, seconds=0.2):
+    """A consonant noise burst followed by a vowel shaped by its formants, then a short gap."""
+    lo, hi = CONSONANTS[c]
+    spectrum = np.fft.rfft(RNG.standard_normal(int(0.05 * SR)))
+    freq = np.fft.rfftfreq(int(0.05 * SR), 1 / SR)
+    burst = 0.08 * np.fft.irfft(spectrum * ((freq >= lo) & (freq <= hi)), int(0.05 * SR))
+    t = np.arange(int(seconds * SR)) / SR
+    harmonics = [k for k in range(1, int(4000 / f0))]
+    gain = [sum(math.exp(-(((k * f0) - f) / 90) ** 2) for f in VOWELS[v]) + 0.02 for k in harmonics]
+    vowel = sum(g * np.sin(2 * np.pi * k * f0 * t) for k, g in zip(harmonics, gain, strict=True))
+    vowel = 0.2 * vowel / np.abs(vowel).max() * np.hanning(len(t)) ** 0.3
+    return np.concatenate([burst, vowel, silence(0.04)])
+
+
+def test_a_syllable_said_three_times_in_a_row_is_a_repetition_and_different_syllables_are_not():
+    """Stuttering-like iterations and palilalia (Benke et al. 2000), which the recognizer tends to leave out."""
+    said = [syllable("t", "a")] * 3 + [syllable("k", "e"), syllable("s", "i"), syllable("p", "o")]
+    repeated = analyze_segment(noisy(np.concatenate([silence(0.5), *said, silence(0.6)])))
+    assert repeated and repeated.repeats == 1
+    assert 0.4 < repeated.repeat_s < 1.6
+    varied = [syllable(c, v) for c, v in (("t", "a"), ("k", "e"), ("s", "i"), ("p", "o"), ("f", "u"), ("x", "e"))]
+    fluent = analyze_segment(noisy(np.concatenate([silence(0.5), *varied, silence(0.6)])))
+    assert fluent and fluent.repeats == 0 and fluent.repeat_s == 0
+    # Two times is not an iteration («sí, sí»): it takes three.
+    twice = [syllable("t", "a")] * 2 + varied[1:]
+    once_more = analyze_segment(noisy(np.concatenate([silence(0.5), *twice, silence(0.6)])))
+    assert once_more and once_more.repeats == 0
+
+
+def test_a_long_held_vowel_is_not_a_repetition():
+    """Slow, stretched speech (dysarthria) looks like itself at any period: inside a repeated unit the sound changes."""
+    held = analyze_segment(noisy(np.concatenate([silence(0.5), voice(lambda u: 120 + 0 * u, 2.0), silence(0.6)])))
+    assert held and held.repeats == 0
+
+
+def test_the_turn_summary_adds_up_the_repetitions():
+    meter = SpeechMeter(clock=Clock())
+    meter.add(measure(repeats=1, repeat_s=0.75), stop_at=101.0, transcribed=True)
+    meter.add(measure(repeats=2, repeat_s=1.5), stop_at=104.0, transcribed=True)
+    s = meter.take()
+    assert s and s["repeats"] == 3 and s["repeatMs"] == 2250

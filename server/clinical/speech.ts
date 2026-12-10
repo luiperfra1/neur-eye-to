@@ -6,6 +6,7 @@ import type { Evaluation } from '../../shared/domain';
 import type { ProtocolResult } from '../../shared/protocol';
 import type { SpeechRecord, SpeechTurn } from '../../shared/speech';
 import { variableNames } from '../../shared/variables';
+import { DIFFICULTY_LIMITS, rushed, turnRepetitions } from '../speech/difficulty';
 
 /**
  * Indicators of how the person spoke, computed only by rules from the numbers the voice service measured.
@@ -131,6 +132,23 @@ const COMPUTE: Record<string, (s: { turns: SpeechTurn[]; record: SpeechRecord; r
   },
   f0_sd: ({ turns, q, noisy }) => voiceSpread(turns, q, noisy, (t) => (t.acoustic.f0SdSt === null ? null : { n: t.acoustic.f0Frames, sd: t.acoustic.f0SdSt })),
   level_sd: ({ turns, q, noisy }) => voiceSpread(turns, q, noisy, (t) => (t.acoustic.levelSdDb === null ? null : { n: t.acoustic.levelFrames, sd: t.acoustic.levelSdDb })),
+  fast_answers: ({ turns, q }) => {
+    const judged = rateTurns(turns, q).filter((t) => rushed(t.acoustic, t.text) !== null);
+    if (judged.length < q.rateMinTurns) return no(`menos de ${q.rateMinTurns} respuestas de ${seconds(DIFFICULTY_LIMITS.fastMinMs)} o más articulando`);
+    const fast = judged.filter((t) => rushed(t.acoustic, t.text)).length;
+    return ok((fast / judged.length) * 100, `${fast} de ${judged.length} respuestas`);
+  },
+  sound_repetitions: ({ turns, q, noisy }) => {
+    const r = turns.filter((t) => spoken(t) && t.acoustic.voicedSegments > 0);
+    // Evaluations from before this measure have neither count: an absence is not a zero.
+    if (!r.some((t) => t.acoustic.repeats !== undefined || t.text?.partWords !== undefined)) return no('esta valoración es anterior a esta medida');
+    // Noise hides repetitions from the voice service (fewer found, never more): a drop would read as an improvement.
+    if (noisy) return no('ruido de fondo alto');
+    const ms = sum(r.map((t) => t.acoustic.speechMs));
+    if (ms < q.minSecondsForLongPauses * 1000) return no(`menos de ${q.minSecondsForLongPauses} s de habla`);
+    const n = sum(r.map((t) => turnRepetitions(t.acoustic, t.text)));
+    return ok(n / (ms / 60_000), `${n} en ${seconds(ms)} de habla`);
+  },
   hnr: ({ turns, q, noisy }) => {
     if (noisy) return no('ruido de fondo alto');
     const r = turns.filter((t) => spoken(t) && t.acoustic.hnrDb !== null && t.acoustic.f0Frames > 0);

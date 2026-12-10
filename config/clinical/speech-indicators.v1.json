@@ -33,8 +33,8 @@
       "relatesTo": "el habla motora",
       "literature": "disartria",
       "variables": [13],
-      "note": "La velocidad de articulación y la inteligibilidad estimada por reconocimiento automático se relacionan con la gravedad de la disartria; la relación armónicos-ruido refleja la calidad de la voz. El reconocimiento automático es poco sensible a las alteraciones ligeras y empeora con el ruido.",
-      "sources": ["kim2011", "troger2024", "gutz2022", "vinet2026", "rusz2021", "boersma1993", "eyben2016"]
+      "note": "La velocidad de articulación y la inteligibilidad estimada por reconocimiento automático se relacionan con la gravedad de la disartria; la relación armónicos-ruido refleja la calidad de la voz. El habla también puede acelerarse o atropellarse, y aparecer repeticiones de sonidos, sílabas o palabras (tartamudeo adquirido, palilalia), sobre todo en la enfermedad de Parkinson avanzada. El reconocimiento automático es poco sensible a las alteraciones ligeras, omite muchas repeticiones y empeora con el ruido.",
+      "sources": ["kim2011", "troger2024", "gutz2022", "vinet2026", "rusz2021", "boersma1993", "eyben2016", "benke2000", "skodda2008"]
     },
     {
       "id": "lenguaje",
@@ -56,6 +56,8 @@
     { "id": "articulation_rate", "profile": "articulacion", "label": "Velocidad de articulación (sin pausas)", "unit": "síl/s", "decimals": 1, "direction": "down", "minChange": 0.3, "reference": null, "sources": ["kim2011", "rusz2021"] },
     { "id": "asr_confidence", "profile": "articulacion", "label": "Confianza del reconocimiento de voz", "unit": "%", "decimals": 0, "direction": "down", "minChange": 5, "reference": null, "sources": ["troger2024", "gutz2022"] },
     { "id": "voice_without_text", "profile": "articulacion", "label": "Turnos con voz que no se pudieron transcribir", "unit": "%", "decimals": 0, "direction": "up", "minChange": 5, "reference": null, "sources": ["troger2024", "vinet2026"] },
+    { "id": "fast_answers", "profile": "articulacion", "label": "Respuestas dichas muy deprisa (8,5 síl/s o más articulando)", "unit": "%", "decimals": 0, "direction": "up", "minChange": 10, "reference": null, "sources": ["skodda2008", "moreau2007"] },
+    { "id": "sound_repetitions", "profile": "articulacion", "label": "Repeticiones de sonidos, sílabas o palabras por minuto de habla", "unit": "", "decimals": 1, "direction": "up", "minChange": 0.5, "reference": null, "sources": ["benke2000", "tykalova2015", "romana2024"] },
     { "id": "hnr", "profile": "articulacion", "label": "Relación armónicos-ruido de la voz", "unit": "dB", "decimals": 1, "direction": "down", "minChange": 2, "reference": null, "sources": ["boersma1993", "eyben2016"] },
     { "id": "words_per_answer", "profile": "lenguaje", "label": "Palabras por respuesta abierta", "unit": "palabras", "decimals": 1, "direction": "down", "minChange": 2, "reference": null, "sources": ["fromm2017", "maran2026"] },
     { "id": "mattr", "profile": "lenguaje", "label": "Diversidad léxica (MATTR, ventana de 25 palabras)", "unit": "", "decimals": 2, "direction": "down", "minChange": 0.05, "reference": null, "sources": ["covington2010", "cunningham2020"] },
@@ -84,6 +86,11 @@
     "boersma1993": { "cite": "Boersma P. Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise ratio of a sampled sound. Proc Inst Phonetic Sci Univ Amsterdam. 1993;17:97-110.", "doi": null },
     "decheveigne2002": { "cite": "de Cheveigné A, Kawahara H. YIN, a fundamental frequency estimator for speech and music. J Acoust Soc Am. 2002;111(4):1917-30.", "doi": "10.1121/1.1458024" },
     "eyben2016": { "cite": "Eyben F, et al. The Geneva Minimalistic Acoustic Parameter Set (GeMAPS) for voice research and affective computing. IEEE Trans Affect Comput. 2016;7(2):190-202.", "doi": "10.1109/TAFFC.2015.2457417" },
+    "benke2000": { "cite": "Benke T, Hohenstein C, Poewe W, Butterworth B. Repetitive speech phenomena in Parkinson's disease. J Neurol Neurosurg Psychiatry. 2000;69(3):319-24.", "doi": "10.1136/jnnp.69.3.319" },
+    "skodda2008": { "cite": "Skodda S, Schlegel U. Speech rate and rhythm in Parkinson's disease. Mov Disord. 2008;23(7):985-992.", "doi": "10.1002/mds.21996" },
+    "moreau2007": { "cite": "Moreau C, et al. Oral festination in Parkinson's disease: biomechanical analysis and correlation with festination and freezing of gait. Mov Disord. 2007;22(10):1503-1506.", "doi": "10.1002/mds.21549" },
+    "tykalova2015": { "cite": "Tykalová T, Rusz J, Čmejla R, et al. Effect of dopaminergic medication on speech dysfluency in Parkinson's disease: a longitudinal study. J Neural Transm (Vienna). 2015;122(8):1135-42.", "doi": "10.1007/s00702-015-1363-y" },
+    "romana2024": { "cite": "Romana A, Niu M, Perez M, Mower Provost E. FluencyBank Timestamped: an updated data set for disfluency detection and automatic intended speech recognition. J Speech Lang Hear Res. 2024;67(11):4203-4215.", "doi": "10.1044/2024_JSLHR-24-00070" },
     "cunningham2020": { "cite": "Cunningham KT, et al. Measuring lexical diversity for discourse analysis in aphasia: moving-average type-token ratio and word information measure. J Speech Lang Hear Res. 2020;63(3):710-721.", "doi": "10.1044/2019_JSLHR-19-00226" },
     "covington2010": { "cite": "Covington MA, McFall JD. Cutting the Gordian knot: the moving-average type-token ratio (MATTR). J Quant Linguist. 2010;17(2):94-100.", "doi": null },
     "macwhinney2010": { "cite": "MacWhinney B, et al. Automated analysis of the Cinderella story. Aphasiology. 2010;24(6-8):856-868.", "doi": "10.1080/02687030903452632" },

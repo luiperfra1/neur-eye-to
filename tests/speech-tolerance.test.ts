@@ -128,6 +128,17 @@ test('speech tolerance: detected from how the person sounds, with the reasons ke
   assert.ok(s.store.audits().some((a) => a.action.startsWith('protocol.speech_tolerance.detected.')));
 });
 
+test('speech tolerance: rushed answers with repeated sounds start it too', async () => {
+  const s = await session();
+  // 18 syllables in 1.8 s of articulation, with a syllable said three times that the recognizer left out.
+  const rushed: SpeechSummary = { ...FLUENT, speechMs: 2000, articulationMs: 1800, nuclei: 12, emsMs: 2000, repeats: 1, repeatMs: 800 };
+  await s.say('Pues mire, ahora mismo me encuentro bastante bien, gracias.', rushed);
+  const t = s.state().execution.interaction.speechTolerance!;
+  assert.equal(t.active, true);
+  assert.equal(t.source, 'detected');
+  assert.deepEqual([...t.reasons].sort(), ['fast_rate', 'sound_repetition']);
+});
+
 test('speech tolerance: an answer not understood is asked once more, calmly, and then left to the therapist', async () => {
   const s = await session(['comunicacion']);
   await s.say('Bien.');

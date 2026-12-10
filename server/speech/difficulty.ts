@@ -10,6 +10,14 @@ import type { DifficultyMarker, SpeechSummary, TextMeasures } from '../../shared
  *   Spanish speakers with dysarthria are understood (Moya-Galé et al. 2023).
  * - `slow_rate`: articulation rate far below any healthy speaker, from the transcript's syllables over the time
  *   spent speaking, or from the voiced nuclei in the signal when there is no usable transcript (Illner et al. 2022).
+ * - `fast_rate`: rushed speech, 8.5 syllables or more per second of articulation in an answer with 1.5 s of
+ *   articulation or more (Spanish is spoken at about 7.8 syllables per second, Pellegrino et al. 2011; in Parkinson's
+ *   disease speech may speed up as it goes on, Skodda & Schlegel 2008, and repeated movements of the mouth rush,
+ *   oral festination, Moreau et al. 2007). Shorter answers are not judged: where the first and last sounds are cut
+ *   moves their rate by a fifth or more.
+ * - `sound_repetition`: a sound, syllable or word said three times or more in a row (stuttering-like iterations or
+ *   palilalia, Benke et al. 2000), heard by the voice service or written by the recognizer («ca casa», «t-t-tengo»).
+ *   An emphatic «no, no, no» in the transcript explains what the voice service heard.
  * - `long_pause`: a pause of 1.5 s or more inside a short, non-memory answer.
  * Markers of how the recognizer coped, which only support the others:
  * - `low_confidence`: Whisper was unsure of what it wrote.
@@ -30,6 +38,11 @@ export const DIFFICULTY_LIMITS = {
   nucleiRate: 3.2,
   nucleiMin: 4,
   nucleiMinMs: 1200,
+  /** Rushed speech: syllables per second of articulation (synthetic Spanish: ≤ 8.1 at a normal pace, ≥ 8.2 rushed). */
+  fastRate: 8.5,
+  fastMinSyllables: 8,
+  /** All rushed synthetic answers had 1.5 s of articulation or more; a real 1.3 s phrase read 9.5 or 7.7 syl/s by its cut. */
+  fastMinMs: 1500,
   longPauseMs: 1500,
   asrLogprob: -1.0,
   /** Points needed to switch on: each turn gives at most two, and at least one must come from the voice itself. */
@@ -37,7 +50,21 @@ export const DIFFICULTY_LIMITS = {
 } as const;
 
 export type { DifficultyMarker };
-const VOICE: ReadonlySet<DifficultyMarker> = new Set(['slow_modulation', 'slow_rate', 'long_pause']);
+const VOICE: ReadonlySet<DifficultyMarker> = new Set(['slow_modulation', 'slow_rate', 'fast_rate', 'sound_repetition', 'long_pause']);
+
+/** Iterations in one turn: what the recognizer wrote, or what the voice service heard beyond the emphatic doubles. */
+export function turnRepetitions(acoustic: SpeechSummary, text: TextMeasures | null): number {
+  const written = (text?.partWords ?? 0) + (text?.iterations ?? 0);
+  const heard = Math.max(0, (acoustic.repeats ?? 0) - (text?.emphatic ?? 0));
+  return Math.max(written, heard);
+}
+
+/** Answer long enough to judge its pace, and whether it was rushed. Null when it cannot be judged. */
+export function rushed(acoustic: SpeechSummary, text: TextMeasures | null): boolean | null {
+  const L = DIFFICULTY_LIMITS;
+  if (!text || text.syllables < L.fastMinSyllables || acoustic.articulationMs < L.fastMinMs) return null;
+  return text.syllables / (acoustic.articulationMs / 1000) >= L.fastRate;
+}
 
 export type TurnContext = {
   acoustic: SpeechSummary;
@@ -61,6 +88,8 @@ export function turnMarkers({ acoustic: a, text, shortAnswer }: TurnContext): Di
         ? a.articulationMs / syllables >= L.slowSyllableMs
         : (a.nuclei ?? 0) >= L.nucleiMin && a.articulationMs >= L.nucleiMinMs && (a.nuclei ?? 0) / seconds < L.nucleiRate;
   if (slow) out.push('slow_rate');
+  if (rushed(a, text)) out.push('fast_rate');
+  if (turnRepetitions(a, text) > 0) out.push('sound_repetition');
   if (shortAnswer && a.pauseMaxMs >= L.longPauseMs) out.push('long_pause');
   if (text && a.asrLogprob !== null && a.asrLogprob <= L.asrLogprob) out.push('low_confidence');
   if (!text && a.speechMs >= 300) out.push('unintelligible');

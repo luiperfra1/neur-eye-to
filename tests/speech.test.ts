@@ -28,8 +28,31 @@ test('speech text: Spanish syllables join diphthongs, split hiatus and skip the 
 
 test('speech text: fillers and immediate repetitions are counted, emphatic doubles are not, and no word is kept', () => {
   const m = measureText('Eh, pues, pues yo yo estoy bien, sí, sí. Mmm, el el tenedor.');
-  assert.deepEqual(m, { words: 11, syllables: 14, fillers: 2, repetitions: 3 });
-  assert.deepEqual(Object.keys(m).sort(), ['fillers', 'repetitions', 'syllables', 'words']);
+  assert.deepEqual(m, { words: 11, syllables: 14, fillers: 2, repetitions: 3, partWords: 0, iterations: 0, emphatic: 1 });
+  assert.deepEqual(Object.keys(m).sort(), ['emphatic', 'fillers', 'iterations', 'partWords', 'repetitions', 'syllables', 'words']);
+});
+
+test('speech text: part-words and runs of three are counted once each; short real words and emphasis are not', () => {
+  const pick = (text: string) => {
+    const m = measureText(text);
+    return [m.partWords, m.iterations];
+  };
+  // A piece of the word, once or several times, before the word it begins.
+  assert.deepEqual(pick('Ca casa'), [1, 0]);
+  assert.deepEqual(pick('T-t-tengo frío'), [1, 0]);
+  assert.deepEqual(pick('Ta ta ta tengo frío'), [1, 0]);
+  assert.deepEqual(pick('Pe pe pero no sé'), [1, 0]);
+  // A word or a short phrase three times in a row is one run.
+  assert.deepEqual(pick('Pongo la mesa la mesa la mesa'), [0, 1]);
+  assert.deepEqual(pick('Yo yo yo estoy bien'), [0, 1]);
+  assert.deepEqual(pick('Es es es estoy bien'), [0, 1]);
+  // Twice is the plain repetition already counted; real words before a longer one are not pieces of it.
+  assert.deepEqual(pick('Yo yo estoy bien'), [0, 0]);
+  assert.deepEqual(pick('Quiero de decir que voy pa pasear con mi tío'), [0, 0]);
+  // Emphasis, however long, is not a disfluency, but it is counted to explain what the voice service hears.
+  assert.deepEqual(pick('No, no, no, no'), [0, 0]);
+  assert.deepEqual(pick('Sí, sí, sí, sí, sí, sí'), [0, 0]);
+  assert.equal(measureText('No, no, no').emphatic, 2);
 });
 
 test('speech text: the incremental moving-average type-token ratio equals the direct computation', () => {
@@ -195,6 +218,38 @@ test('speech findings: voice the recognizer could not transcribe and off-target 
   assert.ok(f.recommendations.some((r) => r.startsWith('Habla (lenguaje y coherencia)') && r.includes('4 respuestas ambiguas') && r.includes('variable 14')));
 });
 
+test('speech findings: rushed answers and repeated sounds are measured, and an older session is not read as zero', () => {
+  const old = buildFindings(evaluation('2026-06-01T10:00:00.000Z', result(), record(BASE)), []);
+  assert.equal(value(old, 'fast_answers').value, 0);
+  assert.equal(value(old, 'sound_repetitions').value, null);
+  assert.match(value(old, 'sound_repetitions').reason!, /anterior a esta medida/);
+
+  const r = record(BASE);
+  for (const t of r.turns) {
+    t.acoustic = { ...t.acoustic, repeats: 0, repeatMs: 0 };
+    t.text = { ...t.text!, partWords: 0, iterations: 0, emphatic: 0 };
+  }
+  // Four of sixteen answers with 80 syllables in 8.5 s of articulation: 9.4 syl/s.
+  for (const t of r.turns.slice(0, 4)) t.text = { ...t.text!, syllables: 80 };
+  // Heard by the voice service only; written by the recognizer only; heard, but explained by an emphatic «no, no, no».
+  r.turns[4]!.acoustic = { ...r.turns[4]!.acoustic, repeats: 1, repeatMs: 900 };
+  r.turns[5]!.text = { ...r.turns[5]!.text!, partWords: 1 };
+  r.turns[6]!.acoustic = { ...r.turns[6]!.acoustic, repeats: 1, repeatMs: 700 };
+  r.turns[6]!.text = { ...r.turns[6]!.text!, emphatic: 2 };
+  const f = buildFindings(evaluation('2026-06-01T10:00:00.000Z', result(), r), []);
+  assert.equal(value(f, 'fast_answers').value, 25);
+  assert.equal(value(f, 'fast_answers').basis, '4 de 16 respuestas');
+  assert.equal(value(f, 'sound_repetitions').value, 2 / (160 / 60));
+  assert.match(value(f, 'sound_repetitions').basis!, /^2 en /);
+  // Noise hides repetitions from the voice service: the count is left out rather than read as fewer.
+  const noisy = record({ ...BASE, snr: 9 });
+  noisy.turns.forEach((t, i) => (t.acoustic = { ...t.acoustic, repeats: i === 0 ? 1 : 0, repeatMs: 0 }));
+  assert.equal(value(buildFindings(evaluation('2026-06-01T10:00:00.000Z', result(), noisy), []), 'sound_repetitions').reason, 'ruido de fondo alto');
+  const text = templateSections(f).habla;
+  assert.match(text, /respuestas dichas muy deprisa \(8,5 síl\/s o más articulando\) 25 %/);
+  assert.match(text, /repeticiones de sonidos, sílabas o palabras por minuto de habla 0,8/);
+});
+
 test('speech guard: the model may say where a change points, never read a condition into it', () => {
   const f = buildFindings(
     evaluation('2026-06-01T10:00:00.000Z', result(), record({ rate: 3.6, pause: 0.25, latency: 1800, f0: 1.6, level: 4.5, hnr: 14.5 })),
@@ -277,7 +332,7 @@ test('speech recording: each turn keeps its numbers and the step where it began,
   const [said, lost] = speech.turns;
   assert.equal(said!.nodeId, focus);
   assert.equal(said!.transcribed, true);
-  assert.deepEqual(said!.text, { words: 6, syllables: 11, fillers: 1, repetitions: 1 });
+  assert.deepEqual(said!.text, { words: 6, syllables: 11, fillers: 1, repetitions: 1, partWords: 0, iterations: 0, emphatic: 0 });
   assert.deepEqual(said!.acoustic, SUMMARY);
   assert.equal(lost!.transcribed, false);
   assert.equal(lost!.text, null);
