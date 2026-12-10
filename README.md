@@ -128,7 +128,7 @@ npm run check                  # TypeScript
 npm test                       # dominio, API y voz con servicio Python simulado
 npm run build
 npx playwright install chromium  # una vez por equipo
-npm run test:e2e               # recorrido completo en navegador
+npm run test:e2e               # recorrido completo e informe clínico en navegador
 npm run test:e2e:voice         # voz con micrófono falso y prefijo /ocupacional/
 
 # Servicio Python

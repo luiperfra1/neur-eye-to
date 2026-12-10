@@ -4582,6 +4582,17 @@ tbody tr:hover {
 .clinical-sources ul { margin: 6px 0 0; padding-left: 18px; max-width: 110ch; line-height: 1.45; }
 .clinical-sources li { margin-bottom: 4px; overflow-wrap: anywhere; }
 .clinical-actions, .modal-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+.clinical-addenda { border-top: 1px solid var(--border); padding-top: 8px; }
+.clinical-addenda h4 { margin: 4px 0; font-size: 0.98rem; }
+.clinical-addenda > p { margin: 0 0 6px; font-size: 0.85rem; }
+.clinical-addenda ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.clinical-addendum { border-left: 3px solid #8aa4b8; padding: 2px 0 2px 12px; }
+.clinical-addendum-head { margin: 0 0 4px; font-size: 0.88rem; }
+.clinical-addendum p:not(.clinical-addendum-head), .clinical-addendum ul { margin: 0 0 6px; font-size: 0.92rem; line-height: 1.55; max-width: 92ch; }
+.clinical-addendum-form { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; max-width: 760px; }
+.clinical-addendum-form h4 { margin: 0; font-size: 0.98rem; }
+.clinical-addendum-form > p { margin: 0; font-size: 0.85rem; }
+.clinical-addendum-form textarea { width: 100%; font: inherit; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
 .modal-actions { justify-content: flex-end; margin-top: 14px; }
 
 @media print {
@@ -4621,7 +4632,11 @@ tbody tr:hover {
   .clinical-data {
     display: block !important;
   }
-  .clinical-actions {
+  .clinical-actions,
+  .clinical-addendum-form {
     display: none !important;
+  }
+  .clinical-addendum {
+    break-inside: avoid;
   }
 }

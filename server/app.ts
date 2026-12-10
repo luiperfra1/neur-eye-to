@@ -321,6 +321,9 @@ export function createApp(store: Store, options: AppOptions = {}) {
   app.post('/api/evaluations/:id/clinical-report/sign', (req, res) => {
     res.json(reports.sign(req.params.id!, req.body, res.locals.user as User));
   });
+  app.post('/api/evaluations/:id/clinical-report/addenda', (req, res) => {
+    res.json(reports.addendum(req.params.id!, req.body, res.locals.user as User));
+  });
   app.get('/api/evaluations/:id/events', (req, res, next) => {
     try {
       sessions.get(req.params.id!);

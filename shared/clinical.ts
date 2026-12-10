@@ -193,6 +193,21 @@ export const MODEL_SECTIONS: SectionId[] = ['sintesis', 'dominios', 'interaccion
 
 export type ReportSection = { id: SectionId; title: string; text: string; origin: 'model' | 'template' | 'clinician' };
 
+export const ADDENDUM_KINDS = { correction: 'Rectificación', addition: 'Ampliación' } as const;
+export type AddendumKind = keyof typeof ADDENDUM_KINDS;
+/**
+ * Signed note added after the report was signed: the report itself never changes. Each hash covers the
+ * report's own hash and the previous annex's, so removing or altering an earlier annex breaks the chain.
+ */
+export type ReportAddendum = {
+  number: number;
+  kind: AddendumKind;
+  /** The section it refers to; null for the whole report. */
+  section: SectionId | null;
+  text: string;
+  signature: { userId: string; name: string; at: string; contentHash: string };
+};
+
 export type ClinicalReport = {
   schemaVersion: 1;
   status: 'draft' | 'signed';
@@ -212,6 +227,8 @@ export type ClinicalReport = {
   editedAt: string | null;
   editedBy: string | null;
   signature: { userId: string; name: string; at: string; contentHash: string } | null;
+  /** Only on a signed report; absent on reports signed before annexes existed. */
+  addenda?: ReportAddendum[];
 };
 
 export const reportEditSchema = z
@@ -225,3 +242,11 @@ export const reportEditSchema = z
   .strict();
 export const reportSignSchema = z.object({ expectedRevision: z.number().int().min(0) }).strict();
 export const reportGenerateSchema = z.object({ replaceEdited: z.boolean().default(false) }).strict();
+export const reportAddendumSchema = z
+  .object({
+    expectedRevision: z.number().int().min(0),
+    kind: z.enum(['correction', 'addition']),
+    section: z.enum(SECTION_IDS).nullable(),
+    text: z.string().trim().min(1, 'Escriba el texto del anexo.').max(4000),
+  })
+  .strict();

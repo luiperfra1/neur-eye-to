@@ -293,9 +293,39 @@ test('clinical: draft over HTTP, checked model sections, clinician edits, then a
       ['clinical_report.generated', 'clinical_report.edited', 'clinical_report.signed'],
     );
 
+    // After the signature, only signed annexes: the report and its hash stay as they were.
+    const frozen = JSON.stringify({ findings: report.findings, sections: report.sections, signature: report.signature });
+    const annex = (body: Record<string, unknown>) => request(`${path}/addenda`, 'POST', body);
+    const first = await annex({ expectedRevision: report.revision, kind: 'correction', section: 'evolucion', text: 'La marca de 6.3 se registró por error de la tableta.' });
+    assert.equal(first.status, 200, first.data.error);
+    report = first.data.clinicalReport!;
+    assert.equal(report.addenda!.length, 1);
+    assert.deepEqual(
+      { number: report.addenda![0]!.number, kind: report.addenda![0]!.kind, section: report.addenda![0]!.section, name: report.addenda![0]!.signature.name },
+      { number: 1, kind: 'correction', section: 'evolucion', name: 'Terapeuta de prueba' },
+    );
+    assert.equal(JSON.stringify({ findings: report.findings, sections: report.sections, signature: report.signature }), frozen, 'the signed report is untouched');
+    assert.equal((await annex({ expectedRevision: report.revision - 1, kind: 'addition', section: null, text: 'Tarde.' })).status, 409, 'stale revision');
+    assert.equal((await annex({ expectedRevision: report.revision, kind: 'addition', section: null, text: '   ' })).status, 400, 'empty text');
+    assert.equal((await annex({ expectedRevision: report.revision, kind: 'otra', section: null, text: 'x' })).status, 400, 'unknown kind');
+    const second = await annex({ expectedRevision: report.revision, kind: 'addition', section: null, text: 'La familia confirma el buen ánimo en casa.' });
+    assert.equal(second.status, 200);
+    report = second.data.clinicalReport!;
+    assert.deepEqual(report.addenda!.map((a) => a.number), [1, 2]);
+    assert.notEqual(report.addenda![1]!.signature.contentHash, report.addenda![0]!.signature.contentHash);
+    assert.match(report.addenda![1]!.signature.contentHash, /^[0-9a-f]{64}$/);
+    assert.equal(store.audits().filter((a) => a.entityId === current.id && a.action === 'clinical_report.addendum_signed').length, 2);
+
     // Without a writer (mock mode, service down) every section comes from the rules.
     answer = null;
     const other = await request(`/evaluations/${before.id}/clinical-report`, 'POST', {});
+    const draftAnnex = await request(`/evaluations/${before.id}/clinical-report/addenda`, 'POST', {
+      expectedRevision: other.data.clinicalReport!.revision,
+      kind: 'addition',
+      section: null,
+      text: 'Un borrador se edita, no se anexa.',
+    });
+    assert.equal(draftAnnex.status, 409, 'a draft takes no annex');
     assert.equal(other.data.clinicalReport!.writer.kind, 'template');
     assert.ok(other.data.clinicalReport!.sections.every((s) => s.origin === 'template' && s.text));
   } finally {

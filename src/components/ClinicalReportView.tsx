@@ -1,6 +1,16 @@
 import { useRef, useState } from 'react';
-import { BadgeCheck, FilePenLine, FileText, RefreshCw } from 'lucide-react';
-import { SPEECH_TREND, speechChange, speechValue, type ClinicalReport, type ReportSection, type SectionId, type SpeechFindings } from '../../shared/clinical';
+import { BadgeCheck, FilePenLine, FilePlus2, FileText, RefreshCw } from 'lucide-react';
+import {
+  ADDENDUM_KINDS,
+  SPEECH_TREND,
+  speechChange,
+  speechValue,
+  type AddendumKind,
+  type ClinicalReport,
+  type ReportSection,
+  type SectionId,
+  type SpeechFindings,
+} from '../../shared/clinical';
 import { terminal, type Evaluation } from '../../shared/domain';
 import { api, formatDate } from '../api';
 import { Button, Modal } from '../components';
@@ -42,7 +52,6 @@ function writerLine(r: ClinicalReport) {
   return `Redacción: reglas + ${who || 'modelo'}, comprobada frente a los hallazgos`;
 }
 
-/** Deterministic data behind the text: what the rules found and how it changed. Never editable. */
 /** How the person spoke: one table per profile, with what each value rests on and why a value is missing. */
 function SpeechData({ speech }: { speech: SpeechFindings }) {
   if (speech.status !== 'available') return <p className="muted">Habla y expresión: {speech.reason}.</p>;
@@ -101,6 +110,7 @@ function SpeechData({ speech }: { speech: SpeechFindings }) {
   );
 }
 
+/** Deterministic data behind the text: what the rules found and how it changed. Never editable. */
 function Data({ report }: { report: ClinicalReport }) {
   const f = report.findings;
   const prev = f.evolution.previous;
@@ -210,25 +220,56 @@ function Data({ report }: { report: ClinicalReport }) {
   );
 }
 
+type AddendumDraft = { kind: AddendumKind; section: SectionId | ''; text: string };
+
+function Addenda({ report }: { report: ClinicalReport }) {
+  if (!report.addenda?.length) return null;
+  const title = (id: SectionId | null) => (id ? report.sections.find((s) => s.id === id)?.title ?? id : null);
+  return (
+    <div className="clinical-addenda">
+      <h4>Anexos posteriores a la firma</h4>
+      <p className="muted">El informe firmado no cambia: estas notas se añadieron después, cada una con su firma.</p>
+      <ol>
+        {report.addenda.map((a) => (
+          <li key={a.number} className="clinical-addendum">
+            <p className="clinical-addendum-head">
+              <strong>
+                Anexo {a.number} · {ADDENDUM_KINDS[a.kind]}
+                {a.section ? ` de «${title(a.section)}»` : ' del informe'}
+              </strong>{' '}
+              <span className="muted">
+                · firmado por {a.signature.name} el {formatDate(a.signature.at)}
+              </span>
+            </p>
+            <Text text={a.text} />
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 /** Clinical report of a closed evaluation: generated as a draft, edited and signed by the clinician. */
 export function ClinicalReportView({ evaluation, changed }: { evaluation: Evaluation; changed: (e: Evaluation) => void }) {
   const report = evaluation.clinicalReport;
-  const [busy, setBusy] = useState<'generate' | 'save' | 'sign' | null>(null);
+  const [busy, setBusy] = useState<'generate' | 'save' | 'sign' | 'addendum' | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<Record<SectionId, string> | null>(null);
-  const [confirm, setConfirm] = useState<'sign' | 'regenerate' | null>(null);
+  const [confirm, setConfirm] = useState<'sign' | 'regenerate' | 'addendum' | null>(null);
+  const [addendum, setAddendum] = useState<AddendumDraft | null>(null);
   const closed = terminal(evaluation.status) && evaluation.result?.kind === 'protocol';
   const path = `/evaluations/${evaluation.id}/clinical-report`;
   // The button that started an action may disappear with it (signing removes them all): focus stays on the report.
   const heading = useRef<HTMLHeadingElement>(null);
 
-  async function run(kind: 'generate' | 'save' | 'sign', call: () => Promise<Evaluation>) {
+  async function run(kind: 'generate' | 'save' | 'sign' | 'addendum', call: () => Promise<Evaluation>) {
     setBusy(kind);
     setError('');
     try {
       changed(await call());
       setEditing(null);
       setConfirm(null);
+      setAddendum(null);
       requestAnimationFrame(() => heading.current?.focus());
     } catch (e) {
       setError((e as Error).message);
@@ -245,6 +286,15 @@ export function ClinicalReportView({ evaluation, changed }: { evaluation: Evalua
       }),
     );
   const sign = () => run('sign', () => api<Evaluation>(`${path}/sign`, 'POST', { expectedRevision: report!.revision }));
+  const signAddendum = () =>
+    run('addendum', () =>
+      api<Evaluation>(`${path}/addenda`, 'POST', {
+        expectedRevision: report!.revision,
+        kind: addendum!.kind,
+        section: addendum!.section || null,
+        text: addendum!.text,
+      }),
+    );
   const edited = report?.sections.some((s) => s.origin === 'clinician');
 
   if (!closed) return null;
@@ -306,6 +356,8 @@ export function ClinicalReportView({ evaluation, changed }: { evaluation: Evalua
             </div>
           ))}
 
+          <Addenda report={report} />
+
           <Data report={report} />
 
           {report.status === 'draft' ? (
@@ -340,7 +392,69 @@ export function ClinicalReportView({ evaluation, changed }: { evaluation: Evalua
                 </>
               )}
             </div>
-          ) : null}
+          ) : addendum ? (
+            <form
+              className="clinical-addendum-form"
+              aria-label="Nuevo anexo"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (addendum.text.trim()) setConfirm('addendum');
+                else setError('Escriba el texto del anexo.');
+              }}
+            >
+              <h4>Nuevo anexo</h4>
+              <p className="muted">
+                El informe firmado no se modifica. El anexo se añade a continuación con su nombre y la fecha, y tampoco se podrá cambiar después.
+              </p>
+              <fieldset>
+                <legend>Tipo</legend>
+                <div className="check-grid">
+                  {(Object.keys(ADDENDUM_KINDS) as AddendumKind[]).map((k) => (
+                    <label className="check-option" key={k}>
+                      <input type="radio" name="addendum-kind" checked={addendum.kind === k} onChange={() => setAddendum({ ...addendum, kind: k })} />
+                      {ADDENDUM_KINDS[k]}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <label>
+                Se refiere a
+                <select value={addendum.section} onChange={(e) => setAddendum({ ...addendum, section: e.target.value as SectionId | '' })}>
+                  <option value="">Todo el informe</option>
+                  {report.sections.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Texto del anexo
+                <textarea
+                  value={addendum.text}
+                  rows={5}
+                  maxLength={4000}
+                  onChange={(e) => setAddendum({ ...addendum, text: e.target.value })}
+                />
+              </label>
+              <div className="clinical-actions">
+                <Button type="submit" disabled={!!busy}>
+                  <BadgeCheck size={16} />
+                  Firmar anexo
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => setAddendum(null)} disabled={!!busy}>
+                  Cancelar
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <div className="clinical-actions">
+              <Button variant="secondary" onClick={() => setAddendum({ kind: 'correction', section: '', text: '' })}>
+                <FilePlus2 size={16} />
+                Añadir anexo
+              </Button>
+            </div>
+          )}
           {busy === 'generate' ? <p className="muted" role="status">Redactando el borrador… puede tardar hasta un par de minutos.</p> : null}
         </>
       )}
@@ -359,6 +473,24 @@ export function ClinicalReportView({ evaluation, changed }: { evaluation: Evalua
             <Button onClick={sign} busy={busy === 'sign'}>
               <BadgeCheck size={16} />
               Firmar
+            </Button>
+          </div>
+        </Modal>
+      ) : null}
+      {confirm === 'addendum' && addendum ? (
+        <Modal title="Firmar el anexo" close={() => setConfirm(null)}>
+          <p>
+            Se añadirá como anexo {(report?.addenda?.length ?? 0) + 1} ({ADDENDUM_KINDS[addendum.kind].toLowerCase()}
+            {addendum.section ? ` de «${report?.sections.find((s) => s.id === addendum.section)?.title}»` : ' del informe'}) con su nombre y la fecha
+            de hoy. El informe firmado no cambia y el anexo no se podrá modificar ni retirar.
+          </p>
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setConfirm(null)} disabled={!!busy}>
+              Volver
+            </Button>
+            <Button onClick={signAddendum} busy={busy === 'addendum'}>
+              <BadgeCheck size={16} />
+              Firmar anexo
             </Button>
           </div>
         </Modal>

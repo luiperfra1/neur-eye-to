@@ -1,6 +1,7 @@
 import { StrictMode, Component, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { openDetailsWhilePrinting } from './print';
 import './styles.css';
 import './accessibility.css';
 class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -25,6 +26,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean
     );
   }
 }
+openDetailsWhilePrinting();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

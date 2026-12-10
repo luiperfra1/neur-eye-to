@@ -4,10 +4,12 @@ import {
   MODEL_SECTIONS,
   SECTION_IDS,
   SECTION_TITLES,
+  reportAddendumSchema,
   reportEditSchema,
   reportGenerateSchema,
   reportSignSchema,
   type ClinicalReport,
+  type ReportAddendum,
   type SectionId,
 } from '../../shared/clinical';
 import { AppError, terminal, type Evaluation, type User } from '../../shared/domain';
@@ -177,6 +179,24 @@ export class ClinicalReports {
       signature: { userId: actor.id, name: actor.name, at, contentHash: contentHash(report) },
     };
     this.save(id, signed, actor, 'clinical_report.signed');
+    return this.read(id);
+  }
+
+  /** A signed annex (a correction or an addition) after the signature; the signed report stays as it was. */
+  addendum(id: string, body: unknown, actor: User): Evaluation {
+    const data = reportAddendumSchema.parse(body);
+    const report = this.closed(id).clinicalReport;
+    if (!report?.signature) throw new AppError(409, 'Los anexos se añaden a un informe ya firmado; el borrador se edita directamente.');
+    if (report.revision !== data.expectedRevision)
+      throw new AppError(409, 'El informe ha cambiado desde que lo abrió. Recargue la página para ver la versión actual.');
+    const addenda = report.addenda ?? [];
+    if (addenda.length >= 50) throw new AppError(409, 'El informe ha alcanzado el número máximo de anexos.');
+    const at = new Date().toISOString();
+    const previous = addenda.at(-1)?.signature.contentHash ?? report.signature.contentHash;
+    const content = { number: addenda.length + 1, kind: data.kind, section: data.section, text: data.text };
+    const hash = createHash('sha256').update(JSON.stringify({ previous, ...content, signedBy: actor.id, at })).digest('hex');
+    const addendum: ReportAddendum = { ...content, signature: { userId: actor.id, name: actor.name, at, contentHash: hash } };
+    this.save(id, { ...report, revision: report.revision + 1, addenda: [...addenda, addendum] }, actor, 'clinical_report.addendum_signed');
     return this.read(id);
   }
 }

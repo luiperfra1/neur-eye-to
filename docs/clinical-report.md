@@ -10,6 +10,9 @@ Al cerrar una evaluación del protocolo, la pestaña «Resultados» ofrece «Gen
    Además describe **cómo habló** la persona: ritmo, pausas, tono, voz y forma del discurso. Ver [indicadores de habla](speech-indicators.md).
 2. La compara con las valoraciones del mismo paciente y protocolo de los **últimos 24 meses**, incluidas las parciales, interrumpidas o canceladas (se indica). Si cambia la versión del protocolo entre ellas, se dice expresamente.
 3. Queda como **borrador** hasta que la terapeuta lo revisa, lo edita si hace falta y lo **firma**. Firmado es definitivo: no se edita ni se regenera, y guarda nombre, fecha y un hash del contenido.
+4. Después de la firma solo admite **anexos**: una rectificación o una ampliación, de una sección o de todo el informe. Cada anexo se firma al añadirse y no se modifica ni se retira. El informe firmado y su hash no cambian. El hash de cada anexo incluye el del informe y el del anexo anterior, así que alterar o quitar uno rompe la cadena.
+
+Al imprimir se despliegan todos los bloques plegados (los datos del informe, las tablas de habla, las fuentes y los detalles del protocolo) y al terminar vuelven a plegarse. Los botones y el formulario de anexo no se imprimen.
 
 ## Cómo se construye (híbrido)
 
@@ -62,5 +65,8 @@ En modo `mock` (sin servicio de voz) el borrador usa siempre la plantilla y no h
 - `POST /api/evaluations/:id/clinical-report` `{ replaceEdited?: boolean }`: genera o regenera el borrador (409 si está firmado o si hay cambios de la terapeuta y no se confirma).
 - `PUT /api/evaluations/:id/clinical-report` `{ expectedRevision, sections: [{ id, text }] }`: edita el borrador.
 - `POST /api/evaluations/:id/clinical-report/sign` `{ expectedRevision }`: firma.
+- `POST /api/evaluations/:id/clinical-report/addenda` `{ expectedRevision, kind: 'correction' | 'addition', section: id | null, text }`: añade y firma un anexo (409 si el informe no está firmado o ha cambiado).
 
-El informe se guarda en el documento de la evaluación (`clinicalReport`) y se incluye en la exportación JSON. Acciones auditadas: `clinical_report.generated`, `.regenerated`, `.edited`, `.signed`.
+El informe se guarda en el documento de la evaluación (`clinicalReport`) y se incluye en la exportación JSON. Acciones auditadas: `clinical_report.generated`, `.regenerated`, `.edited`, `.signed`, `.addendum_signed`.
+
+La prueba de navegador [e2e/clinical-report.spec.ts](../e2e/clinical-report.spec.ts) recorre el informe completo con un caso ficticio que tiene dos valoraciones con medidas de habla: genera el borrador, comprueba la sección de habla, las tablas y las fuentes, edita, firma, imprime y añade dos anexos.
