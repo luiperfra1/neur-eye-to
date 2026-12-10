@@ -1,142 +1,187 @@
 # NEUR-EYE TOS
 
-Aplicación independiente de terapia ocupacional del ecosistema NEUR-EYE. **Prototipo de investigación pendiente de validación clínica y de seguridad.** Solo datos ficticios. Por defecto el asistente es un simulador técnico por texto; con `CONVERSATION_MODE=pipecat` se usa el servicio de voz privado (ver `docs/conversation-integration.md`). En ningún caso se administra ni puntúa una escala clínica validada.
+Aplicación de terapia ocupacional del ecosistema NEUR-EYE. Guía a la persona evaluada por voz o texto en la **Actividad 01 «Poner la mesa para cuatro personas» (protocolo URJC v15)**, se coordina con el subsistema de visión por MQTT y deja a la terapeuta el control de la sesión.
 
-El nombre visible es **NEUR-EYE TOS**. La carpeta y el repositorio conservan el identificador `neur-eye-to`.
+> **Prototipo de investigación pendiente de validación clínica y de seguridad. Utilízalo solo con datos ficticios.** No administra ni puntúa ninguna escala clínica validada y no ofrece diagnóstico.
 
-## Vídeo de demostración
+El nombre visible es **NEUR-EYE TOS**. La carpeta y el repositorio mantienen el identificador `neur-eye-to`.
 
 [![Ver la prueba de funcionamiento de NEUR-EYE TOS](docs/demo/portada.jpg)](docs/demo/NEUR-EYE-TOS-prueba-funcionamiento.mp4)
 
-[Ver o descargar el vídeo MP4](docs/demo/NEUR-EYE-TOS-prueba-funcionamiento.mp4) · 1:46 · Rótulos en español · Sin audio.
+[Vídeo de demostración](docs/demo/NEUR-EYE-TOS-prueba-funcionamiento.mp4) (1:46, sin audio, grabado con el simulador). [Detalles de la grabación](docs/demo/README.md).
 
-Grabación real con pacientes ficticios: creación y edición de ficha, interacción simulada, pausa, reanudación, desconexión, recuperación, cierre y consulta del historial. [Detalles y comprobaciones](docs/demo/README.md).
+## Contenido
 
-## Ejecutar en Windows
+- [Funcionalidades](#funcionalidades)
+- [Arranque rápido (simulador, sin IA)](#arranque-rápido-simulador-sin-ia)
+- [Voz real y protocolo URJC](#voz-real-y-protocolo-urjc)
+- [Integración con visión (MQTT)](#integración-con-visión-mqtt)
+- [Configuración](#configuración)
+- [Pruebas](#pruebas)
+- [Despliegue en servidor](#despliegue-en-servidor)
+- [Estructura del repositorio](#estructura-del-repositorio)
+- [Documentación](#documentación)
+- [Límites conocidos](#límites-conocidos)
 
-Requisitos: Node.js **24.13 o superior**, npm y Git. No hacen falta Docker, bases de datos externas ni claves de IA.
+## Funcionalidades
 
-```powershell
-cd C:\Users\maner\Desktop\ESTUDIOS\neur-eye-to
-npm.cmd ci
-npm.cmd run dev
+| Módulo                         | Qué ofrece                                                                                                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Inicio**                     | Métricas calculadas a partir de los registros reales del prototipo y acceso a la sesión abierta.                                                         |
+| **Pacientes**                  | Alta, edición, búsqueda, filtros y archivo de fichas seudonimizadas (código, alias, dificultades y adaptaciones).                                        |
+| **Evaluación guiada URJC v15** | Recorrido de las fases `F0`–`F3` con doble tarea, control del dolor, memoria prospectiva y rescates automáticos ante silencio o inactividad.             |
+| **Voz en tiempo real**         | Reconocimiento de voz con Whisper, diálogo conversacional o estricto con Gemini u Ollama y síntesis en español con Phonon, con ritmo de habla ajustable. |
+| **Modo «Hombre de paja»**      | La terapeuta marca el resultado de cada tarea física cuando visión no está conectada; el resultado se publica por MQTT.                                  |
+| **Integración MQTT**           | Recepción de eventos del subsistema de visión (UAH) y publicación del estado y de los resultados del asistente.                                          |
+| **Historial y exportación**    | Detalle de las sesiones, observaciones de la terapeuta y exportación en JSON, CSV o impresión.                                                           |
+| **Configuración**              | Conservación de transcripciones (1 a 365 días), estado de la voz y de MQTT y auditoría sin contenido conversacional.                                     |
+
+Principios de diseño:
+
+- **Node es la única autoridad del recorrido.** El LLM solo locuta y propone clasificaciones, que Node valida contra las opciones de cada paso. El modelo nunca decide la navegación.
+- **Una sola evaluación abierta en toda la instalación.** Si se reinicia el proceso, la sesión abierta queda marcada como interrumpida y no se reconstruye.
+- **Sin dependencias externas en el modo por defecto.** El simulador (`CONVERSATION_MODE=mock`) no necesita claves, GPU, Docker ni bases de datos externas.
+
+## Arranque rápido (simulador, sin IA)
+
+Requisitos: **Node.js 24.13 o superior**, npm y Git.
+
+```bash
+npm ci
+npm run dev
 ```
 
-Abre **http://127.0.0.1:4310**. En el primer acceso crea tu cuenta local con una contraseña de al menos 12 caracteres. No existe una contraseña por defecto. El alta inicial solo está disponible en loopback y se deshabilita después de crear la cuenta. No es un sistema multiusuario.
+Abre **http://127.0.0.1:4310**. En el primer acceso crea la cuenta local con una contraseña de al menos 12 caracteres. No hay contraseña por defecto. El alta inicial solo está disponible desde loopback y se desactiva cuando ya existe una cuenta.
 
-En otros sistemas usa `npm` en lugar de `npm.cmd`. La advertencia experimental de `node:sqlite` en Node 24.13 es esperable; esta API forma parte de Node y no requiere módulos nativos adicionales.
+- En Windows usa `npm.cmd` en lugar de `npm`.
+- El aviso experimental de `node:sqlite` es normal. Esa API forma parte de Node y no requiere módulos nativos.
+- Compilación de producción: `npm run build && npm start`.
 
-Para servir la compilación de producción:
+Recorrido de prueba:
 
-```powershell
-npm.cmd run build
-npm.cmd start
+1. En **Inicio**, carga los pacientes ficticios o crea uno en **Pacientes → Nuevo paciente**.
+2. Abre la ficha, pulsa **Iniciar prueba** y confirma.
+3. Escribe mensajes y prueba **Pausar**, **Reanudar**, **Probar desconexión** y **Reconectar**. La reconexión nunca reenvía mensajes automáticamente.
+4. Termina con **Finalizar prueba → Confirmar cierre** y consulta el detalle en el historial.
+
+## Voz real y protocolo URJC
+
+Con `CONVERSATION_MODE=pipecat`, Node delega la voz en un servicio Python privado ([services/conversation/](services/conversation/)) basado en Pipecat. El servicio no accede a SQLite ni guarda audio.
+
+Requisitos adicionales: Python 3.12 y un LLM, que puede ser Ollama en local (por ejemplo `qwen2.5:7b-instruct`) o la API de Gemini, esta última solo con datos ficticios. Whisper funciona con `cuda`, `cpu` o `mlx` (Apple Silicon).
+
+```bash
+# 1. Entorno Python (en macOS añade -r services/conversation/requirements.macos.in para MLX)
+python3.12 -m venv .venv
+.venv/bin/pip install -r services/conversation/requirements.in
+
+# 2. En .env: CONVERSATION_MODE=pipecat, CONVERSATION_SERVICE_URL=http://127.0.0.1:8766
+#    y el mismo CONVERSATION_INTERNAL_TOKEN (≥ 32 caracteres aleatorios) para Node y Python.
+
+# 3. Servicio de voz (un solo worker; espera hasta que /health/ready responda)
+.venv/bin/python -I -m uvicorn app:create_app --factory \
+  --app-dir services/conversation --env-file .env \
+  --host 127.0.0.1 --port 8766 --workers 1
+
+# 4. En otra terminal, la aplicación. Sin visión conectada, en modo manual:
+PROTOCOL_VISION_MODE=manual MQTT_ENABLED=false npm run dev
 ```
 
-Detén el proceso anterior antes de arrancar otro en el mismo puerto. No expongas directamente el prototipo en Internet. El servidor escucha deliberadamente en `127.0.0.1`; para utilizar una tablet física consulta [privacidad y despliegue](docs/privacy-security.md).
+Crea la evaluación con la escala **«urjc-actividad01»**. El micrófono solo se solicita al pulsar **Activar voz** y el texto escrito sigue disponible si falla el audio. Las fases y los ritmos del protocolo se describen en [docs/protocol-urjc.md](docs/protocol-urjc.md) y el contrato Node ↔ Python en [docs/conversation-integration.md](docs/conversation-integration.md).
 
-## Demostración completa
+## Integración con visión (MQTT)
 
-1. Crea la cuenta local. En Inicio puedes cargar cuatro pacientes ficticios de forma explícita o crear uno nuevo.
-2. **Pacientes → Nuevo paciente**: introduce código seudónimo y alias. Edad, contexto, observaciones, dificultades y adaptaciones son opcionales.
-3. Abre la ficha y pulsa **Iniciar prueba**. La única prueba disponible es **Demostración conversacional**.
-4. Confirma el inicio. La conversación es temporal salvo que hayas habilitado su conservación en Configuración y la marques expresamente para esa sesión.
-5. Escribe «continuar» o cualquier mensaje ficticio. El simulador acusa recibo sin interpretar ni puntuar el texto.
-6. Prueba **Pausar**, **Reanudar**, **Probar desconexión** y **Reconectar**. La reconexión nunca reenvía mensajes automáticamente.
-7. Pulsa **Finalizar prueba → Confirmar cierre**. Se detienen las respuestas pendientes y queda el registro en el historial.
-8. Consulta el detalle y guarda observaciones de la terapeuta. También puedes cancelar o interrumpir una sesión; ambos estados permanecen trazados.
+| Dirección              | Topic                        | Contenido                                                            |
+| ---------------------- | ---------------------------- | -------------------------------------------------------------------- |
+| Visión → asistente     | `neureye/vision/+`           | Eventos observables (por ejemplo, el gesto de comer sopa completado) |
+| Asistente → visión     | `neureye/assistant/state`    | Fase activa y lo que se espera observar                              |
+| Asistente → ecosistema | `neureye/assistant/outcomes` | Resultados marcados manualmente con el modo Hombre de paja           |
 
-El sistema admite **una sola evaluación abierta en toda la instalación**. Es una decisión intencional de seguridad para esta versión de un solo puesto. El botón «Sesión abierta» permite recuperar sus controles. Salir de la pantalla de sesión o perder el canal de eventos pausa la interacción tras 1,5 segundos sin suscriptores. Un reinicio del proceso marca cualquier sesión abierta como interrumpida; no intenta reconstruir un asistente en ejecución.
-
-## Qué incluye
-
-- Inicio con métricas derivadas de registros reales del prototipo, sin cifras precargadas ni tendencias inventadas.
-- Alta, edición, búsqueda, filtros, archivo/restauración y ficha del paciente.
-- Historial y detalle con estado, fecha, terapeuta, duración activa, observaciones y política de transcripción de la sesión.
-- Interfaz adaptable a escritorio, tablet y móvil, navegación táctil, diálogo con foco contenido, etiquetas accesibles y reducción de movimiento.
-- API autenticada, validación estricta, cookies HttpOnly/SameSite, protección de mutaciones, limitación de intentos y cabeceras de seguridad.
-- SQLite local, catálogo de escalas versionado, cinco módulos de prompts, adaptador desacoplado y eventos SSE.
-- Auditoría sin contenido de conversaciones y conservación configurable de 1 a 365 días.
-- Pruebas de dominio, API y navegador aislado.
-
-## Arquitectura y decisiones
-
-**React + TypeScript estricto + Vite** para el cliente; **Express + Node.js + SQLite** para API y persistencia. Comparten tipos y esquemas Zod. Un mismo origen sirve cliente, API y SSE, sin CORS ni tokens en almacenamiento del navegador. La aplicación no depende de servicios externos para funcionar después de la instalación.
-
-Se revisó el repositorio hermano `neur_eye_fisio` sin modificarlo. Se conservaron React/TypeScript, la separación cliente/servidor, la paleta clínica azul petróleo/turquesa, esquinas redondeadas y navegación lateral. Se reutilizó su icono NeurEYE con atribución en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). El mockup suministrado orientó la composición de las vistas. Se eligió web responsive en lugar de Expo para ejecutar en cualquier navegador de tablet, y SQLite en lugar de PostgreSQL para evitar infraestructura adicional en esta demostración local. El módulo de persistencia concentra la futura migración.
-
-```text
-src/                         Interfaz React, cliente HTTP y vistas
-shared/domain.ts             Tipos, estados y validación de pacientes
-server/app.ts                Rutas HTTP, límites y controles de acceso
-server/auth.ts               Cuenta local, contraseñas y cookies
-server/database.ts           Repositorios SQLite, auditoría y conservación
-server/sessions.ts           Coordinador del ciclo de vida de evaluación
-server/conversation/         Contrato de integración y simulador
-server/prompts.ts            Composición de prompts y contexto mínimo
-config/scales/               Catálogo independiente de escalas
-prompts/v1/                  Cinco módulos editables y versionados
-tests/                       Pruebas de dominio y API
-e2e/                         Recorrido y revisión visual con Playwright
-docs/                        Arquitectura, integración, seguridad y verificación
-```
+Para activarla, define `MQTT_ENABLED=true`, `MQTT_URL`, `MQTT_USERNAME` y `MQTT_PASSWORD`. Con `MQTT_PROCESS_EVENTS=true` el protocolo pasa a usar la visión por MQTT. Los contratos JSON, la tabla de handlers por fase y un cliente de ejemplo en Python están en [docs/integracion-mqtt-vision.md](docs/integracion-mqtt-vision.md).
 
 ## Configuración
 
-Opcionalmente copia `.env.example` a `.env`. Se carga solo en el servidor; nunca se incorpora al cliente.
+Copia `.env.example` a `.env`. El archivo solo lo lee el servidor y nunca llega al navegador. No pongas secretos en variables con prefijo `VITE_`.
 
-| Variable        | Valor por defecto           | Uso                                                             |
-| --------------- | --------------------------- | --------------------------------------------------------------- |
-| `PORT`          | `4310`                      | Puerto HTTP local                                               |
-| `DATABASE_PATH` | `./data/neur-eye-to.sqlite` | Base de datos local, relativa al directorio de ejecución        |
-| `COOKIE_SECURE` | `false`                     | Activar únicamente con HTTPS; con HTTP impediría iniciar sesión |
+| Variable                                                   | Por defecto                 | Uso                                                         |
+| ---------------------------------------------------------- | --------------------------- | ----------------------------------------------------------- |
+| `PORT`                                                     | `4310`                      | Puerto HTTP local                                           |
+| `DATABASE_PATH`                                            | `./data/neur-eye-to.sqlite` | Base de datos SQLite                                        |
+| `COOKIE_SECURE`                                            | `false`                     | Actívala solo con HTTPS                                     |
+| `CONVERSATION_MODE`                                        | `mock`                      | `mock` (simulador) o `pipecat` (voz real)                   |
+| `CONVERSATION_SERVICE_URL` / `CONVERSATION_INTERNAL_TOKEN` | —                           | Conexión privada con el servicio Python                     |
+| `LLM_PROVIDER` / `LLM_MODEL` / `GEMINI_API_KEY`            | `auto`                      | Elección del LLM (Gemini, con Ollama como respaldo)         |
+| `WHISPER_DEVICE` / `WHISPER_MODEL`                         | — / `large-v3-turbo`        | Reconocimiento de voz                                       |
+| `PHONON_VOICE` / `PHONON_DURATION_DELTA`                   | `Alicia` / —                | Voz y ritmo de la síntesis                                  |
+| `PROTOCOL_*`                                               | ver `.env.example`          | Tiempos de espera, recordatorios, rescates y modo de visión |
+| `MQTT_*`                                                   | desactivado                 | Broker, topics y límites de mensaje                         |
+| `PUBLIC_BASE_PATH` / `PUBLIC_ORIGIN` / `STATIC_DIR`        | `/`                         | Publicación bajo un prefijo, por ejemplo `/ocupacional/`    |
 
-No se requiere ninguna credencial externa. `.env`, credenciales, bases de datos y sus archivos auxiliares, copias locales, registros, dependencias, cachés, trazas y artefactos de pruebas están excluidos de Git. La demo revisada de `docs/demo/` se incluye expresamente; las grabaciones en bruto y los datos usados para generarla permanecen en `artifacts/`, sin versionar. No añadas claves a variables con prefijo `VITE_`, que se publican en el navegador.
+La lista completa, con comentarios, está en [.env.example](.env.example).
 
-La política de transcripciones y conservación se modifica desde **Configuración**. La autorización se captura al crear cada evaluación; cambiar la opción global afecta a nuevas sesiones, sin revocar automáticamente autorizaciones anteriores. La limpieza se ejecuta al arrancar y cada hora. Para inspeccionarla sin borrar datos:
+**Conservación de datos.** La política de transcripciones se configura en **Configuración** y se aplica al arrancar y después cada hora. `npm run purge` muestra qué se borraría y `npm run purge -- --apply` lo borra.
 
-```powershell
-npm.cmd run purge
-# Aplicar explícitamente la política guardada en SQLite:
-npm.cmd run purge -- --apply
+## Pruebas
+
+```bash
+npm run check                  # TypeScript
+npm test                       # dominio, API y voz con servicio Python simulado
+npm run build
+npx playwright install chromium  # una vez por equipo
+npm run test:e2e               # recorrido completo en navegador
+npm run test:e2e:voice         # voz con micrófono falso y prefijo /ocupacional/
+
+# Servicio Python
+cd services/conversation
+pip install -r requirements.in -r requirements-dev.txt && pytest
 ```
 
-Se eliminan evaluaciones cerradas anteriores al plazo y pacientes archivados antiguos sin evaluaciones restantes. Los pacientes activos permanecen. La política no elimina copias de seguridad ni garantiza borrado forense del archivo SQLite.
+Las pruebas usan bases temporales y datos ficticios, y no modifican `data/neur-eye-to.sqlite`. La integración continua ([.github/workflows/ci.yml](.github/workflows/ci.yml)) ejecuta `check`, `test` y `test:e2e` en cada push. Más información en [docs/verification.md](docs/verification.md).
 
-## Validación
+## Despliegue en servidor
 
-```powershell
-npm.cmd run check
-npm.cmd test
-npm.cmd run build
-npm.cmd audit
-# Una vez por equipo, para las pruebas de navegador:
-npx.cmd playwright install chromium
-npm.cmd run test:e2e
-npm.cmd run test:e2e:voice   # voz con micrófono falso, servicio Python simulado y prefijo /ocupacional/
+El servidor escucha deliberadamente solo en `127.0.0.1`. No lo expongas directamente a Internet: publícalo detrás de Nginx con HTTPS.
+
+- Primer despliegue (Linux con GPU, systemd, Ollama y Nginx bajo `/ocupacional/`): [docs/Guia_Despliegue_NEUREYE_TO_Mac_Linux.md](docs/Guia_Despliegue_NEUREYE_TO_Mac_Linux.md)
+- Actualizaciones, logs y vuelta atrás: [docs/despliegue-rapido-servidor.md](docs/despliegue-rapido-servidor.md)
+- Ejemplo de Nginx: [docs/nginx-ocupacional.example.conf](docs/nginx-ocupacional.example.conf)
+
+Con un prefijo, compila con `PUBLIC_BASE_PATH=/ocupacional/ npm run build`. En producción el alta inicial por HTTP está desactivada, así que el primer usuario se crea con:
+
+```bash
+NEUR_EYE_ADMIN_PASSWORD='…' npx tsx scripts/bootstrap-admin.ts <usuario> "<nombre>"
 ```
 
-Las pruebas usan bases temporales separadas y exclusivamente datos ficticios. No emplean ni modifican `data/neur-eye-to.sqlite`. [Informe de verificación](docs/verification.md).
+## Estructura del repositorio
 
-## Conectar el sistema conversacional del proyecto
+```text
+src/                     Cliente React + TypeScript (Vite): vistas, voz y cliente HTTP
+shared/                  Tipos y esquemas Zod comunes a cliente y servidor
+server/                  API Express, autenticación, SQLite y sesiones (SSE)
+server/protocol/         Motor del protocolo URJC: reductor, diálogo, clasificador y MQTT
+server/conversation/     Adaptadores de conversación (simulador y Pipecat) y pasarela de audio
+services/conversation/   Servicio Python de voz: Pipecat, Whisper, LLM y Phonon
+config/protocols/        Definición del protocolo URJC Actividad 01
+config/scales/           Catálogo versionado de escalas
+prompts/v1/              Módulos de prompts editables y versionados
+scripts/                 Alta de administrador, purga y generación del protocolo
+tests/  e2e/             Pruebas de dominio/API y de navegador (Playwright)
+docs/                    Manuales, arquitectura, integración y despliegue
+```
 
-Implementa `ConversationAdapter` en un nuevo módulo de `server/conversation/` e inyéctalo con la factoría de `Sessions`. Mantén `MockAdapter` para desarrollo. El contrato recibe instrucciones de sistema separadas de contexto estructurado y mensajes del paciente. Implementa cancelación efectiva, cierre de audio/red, eventos tipados y reconexión supervisada. No basta con cambiar el prompt.
+## Documentación
 
-La integración real y el modo clínico permanecen deliberadamente deshabilitados. Lee la [guía de integración](docs/conversation-integration.md), los [prompts](docs/prompts.md) y la [guía de escalas](docs/scales.md) antes de conectarlos.
+| Para                                        | Documento                                                                                 |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Equipos clínico (URJC) y de visión (UAH)    | [Manual de uso, funcionalidades e integración](docs/manual-integracion-y-uso-UAH-URJC.md) |
+| Protocolo URJC y comportamiento del diálogo | [docs/protocol-urjc.md](docs/protocol-urjc.md)                                            |
+| Contrato MQTT con visión                    | [docs/integracion-mqtt-vision.md](docs/integracion-mqtt-vision.md)                        |
+| Arquitectura y modelo de datos              | [docs/architecture.md](docs/architecture.md)                                              |
+| Servicio de voz y adaptadores               | [docs/conversation-integration.md](docs/conversation-integration.md)                      |
+| Prompts y escalas                           | [docs/prompts.md](docs/prompts.md) · [docs/scales.md](docs/scales.md)                     |
+| Privacidad y seguridad                      | [docs/privacy-security.md](docs/privacy-security.md)                                      |
+| Atribuciones                                | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)                                          |
 
-## Voz en la interfaz y prefijo `/ocupacional/`
+## Límites conocidos
 
-- El micrófono solo se solicita al pulsar «Activar voz» (nunca al cargar la página). Captura en un AudioWorklet con remuestreo continuo a PCM16 mono 16 kHz (tramas de 640 bytes) y reproduce PCM16 24 kHz con cola programada. «Detener voz» no pausa la evaluación; pausar, finalizar, cancelar o cerrar sesión liberan micrófono, contextos y sockets primero en local. El texto escrito sigue disponible si falla el audio.
-- Bajo el prefijo público compila con `PUBLIC_BASE_PATH=/ocupacional/ npm run build` (por defecto `/`) y define `PUBLIC_ORIGIN`, `STATIC_DIR` si el build está fuera de `dist` y `PUBLIC_BASE_PATH` en el servidor. Todas las URL (API, SSE, WebSocket, worklet, imagen) se derivan de `publicUrl` en `src/api.ts`. La cookie es `neur_eye_tos_session` con `Path=/ocupacional`. Ejemplo de Nginx: [docs/nginx-ocupacional.example.conf](docs/nginx-ocupacional.example.conf).
-- En producción o con `PUBLIC_ORIGIN` el alta inicial por HTTP está desactivada (404); crea el primer usuario con `NEUR_EYE_ADMIN_PASSWORD=… npx tsx scripts/bootstrap-admin.ts <usuario> "<nombre>"`.
-
-## Documentación y límites
-
-- [Arquitectura y modelo de datos](docs/architecture.md)
-- [Integración del sistema conversacional](docs/conversation-integration.md)
-- [Diseño y mantenimiento de prompts](docs/prompts.md)
-- [Incorporación de nuevas escalas](docs/scales.md)
-- [Privacidad, seguridad y límites de despliegue](docs/privacy-security.md)
-- [Verificación](docs/verification.md)
-
-Pendiente: escala concreta y autorización metodológica, adaptador del equipo, voz y accesibilidad con usuarios reales, validación clínica y de seguridad, autenticación institucional y permisos multiusuario, cifrado en reposo, infraestructura HTTPS para dispositivos físicos, revisión de protección de datos, copias de seguridad y estrategia de recuperación. No se afirma conformidad RGPD ni aptitud clínica por disponer de estas medidas técnicas.
+Pendiente: validación clínica y de seguridad, pruebas de voz y accesibilidad con usuarios reales, autenticación institucional y permisos multiusuario, cifrado en reposo, revisión de protección de datos, copias de seguridad y estrategia de recuperación. La cancelación de la síntesis de voz es cooperativa y el comportamiento de los modelos no está validado. Estas medidas técnicas no implican conformidad con el RGPD ni aptitud para uso clínico.
