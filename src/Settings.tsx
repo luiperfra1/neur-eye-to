@@ -91,12 +91,13 @@ export function Settings({
               <label className="retention-label">
                 Conservación de registros cerrados
                 <select
-                  value={retention}
+                  value={retention ?? ''}
                   onChange={(e) => {
-                    setRetention(Number(e.target.value));
+                    setRetention(e.target.value ? Number(e.target.value) : null);
                     setSaved(false);
                   }}
                 >
+                  <option value="">Indefinida</option>
                   {[1, 7, 30, 90, 180, 365].map((n) => (
                     <option value={n} key={n}>
                       {n} {n === 1 ? 'día' : 'días'}
@@ -105,9 +106,11 @@ export function Settings({
                 </select>
               </label>
               <p className="field-help">
-                Al arrancar y cada hora se eliminan evaluaciones cerradas anteriores al plazo y
-                pacientes archivados sin historial restante. Los pacientes activos permanecen. La
-                nueva política también afecta a registros existentes.
+                Por defecto, los datos se conservan indefinidamente. Con un plazo, al arrancar y
+                cada hora se eliminan las evaluaciones cerradas anteriores a él y los pacientes
+                archivados sin historial restante. Los pacientes activos permanecen. Las evaluaciones
+                con informe clínico firmado se conservan siempre, con su paciente. El plazo también
+                afecta a registros existentes.
               </p>
               <div className="info-box">
                 <strong>Sin grabaciones de audio</strong>

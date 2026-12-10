@@ -126,7 +126,13 @@ export type Evaluation = {
     candidate?: ProtocolResult | null;
   };
 };
-export type Settings = { storeTranscripts: boolean; retentionDays: number; transcriptPolicy?: number };
+export type Settings = {
+  storeTranscripts: boolean;
+  /** Days a closed evaluation is kept; null keeps everything indefinitely (the default). */
+  retentionDays: number | null;
+  transcriptPolicy?: number;
+  retentionPolicy?: number;
+};
 export type User = { id: string; username: string; name: string; role: 'therapist' };
 export type Audit = { id: string; at: string; actor: string; action: string; entityId: string };
 export const terminal = (status: EvaluationStatus) =>

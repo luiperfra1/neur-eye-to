@@ -10,6 +10,7 @@ Al cerrar una evaluación del protocolo, la pestaña «Resultados» ofrece «Gen
    Además describe **cómo habló** la persona: ritmo, pausas, tono, voz y forma del discurso. Ver [indicadores de habla](speech-indicators.md).
 2. La compara con las valoraciones del mismo paciente y protocolo de los **últimos 24 meses**, incluidas las parciales, interrumpidas o canceladas (se indica). Si cambia la versión del protocolo entre ellas, se dice expresamente.
 3. Queda como **borrador** hasta que la terapeuta lo revisa, lo edita si hace falta y lo **firma**. Firmado es definitivo: no se edita ni se regenera, y guarda nombre, fecha y un hash del contenido.
+   Por defecto los datos se conservan indefinidamente. Si se fija un plazo de conservación, la limpieza no elimina las evaluaciones con informe firmado, para que la evolución de 24 meses tenga con qué comparar.
 4. Después de la firma solo admite **anexos**: una rectificación o una ampliación, de una sección o de todo el informe. Cada anexo se firma al añadirse y no se modifica ni se retira. El informe firmado y su hash no cambian. El hash de cada anexo incluye el del informe y el del anexo anterior, así que alterar o quitar uno rompe la cadena.
 
 Al imprimir se despliegan todos los bloques plegados (los datos del informe, las tablas de habla, las fuentes y los detalles del protocolo) y al terminar vuelven a plegarse. Los botones y el formulario de anexo no se imprimen.

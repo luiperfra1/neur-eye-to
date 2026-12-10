@@ -130,6 +130,8 @@ test('authenticated HTTP story, CSRF, validation, notes, session uniqueness and 
       (await request('/settings', 'PUT', { retentionDays: 0, storeTranscripts: true })).status,
       400,
     );
+    assert.equal((await request('/settings', 'PUT', { retentionDays: 90, storeTranscripts: true })).status, 200);
+    assert.equal((await request('/settings', 'PUT', { retentionDays: null, storeTranscripts: true })).status, 200, 'indefinite');
     assert.equal((await request('/auth/logout', 'POST', {})).status, 200);
     assert.equal((await request('/patients')).status, 401);
     const wrong = { username: 'test', password: 'Wrong-test-passphrase' };

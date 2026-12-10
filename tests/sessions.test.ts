@@ -149,14 +149,45 @@ test('process recovery never auto-resumes a live session and retention deletes o
   const old = store.evaluation(e.id);
   old.endedAt = new Date(Date.now() - 40 * 86400000).toISOString();
   store.saveEvaluation(old);
+  store.setSettings({ storeTranscripts: true, retentionDays: 30 }, 'test');
   const p = store.patient(patient.id);
   p.updatedAt = old.endedAt;
   store.db.prepare('UPDATE patients SET document=? WHERE id=?').run(JSON.stringify(p), p.id);
-  assert.deepEqual(store.purge(false), { evaluations: 1, archivedPatients: 1, applied: false });
+  assert.deepEqual(store.purge(false), { evaluations: 1, archivedPatients: 1, keptSigned: 0, applied: false });
   assert.equal(store.evaluations().length, 1);
   store.purge(true);
   assert.equal(store.evaluations().length, 0);
   assert.equal(store.patients().length, 0);
+  store.close();
+});
+test('retention keeps an evaluation with a signed clinical report, its patient and the audit of the report', async () => {
+  const { store, patient, sessions, start } = fixture();
+  const signed = await start();
+  await sessions.action(signed.id, 'complete', 'test');
+  const draft = await start();
+  await sessions.action(draft.id, 'complete', 'test');
+  await sessions.shutdown();
+  const longAgo = new Date(Date.now() - 400 * 86400000).toISOString();
+  for (const [id, status] of [[signed.id, 'signed'], [draft.id, 'draft']] as const) {
+    const e = store.evaluation(id);
+    e.endedAt = longAgo;
+    e.clinicalReport = { status, signature: status === 'signed' ? { userId: 'u', name: 'T', at: longAgo, contentHash: '0'.repeat(64) } : null } as never;
+    store.saveEvaluation(e);
+    store.audit('test', status === 'signed' ? 'clinical_report.signed' : 'clinical_report.generated', id);
+  }
+  store.archivePatient(patient.id, true, 'test');
+  const p = store.patient(patient.id);
+  p.updatedAt = longAgo;
+  store.db.prepare('UPDATE patients SET document=? WHERE id=?').run(JSON.stringify(p), p.id);
+  store.setSettings({ storeTranscripts: true, retentionDays: 30 }, 'test');
+  store.db.prepare('UPDATE audit SET at=?').run(longAgo);
+
+  assert.deepEqual(store.purge(false), { evaluations: 1, archivedPatients: 0, keptSigned: 1, applied: false });
+  store.purge(true);
+  assert.deepEqual(store.evaluations().map((e) => e.id), [signed.id], 'the draft goes, the signed report stays');
+  assert.equal(store.patients().length, 1, 'its archived patient stays with it');
+  const left = store.audits().filter((a) => a.action !== 'retention.applied');
+  assert.deepEqual(left.map((a) => [a.action, a.entityId]), [['clinical_report.signed', signed.id]], 'only the audit of the kept report survives');
   store.close();
 });
 test('prompt bundle separates trusted modules from minimal structured context', () => {
@@ -273,6 +304,33 @@ test('simultaneous start attempts create exactly one live evaluation', async () 
   } finally {
     await sessions.shutdown();
     store.close();
+  }
+});
+
+test('retention is indefinite by default, the old 30-day default migrates once and a chosen period is kept', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'neur-'));
+  const path = join(dir, 'db.sqlite');
+  try {
+    const fresh = new Store(path);
+    assert.equal(fresh.settings().retentionDays, null);
+    assert.deepEqual(fresh.purge(true), { evaluations: 0, archivedPatients: 0, keptSigned: 0, applied: true });
+    // An installation from before: the old default becomes indefinite, once.
+    fresh.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify({ storeTranscripts: true, retentionDays: 30, transcriptPolicy: 1 }));
+    fresh.close();
+    const migrated = new Store(path);
+    assert.equal(migrated.settings().retentionDays, null);
+    migrated.setSettings({ storeTranscripts: true, retentionDays: 30 }, 'admin');
+    migrated.close();
+    const reopened = new Store(path);
+    assert.equal(reopened.settings().retentionDays, 30, 'a period saved afterwards is never forced back');
+    // Another period chosen before the migration was deliberate: it stays.
+    reopened.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify({ storeTranscripts: true, retentionDays: 90, transcriptPolicy: 1 }));
+    reopened.close();
+    const chosen = new Store(path);
+    assert.equal(chosen.settings().retentionDays, 90);
+    chosen.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

@@ -47,8 +47,9 @@ export class Store {
       );`);
     this.db
       .prepare('INSERT OR IGNORE INTO settings VALUES (1, ?)')
-      .run(JSON.stringify({ storeTranscripts: true, retentionDays: 30, transcriptPolicy: 1 }));
+      .run(JSON.stringify({ storeTranscripts: true, retentionDays: null, transcriptPolicy: 1, retentionPolicy: 1 }));
     this.migrateTranscriptDefault();
+    this.migrateRetentionDefault();
     this.migrateMessages();
   }
   /** Idempotent: authorized transcripts embedded in old evaluation documents move to the messages table, once. */
@@ -120,6 +121,18 @@ export class Store {
       .get();
     if (!explicit) doc.storeTranscripts = true;
     doc.transcriptPolicy = 1;
+    this.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify(doc));
+  }
+  /**
+   * One-time: the old default retention (30 days) becomes indefinite. Another period was chosen on purpose and
+   * is kept; so is any value saved after this migration.
+   */
+  private migrateRetentionDefault() {
+    const row = this.db.prepare('SELECT document FROM settings WHERE id=1').get()!;
+    const doc = JSON.parse(String(row.document)) as Settings;
+    if (doc.retentionPolicy) return;
+    if (doc.retentionDays === 30) doc.retentionDays = null;
+    doc.retentionPolicy = 1;
     this.db.prepare('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify(doc));
   }
   transaction<T>(fn: () => T): T {
@@ -230,7 +243,7 @@ export class Store {
     this.transaction(() => {
       this.db
         .prepare('UPDATE settings SET document=? WHERE id=1')
-        .run(JSON.stringify({ ...settings, transcriptPolicy: 1 }));
+        .run(JSON.stringify({ ...settings, transcriptPolicy: 1, retentionPolicy: 1 }));
       this.audit(actor, 'settings.updated', 'settings');
     });
   }
@@ -257,11 +270,22 @@ export class Store {
       role: 'therapist',
     };
   }
+  /**
+   * Retention: closed evaluations older than the configured period, archived patients left without history,
+   * old audit entries and expired sessions. An evaluation with a signed clinical report is a clinical record
+   * and is kept whatever its age, with the audit of its report (generation, edits, signature, annexes).
+   */
   purge(apply = false, now = Date.now()) {
-    const cutoff = now - this.settings().retentionDays * 86400000;
-    const evaluations = this.evaluations().filter(
-      (e) => terminal(e.status) && e.endedAt && Date.parse(e.endedAt) < cutoff,
-    );
+    const days = this.settings().retentionDays;
+    if (days === null) {
+      // Indefinite retention: nothing clinical is deleted; expired sign-in sessions still go.
+      if (apply) this.db.prepare('DELETE FROM auth_sessions WHERE expires<?').run(now);
+      return { evaluations: 0, archivedPatients: 0, keptSigned: 0, applied: apply };
+    }
+    const cutoff = now - days * 86400000;
+    const old = this.evaluations().filter((e) => terminal(e.status) && e.endedAt && Date.parse(e.endedAt) < cutoff);
+    const signed = old.filter((e) => e.clinicalReport?.status === 'signed');
+    const evaluations = old.filter((e) => e.clinicalReport?.status !== 'signed');
     const evaluationIds = new Set(evaluations.map((e) => e.id));
     const patients = this.patients().filter(
       (p) =>
@@ -274,11 +298,18 @@ export class Store {
         for (const e of evaluations)
           this.db.prepare('DELETE FROM evaluations WHERE id=?').run(e.id);
         for (const p of patients) this.db.prepare('DELETE FROM patients WHERE id=?').run(p.id);
-        this.db.prepare('DELETE FROM audit WHERE at<?').run(new Date(cutoff).toISOString());
+        const reports = this.evaluations()
+          .filter((e) => e.clinicalReport?.status === 'signed')
+          .map((e) => e.id);
+        this.db
+          .prepare(
+            `DELETE FROM audit WHERE at<? AND NOT (action LIKE 'clinical\\_report.%' ESCAPE '\\' AND entity_id IN (SELECT value FROM json_each(?)))`,
+          )
+          .run(new Date(cutoff).toISOString(), JSON.stringify(reports));
         this.db.prepare('DELETE FROM auth_sessions WHERE expires<?').run(now);
         this.audit('system', 'retention.applied', 'retention');
       });
-    return { evaluations: evaluations.length, archivedPatients: patients.length, applied: apply };
+    return { evaluations: evaluations.length, archivedPatients: patients.length, keptSigned: signed.length, applied: apply };
   }
   close() {
     this.db.close();

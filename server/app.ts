@@ -358,7 +358,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
   app.get('/api/settings', (_req, res) => res.json(store.settings()));
   app.put('/api/settings', (req, res) => {
     const settings = z
-      .object({ storeTranscripts: z.boolean(), retentionDays: z.number().int().min(1).max(365) })
+      .object({ storeTranscripts: z.boolean(), retentionDays: z.number().int().min(1).max(365).nullable() })
       .strict()
       .parse(req.body);
     store.setSettings(settings, actor(res));
