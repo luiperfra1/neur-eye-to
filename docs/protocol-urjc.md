@@ -221,3 +221,14 @@ Sucesores para evaluaciones nuevas: política `urjc-dialogue-policy-2`, perfil `
   - En las transiciones entre preguntas sin réplica fija del Word, el narrador (`/bridge`) puede generar una frase breve contextual y empática manteniendo neutralidad clínica (sin validar respuestas de memoria).
   - Salvaguardas preservadas: nunca diagnostica, puntúa, confirma aciertos ni revela respuestas de memoria (incluido el propio nombre en el nodo `6.3`), respeta «Problemas de comunicación» y mantiene prioridad de retirada y control del terapeuta.
 
+
+## Versiones seleccionables
+
+El selector de pruebas ofrece las dos versiones del protocolo y preselecciona la más reciente:
+
+| Escala | Definición | Origen |
+| --- | --- | --- |
+| `urjc-actividad01` | `config/protocols/urjc-actividad01.v1.json` (1.1.0) | Word v15 + ADL_v2 de la UAH |
+| `urjc-actividad01-v1` | `config/protocols/versions/urjc-actividad01.1.0.0.json` (1.0.0) | Word v15 de la URJC |
+
+Una versión archivada se referencia como `protocolo@x.y.z` y su fichero no se edita: es copia exacta de lo publicado, para que las sesiones registradas con ella sigan verificándose. Al consultar una sesión, la aplicación carga la definición de la versión con la que se hizo (`loadDefinitionFor`), así que las evaluaciones interrumpidas en 1.0.0 vuelven a mostrarse. Para archivar una versión nueva antes de cambiar la definición: copia la definición y la capa de interacción a `config/protocols/versions/<id>.<versión>.json` y `<id>.<versión>.interaction.json`, y añade una escala en `config/scales/` con `"protocol": "<id>@<versión>"`.

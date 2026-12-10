@@ -1,0 +1,9 @@
+{
+  "id": "urjc-actividad01-v1",
+  "version": "1.0.0",
+  "title": "Protocolo guiado · Poner la mesa (URJC, versión anterior)",
+  "description": "Recorrido guiado de la Actividad 01 tal como se definió a partir del guion Word v15 de la URJC, antes de incorporar el documento ADL_v2 de la UAH. Se conserva para comparar resultados con evaluaciones anteriores. Registra observaciones por paso; no calcula puntuaciones ni emite conclusiones clínicas.",
+  "mode": "protocol",
+  "enabled": true,
+  "protocol": "urjc-actividad01@1.0.0"
+}

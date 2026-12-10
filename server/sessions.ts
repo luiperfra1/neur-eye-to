@@ -24,7 +24,7 @@ import {
 import { MockAdapter } from './conversation/mock';
 import { ProtocolController } from './protocol/controller';
 import { systemClock, type Clock } from './protocol/clock';
-import { loadDefinition, matchesDefinition, type LoadedDefinition } from './protocol/definition';
+import { loadDefinition, loadDefinitionFor, matchesDefinition, type LoadedDefinition } from './protocol/definition';
 import { buildProtocolResult } from './protocol/result';
 import { interactionSettingsSchema, type AnswerFacts, type DeliveryFailure, type Effect, type InteractionProfile, type ProtocolPublicState } from '../shared/protocol';
 import { readInteractionProfile } from './protocol/interaction-config';
@@ -216,7 +216,7 @@ export class Sessions {
     const ex = e.protocolExecution;
     if (e.result || !ex || !terminal(e.status) || ex.status === 'ready') return null;
     try {
-      const loaded = loadDefinition(ex.protocolId);
+      const loaded = loadDefinitionFor(ex);
       if (!matchesDefinition(loaded, ex)) return null;
       const outcome = e.status === 'completed' ? (ex.status === 'finished' ? 'completed' : 'partial') : e.status === 'cancelled' ? 'cancelled' : 'interrupted';
       return {
@@ -1892,7 +1892,7 @@ export class Sessions {
     if (!execution) return null;
     let loaded = null;
     try {
-      loaded = loadDefinition(execution.protocolId);
+      loaded = loadDefinitionFor(execution);
       if (!matchesDefinition(loaded, execution)) loaded = null;
     } catch {
       loaded = null;

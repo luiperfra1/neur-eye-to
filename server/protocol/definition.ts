@@ -203,15 +203,37 @@ export function parseDefinition(raw: string, overlayRaw?: string): LoadedDefinit
 }
 
 const cache = new Map<string, LoadedDefinition>();
-export function loadDefinition(protocolId: string): LoadedDefinition {
-  if (!/^[a-z0-9-]+$/.test(protocolId)) throw new Error('Invalid protocol id');
-  const cached = cache.get(protocolId);
+/**
+ * `id` loads the current definition; `id@x.y.z` loads an archived version from
+ * config/protocols/versions/, byte-for-byte as it was published, so a clinician can
+ * still run it and sessions recorded with it still verify.
+ */
+export function loadDefinition(ref: string): LoadedDefinition {
+  const m = /^([a-z0-9-]+)(?:@(\d+\.\d+\.\d+))?$/.exec(ref);
+  if (!m) throw new Error('Invalid protocol id');
+  const cached = cache.get(ref);
   if (cached) return cached;
-  const overlayPath = resolve(root, `config/protocols/${protocolId}.interaction.v1.json`);
+  const [, protocolId, version] = m;
+  const base = version
+    ? resolve(root, `config/protocols/versions/${protocolId}.${version}`)
+    : resolve(root, `config/protocols/${protocolId}`);
+  const overlayPath = version ? `${base}.interaction.json` : `${base}.interaction.v1.json`;
   const loaded = parseDefinition(
-    readFileSync(resolve(root, `config/protocols/${protocolId}.v1.json`), 'utf8'),
+    readFileSync(version ? `${base}.json` : `${base}.v1.json`, 'utf8'),
     existsSync(overlayPath) ? readFileSync(overlayPath, 'utf8') : undefined,
   );
-  cache.set(protocolId, loaded);
+  if (loaded.definition.protocolId !== protocolId || (version && loaded.definition.version !== version))
+    throw new Error(`Definition file does not match ${ref}`);
+  cache.set(ref, loaded);
   return loaded;
+}
+/** The definition a recorded execution was run with: the current one, or the archived version it names. */
+export function loadDefinitionFor(ex: Pick<ProtocolExecution, 'protocolId' | 'definitionVersion'>): LoadedDefinition {
+  const current = loadDefinition(ex.protocolId);
+  if (!ex.definitionVersion || current.definition.version === ex.definitionVersion) return current;
+  try {
+    return loadDefinition(`${ex.protocolId}@${ex.definitionVersion}`);
+  } catch {
+    return current;
+  }
 }

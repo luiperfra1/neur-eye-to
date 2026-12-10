@@ -588,6 +588,17 @@ export function PatientDetail({
   );
 }
 
+/** Numeric comparison of x.y.z versions (1.10.0 > 1.9.0). */
+function compareVersions(a: string, b: string) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
 export function StartEvaluation({
   patient,
   settings,
@@ -612,7 +623,11 @@ export function StartEvaluation({
         const available = list.filter((x) => x.mode !== 'clinical');
         setScales(available);
         if (!scaleTouched.current) {
-          const preferred = available.find((x) => x.mode === 'protocol') ?? available[0];
+          // Several versions of a protocol may be offered; the newest one is preselected.
+          const newest = available
+            .filter((x) => x.mode === 'protocol')
+            .sort((a, b) => compareVersions(b.protocolVersion ?? b.version, a.protocolVersion ?? a.version))[0];
+          const preferred = newest ?? available[0];
           if (preferred) setScaleId(preferred.id);
         }
       })

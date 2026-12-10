@@ -1245,3 +1245,39 @@ test('catalogue: the selectable protocol shows the version of the definition it 
   assert.equal(urjc.version, L.definition.version, 'config/scales/urjc-actividad01.json must follow the definition');
   assert.equal(urjc.protocolVersion, L.definition.version);
 });
+
+test('catalogue: the previous version stays selectable and runs its own archived definition', async () => {
+  const { loadScales } = await import('../server/prompts');
+  const { loadDefinitionFor } = await import('../server/protocol/definition');
+  const scales = loadScales().filter((s) => s.mode === 'protocol');
+  const old = scales.find((s) => s.id === 'urjc-actividad01-v1')!;
+  assert.equal(old.protocolVersion, '1.0.0');
+  assert.notEqual(old.title, scales.find((s) => s.id === 'urjc-actividad01')!.title, 'both versions are told apart by title');
+  const archived = loadDefinition('urjc-actividad01@1.0.0');
+  assert.equal(archived.definition.protocolId, 'urjc-actividad01');
+  assert.equal(archived.definition.version, '1.0.0');
+  assert.equal(archived.definition.steps, undefined, 'the archived version predates the UAH structure');
+  // A session recorded with 1.0.0 resolves to the archived file, one with the current version to the current one.
+  assert.equal(loadDefinitionFor({ protocolId: 'urjc-actividad01', definitionVersion: '1.0.0' }), archived);
+  assert.equal(loadDefinitionFor({ protocolId: 'urjc-actividad01', definitionVersion: L.definition.version }).definition.version, L.definition.version);
+  assert.throws(() => loadDefinition('urjc-actividad01@9.9.9'));
+  assert.throws(() => loadDefinition('../x@1.0.0'));
+});
+
+test('catalogue: a session can be started with the previous version', async () => {
+  const store = new Store(':memory:');
+  const patient = store.savePatient(
+    patientInput.parse({ code: 'URJC-V', alias: 'Caso ficticio', ageRange: '60–79', context: '', observations: '', difficulties: [], adaptations: [] }),
+    'test',
+  );
+  const sessions = new Sessions(store, undefined, 'mock', new ManualClock(), SOURCE_PROFILE);
+  const e = await sessions.start(patient.id, 'urjc-actividad01-v1', false, 'test', 'Terapeuta ficticia');
+  await new Promise((r) => setImmediate(r));
+  try {
+    assert.equal(sessions.get(e.id).protocolExecution?.definitionVersion, '1.0.0');
+    assert.equal(sessions.get(e.id).scaleVersion, '1.0.0');
+    assert.equal(sessions.get(e.id).messages.length, 1, 'the archived version greets like the current one');
+  } finally {
+    store.close();
+  }
+});
