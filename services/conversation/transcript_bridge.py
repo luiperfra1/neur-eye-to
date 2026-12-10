@@ -99,7 +99,12 @@ class PatientTranscriptBridge(_Emitter):
             turn_id = self._state.new_turn()
             input_turn = self._state.close_input_turn() or turn_id
             await self._emit(
-                "patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, inputTurnId=input_turn, text=text
+                "patient.transcript",
+                eventId=f"{turn_id}:patient",
+                turnId=turn_id,
+                inputTurnId=input_turn,
+                text=text,
+                **self._state.speech_fields(),
             )
             if self._state.scripted:
                 return  # Node's protocol engine decides what is said next; no free LLM reply
@@ -132,7 +137,12 @@ class LogicalTurnGate(_Emitter):
                 turn_id = self._state.new_turn()
                 input_turn = self._state.close_input_turn() or turn_id
                 await self._emit(
-                    "patient.transcript", eventId=f"{turn_id}:patient", turnId=turn_id, inputTurnId=input_turn, text=text
+                    "patient.transcript",
+                    eventId=f"{turn_id}:patient",
+                    turnId=turn_id,
+                    inputTurnId=input_turn,
+                    text=text,
+                    **self._state.speech_fields(),
                 )
             return
         await self.push_frame(frame, direction)
@@ -140,8 +150,11 @@ class LogicalTurnGate(_Emitter):
     async def turn_closed(self, text: str | None) -> None:
         if self._state.scripted and not (text or "").strip():
             turn = self._state.close_input_turn()
+            if not turn:
+                self._state.speech_fields()  # no turn to report: what was measured is not carried into the next one
             if turn:
-                await self._emit_now("patient.turn_empty", inputTurnId=turn)
+                # Voice that could not be transcribed still says something about how the person speaks.
+                await self._emit_now("patient.turn_empty", inputTurnId=turn, **self._state.speech_fields())
 
 
 def _last_user_text(context: LLMContext) -> str:
@@ -304,6 +317,8 @@ class PlaybackBridge(_Emitter):
         elif isinstance(frame, TTSStartedFrame) and self._state.response_turns:
             self._turn = self._state.response_turns[0]
             self._utterance = self._state.new_utterance(self._turn)
+            if self._state.speech is not None:
+                self._state.speech.began()
             await self._emit("playback.begin", turnId=self._turn, utteranceId=self._utterance)
         elif isinstance(frame, TTSStoppedFrame):
             # The frame goes first: the transport flushes its partially filled chunk when it sees it,

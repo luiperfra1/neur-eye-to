@@ -15,7 +15,8 @@ from typing import Any, cast
 
 import numpy as np
 from loguru import logger
-from pipecat.frames.frames import ErrorFrame, Frame, TranscriptionFrame
+from pipecat.frames.frames import ErrorFrame, Frame, TranscriptionFrame, VADUserStoppedSpeakingFrame
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.whisper.stt import WhisperSTTService, WhisperSTTServiceMLX
 from pipecat.transcriptions.language import Language
 from pipecat.utils.time import time_now_iso8601
@@ -23,6 +24,7 @@ from pipecat.utils.types import assert_given, require_given
 from typing_extensions import override
 
 from config import Settings
+from speech_features import SpeechMeter, analyze_segment
 from whisper_tuning import accept_segment, has_speech_energy, resolve_whisper_model
 
 ModelKey = tuple[str, str, str]  # model, device, compute_type
@@ -62,7 +64,57 @@ def _faster_whisper_loader(name: str, device: str, compute_type: str) -> Callabl
     return load
 
 
-class SharedWhisperSTT(WhisperSTTService):
+class SpeechMeasuring:
+    """Mixin for the segmented Whisper services: each segment is also measured (numbers only, see
+    speech_features) and handed to the session's SpeechMeter before its transcript leaves the service.
+
+    The time of each VAD stop is kept by segment number, so the measures of a segment can be placed on one
+    clock (pauses between segments, time to start answering). Relies on pipecat 1.17's segment numbering
+    (`_segment_count` at the stop, `_transcribing_segment` while `run_stt` runs), verified in that version;
+    without it the timing is simply left out."""
+
+    meter: SpeechMeter | None = None
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        if isinstance(frame, VADUserStoppedSpeakingFrame) and self.meter is not None:
+            stops: dict[int, float] = self.__dict__.setdefault("_speech_stops", {})
+            number = getattr(self, "_segment_count", None)
+            if isinstance(number, int):
+                stops[number] = time.monotonic()
+                for old in [k for k in stops if k < number - 8]:
+                    del stops[old]
+        await super().process_frame(frame, direction)  # type: ignore[misc]
+
+    def _measure_task(self, audio_float: np.ndarray) -> asyncio.Task[Any] | None:
+        if self.meter is None:
+            return None
+        pad = float(getattr(self, "_trailing_silence_secs", 0.0) or 0.0)
+        return asyncio.create_task(asyncio.to_thread(analyze_segment, audio_float, pad_s=pad))
+
+    async def _report_measure(self, task: asyncio.Task[Any] | None, *, transcribed: bool, logprobs: list[float]) -> None:
+        meter = self.meter
+        if task is None or meter is None:
+            return
+        try:
+            measure = await task
+        except Exception as error:  # a measurement problem never touches the transcript
+            logger.warning("speech measure failed: {}", type(error).__name__)
+            return
+        number = getattr(self, "_transcribing_segment", None)
+        stops: dict[int, float] = self.__dict__.get("_speech_stops", {})
+        stop_at = stops.pop(number, None) if isinstance(number, int) else None
+        meter.add(measure, stop_at=stop_at, transcribed=transcribed, logprobs=logprobs)
+
+
+def _logprob(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+class SharedWhisperSTT(SpeechMeasuring, WhisperSTTService):
     """pipecat 1.17 calls `_load()` from `WhisperSTTService.__init__` (verified in the installed
     version); here it takes the model from the cache instead of building a new one. Audio buffers
     live in each processor instance, never in the shared model.
@@ -95,6 +147,7 @@ class SharedWhisperSTT(WhisperSTTService):
         if not has_speech_energy(audio_rms, audio_peak, duration_secs):
             await self.stop_processing_metrics()
             return
+        measuring = self._measure_task(audio_float)
         language = cast("Language | None", assert_given(self._settings.language))
         model = self._model
         hotwords = assert_given(self._settings.hotwords)
@@ -116,6 +169,7 @@ class SharedWhisperSTT(WhisperSTTService):
 
         segments = await asyncio.to_thread(transcribe)
         parts: list[str] = []
+        logprobs: list[float] = []
         for segment in segments:
             kept = accept_segment(
                 getattr(segment, "text", ""),
@@ -128,10 +182,15 @@ class SharedWhisperSTT(WhisperSTTService):
             )
             if kept:
                 parts.append(kept)
+                lp = _logprob(getattr(segment, "avg_logprob", None))
+                if lp is not None:
+                    logprobs.append(lp)
 
         await self.stop_processing_metrics()
 
         text = " ".join(parts).strip()
+        # Measured before the transcript leaves, so the turn that reports it carries its measures too.
+        await self._report_measure(measuring, transcribed=bool(text), logprobs=logprobs)
         if text:
             await self._handle_transcription(text, True, language)
             logger.debug(f"Transcription: [{text}]")
@@ -143,7 +202,7 @@ class SharedWhisperSTT(WhisperSTTService):
             )
 
 
-class PromptedWhisperSTTMLX(WhisperSTTServiceMLX):
+class PromptedWhisperSTTMLX(SpeechMeasuring, WhisperSTTServiceMLX):
     """MLX Whisper processor that forwards `initial_prompt`, `condition_on_previous_text=False`,
     and dysarthria-friendly `no_speech_prob` filtering to `mlx_whisper.transcribe`."""
 
@@ -164,6 +223,7 @@ class PromptedWhisperSTTMLX(WhisperSTTServiceMLX):
             if not has_speech_energy(audio_rms, audio_peak, duration_secs):
                 await self.stop_processing_metrics()
                 return
+            measuring = self._measure_task(audio_float)
             model_path = require_given(self._settings.model, "Whisper model")
             language = cast("Language | None", assert_given(self._settings.language))
             threshold = assert_given(self._settings.no_speech_prob)
@@ -181,6 +241,7 @@ class PromptedWhisperSTTMLX(WhisperSTTServiceMLX):
 
             chunk = await asyncio.to_thread(mlx_whisper.transcribe, audio_float, **kwargs)
             parts: list[str] = []
+            logprobs: list[float] = []
             for segment in cast("list[dict[str, Any]]", chunk.get("segments", [])):
                 kept = accept_segment(
                     str(segment.get("text", "")),
@@ -193,10 +254,14 @@ class PromptedWhisperSTTMLX(WhisperSTTServiceMLX):
                 )
                 if kept:
                     parts.append(kept)
+                    lp = _logprob(segment.get("avg_logprob"))
+                    if lp is not None:
+                        logprobs.append(lp)
 
             await self.stop_processing_metrics()
 
             text = " ".join(parts).strip()
+            await self._report_measure(measuring, transcribed=bool(text), logprobs=logprobs)
             if text:
                 await self._handle_transcription(text, True, language)
                 logger.debug(f"Transcription: [{text}]")

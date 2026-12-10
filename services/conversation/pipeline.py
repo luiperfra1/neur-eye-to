@@ -538,6 +538,11 @@ class PipecatEngine:
             logger.error("pipeline construction failed: {}", type(error).__name__)
             raise PipelineBuildError(type(error).__name__) from None
         transport = build_transport(websocket, state)
+        if self.settings.speech_features and hasattr(stt, "meter"):
+            from speech_features import SpeechMeter
+
+            state.speech = SpeechMeter()
+            stt.meter = state.speech
         gate = LogicalTurnGate(state, allow_barge_in=self.settings.allow_barge_in)
         if state.scripted:
             from pipecat.turns.user_start import TranscriptionUserTurnStartStrategy, VADUserTurnStartStrategy

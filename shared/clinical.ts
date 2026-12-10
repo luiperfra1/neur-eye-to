@@ -62,8 +62,86 @@ export type VariableChange = {
   coverageChanged: boolean;
 };
 
+// ---------- How the person speaks (not what they say) ----------
+
+export type SpeechProfileId = 'animo' | 'articulacion' | 'lenguaje';
+/** «toward»: the change goes the way the literature links to the profile's condition; «stable»: within the margin. */
+export type SpeechTrend = 'toward' | 'away' | 'stable';
+export type SpeechIndicator = {
+  id: string;
+  profile: SpeechProfileId;
+  label: string;
+  unit: string;
+  decimals: number;
+  direction: 'up' | 'down';
+  /** Null when this session does not allow it (too little speech, noise…): `reason` says why. */
+  value: number | null;
+  reason: string | null;
+  /** What the value rests on («31 respuestas», «4 min de voz»). */
+  basis: string | null;
+  /** Last and first earlier evaluation in the window that had this measure. */
+  previous: number | null;
+  first: number | null;
+  change: number | null;
+  changeFromFirst: number | null;
+  trend: SpeechTrend | null;
+  /** Outside the configured reference range (only when one is configured). */
+  outOfReference: boolean;
+};
+export type SpeechProfile = {
+  id: SpeechProfileId;
+  title: string;
+  relatesTo: string;
+  literature: string;
+  note: string;
+  indicators: SpeechIndicator[];
+  /** Indicators that changed the way the literature links to the condition, out of those that could be compared. */
+  toward: number;
+  compared: number;
+  /** Marks of the related variables in this session (what the person said), to set beside how they said it. */
+  content: Array<{ variable: number; name: string; observed: number; sum: number }>;
+  sources: Array<{ id: string; cite: string; doi: string | null }>;
+};
+export type SpeechFindings = {
+  rulesVersion: 'speech-indicators-1';
+  status: 'available' | 'insufficient' | 'not_available';
+  reason: string | null;
+  sample: {
+    turns: number;
+    transcribed: number;
+    voiceWithoutText: number;
+    speechSeconds: number;
+    words: number;
+    openAnswers: number;
+    snrDb: number | null;
+    noisy: boolean;
+    dropped: number;
+    /** Answers the classifier found ambiguous or not pertinent to the question. */
+    offTarget: number;
+  };
+  /** Earlier evaluations in the window with speech measures, oldest first. */
+  history: Array<{ evaluationId: string; startedAt: string; status: SpeechFindings['status'] }>;
+  profiles: SpeechProfile[];
+};
+
+/** A speech value with its own precision and the decimal comma: «4,1 síl/s», «23 %», «0,78». */
+export const speechValue = (i: Pick<SpeechIndicator, 'decimals' | 'unit'>, x: number) =>
+  `${x.toFixed(i.decimals).replace('.', ',')}${i.unit ? (i.unit === '%' ? ' %' : ` ${i.unit}`) : ''}`;
+/** The change at the indicator's precision («+0,4 síl/s», «−5 puntos», «±0»): a percentage changes by points. */
+export const speechChange = (i: Pick<SpeechIndicator, 'decimals' | 'unit'>, x: number) => {
+  const r = Number(x.toFixed(i.decimals));
+  if (r === 0) return '±0';
+  const size = i.unit === '%' ? `${Math.abs(r).toFixed(i.decimals).replace('.', ',')} ${Math.abs(r) === 1 ? 'punto' : 'puntos'}` : speechValue(i, Math.abs(r));
+  return `${r > 0 ? '+' : '−'}${size}`;
+};
+export const SPEECH_TREND: Record<SpeechTrend, string> = {
+  toward: 'en la dirección descrita',
+  away: 'en la dirección contraria',
+  stable: 'dentro del margen de medida',
+};
+
 export type ClinicalFindings = {
-  rulesVersion: 'clinical-findings-1';
+  rulesVersion: 'clinical-findings-1' | 'clinical-findings-2';
   mappingVersion: string;
   current: SessionSnapshot & {
     durationSeconds: number;
@@ -92,21 +170,25 @@ export type ClinicalFindings = {
   };
   recommendations: string[];
   limitations: string[];
+  /** Absent in findings computed before the speech indicators existed. */
+  speech?: SpeechFindings;
 };
 
 // ---------- Report: findings plus the text the clinician reviews and signs ----------
 
-export const SECTION_IDS = ['sintesis', 'dominios', 'interaccion', 'evolucion', 'recomendaciones', 'limitaciones'] as const;
+export const SECTION_IDS = ['sintesis', 'dominios', 'interaccion', 'habla', 'evolucion', 'recomendaciones', 'limitaciones'] as const;
 export type SectionId = (typeof SECTION_IDS)[number];
 export const SECTION_TITLES: Record<SectionId, string> = {
   sintesis: 'Síntesis',
   dominios: 'Hallazgos por dominio',
   interaccion: 'Interacción con el asistente y la visión',
+  habla: 'Habla y expresión',
   evolucion: 'Evolución',
   recomendaciones: 'Recomendaciones',
   limitaciones: 'Limitaciones',
 };
-/** Sections the model may word; the rest are always written by the rules. */
+/** Sections the model may word; the rest are always written by the rules (the speech section among them: its
+ * wording is where an over-interpretation would do the most harm). */
 export const MODEL_SECTIONS: SectionId[] = ['sintesis', 'dominios', 'interaccion', 'evolucion'];
 
 export type ReportSection = { id: SectionId; title: string; text: string; origin: 'model' | 'template' | 'clinician' };

@@ -42,6 +42,13 @@ import {
   visionMessageSchema,
   VisionSessionTracker,
 } from './protocol/mqtt-vision';
+import { isFiller, LexicalWindow, measureText, tokens } from './speech/text';
+import type { SpeechSummary, SpeechTurn } from '../shared/speech';
+
+/** Speech turns kept per evaluation (numbers only); beyond it they are counted, not kept. */
+const SPEECH_TURNS_MAX = 600;
+/** Window of the moving-average type-token ratio over the open answers. */
+const MATTR_WINDOW = 25;
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -118,6 +125,8 @@ type Runtime = {
   visionTracker: VisionSessionTracker;
   motorRescue: { key: string; timer: { cancel(): void } | null };
   lastVisionSignature: string;
+  /** The last words of the open answers, for the lexical diversity: in memory only, never persisted. */
+  lexicon?: LexicalWindow;
   /** One outcome per utterance: accepted by Python, playing, sent, then delivered / interrupted / failed. */
   deliveries: Map<string, Delivery>;
 };
@@ -2201,6 +2210,47 @@ export class Sessions {
     }
   }
   /** Closes an input turn once; the latest remaining open turn (if any) keeps the floor. */
+  /**
+   * Keeps the numbers of how one turn was spoken, tied to the step where the turn began. The transcript is
+   * reduced here to counts (words, syllables, fillers, repetitions); only the open answers feed the lexical
+   * diversity, whose last words stay in memory and are never stored.
+   */
+  private recordSpeech(runtime: Runtime, speech: SpeechSummary | undefined, text: string | null, stamp: Stamp | undefined) {
+    if (!speech) return;
+    const e = runtime.evaluation;
+    const record = (e.speech ??= { schemaVersion: 1, turns: [], dropped: 0, lexical: { window: MATTR_WINDOW, windows: 0, ttrSum: 0, tokens: 0 } });
+    let node: ReturnType<NonNullable<Runtime['protocol']>['loaded']['node']> | null = null;
+    try {
+      node = stamp && runtime.protocol ? runtime.protocol.loaded.node(stamp.focus) : null;
+    } catch {
+      node = null;
+    }
+    const answerLength = node ? answerLengthOf(node) : null;
+    const turn: SpeechTurn = {
+      nodeId: node?.id ?? null,
+      nodeType: node?.type ?? null,
+      answerLength,
+      memory: node ? isMemoryNode(node) : false,
+      at: new Date().toISOString(),
+      transcribed: text !== null,
+      acoustic: speech,
+      text: text === null ? null : measureText(text),
+    };
+    if (record.turns.length < SPEECH_TURNS_MAX) record.turns.push(turn);
+    else record.dropped++;
+    if (text !== null && answerLength === 'open' && node?.type === 'question') {
+      runtime.lexicon ??= new LexicalWindow(record.lexical.window);
+      for (const word of tokens(text)) {
+        if (isFiller(word)) continue;
+        record.lexical.tokens++;
+        const ttr = runtime.lexicon.push(word);
+        if (ttr !== null) {
+          record.lexical.windows++;
+          record.lexical.ttrSum += ttr;
+        }
+      }
+    }
+  }
   private closeTurn(runtime: Runtime, inputTurnId: string): boolean {
     if (runtime.closedTurns.has(inputTurnId) || !runtime.turns.has(inputTurnId)) return false;
     runtime.turns.delete(inputTurnId);
@@ -2363,7 +2413,11 @@ export class Sessions {
       if (this.stale(runtime, event.generation) || !runtime.protocol) return;
       // Only the turn that holds the floor can release the wait: an old empty end changes nothing.
       const wasHolder = runtime.holder === event.inputTurnId;
-      if (!this.closeTurn(runtime, event.inputTurnId) || !wasHolder || runtime.holder) return;
+      const stamp = runtime.turns.get(event.inputTurnId);
+      const closed = this.closeTurn(runtime, event.inputTurnId);
+      // Voice that could not be transcribed still tells how the person speaks (and how often it happens).
+      if (closed) this.recordSpeech(runtime, event.speech, null, stamp);
+      if (!closed || !wasHolder || runtime.holder) return;
       const c = runtime.protocol;
       const st = c.state;
       // If an earlier real turn finished classifying/assisting during this stray noise blip, apply it now.
@@ -2413,6 +2467,7 @@ export class Sessions {
       if (event.type === 'patient-transcript') {
         this.closeTurn(runtime, event.inputTurnId);
         runtime.timedOut.delete(event.inputTurnId);
+        this.recordSpeech(runtime, event.speech, event.text.trim() || null, turnStamp);
       }
       if (event.type === 'patient-transcript' && !event.text.trim()) return;
       const patient = event.type === 'patient-transcript';

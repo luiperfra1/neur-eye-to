@@ -4575,6 +4575,12 @@ tbody tr:hover {
 .clinical-data caption { text-align: left; font-size: 0.85rem; color: #3d5466; padding: 8px 0 4px; }
 .clinical-data .evolution-table th small { display: block; font-weight: 400; color: #5b6b78; }
 .clinical-data td small { color: #5b6b78; }
+.clinical-data .speech-table td small { display: block; }
+.clinical-data .speech-table th[scope='row'] { width: 32%; }
+.clinical-sources { margin: 6px 0 10px; font-size: 0.82rem; }
+.clinical-sources summary { cursor: pointer; font-weight: 500; }
+.clinical-sources ul { margin: 6px 0 0; padding-left: 18px; max-width: 110ch; line-height: 1.45; }
+.clinical-sources li { margin-bottom: 4px; overflow-wrap: anywhere; }
 .clinical-actions, .modal-actions { display: flex; gap: 9px; flex-wrap: wrap; }
 .modal-actions { justify-content: flex-end; margin-top: 14px; }
 

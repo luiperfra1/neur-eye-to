@@ -76,6 +76,8 @@ class Settings:
     report_llm: str = "local"
     report_max_tokens: int = 1800
     report_timeout_secs: float = 150.0
+    # Numeric measures of how the person speaks (timing, pitch, voice), computed in memory per segment.
+    speech_features: bool = True
 
 
 def _int(env: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -248,4 +250,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         report_llm=report_llm,
         report_max_tokens=_int(env, "REPORT_MAX_TOKENS", Settings.report_max_tokens, 256, 8192),
         report_timeout_secs=_float(env, "REPORT_TIMEOUT_SECS", Settings.report_timeout_secs, 10.0, 600.0),
+        speech_features=_bool(env, "SPEECH_FEATURES", Settings.speech_features),
     )

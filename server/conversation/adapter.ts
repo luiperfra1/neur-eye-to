@@ -1,4 +1,5 @@
 import type { AssistantState } from '../../shared/domain';
+import type { SpeechSummary } from '../../shared/speech';
 import type { PromptBundle } from '../prompts';
 
 export type AdapterEvent =
@@ -13,6 +14,8 @@ export type AdapterEvent =
       generation: number;
       text: string;
       confidence?: number;
+      /** How the turn was spoken (numbers only), when the voice service measures it. */
+      speech?: SpeechSummary;
     }
   | {
       type: 'delta';
@@ -22,7 +25,7 @@ export type AdapterEvent =
     }
   | { type: 'speech-started'; generation: number; inputTurnId: string }
   | { type: 'speech-stopped'; generation: number; inputTurnId: string }
-  | { type: 'turn-empty'; generation: number; inputTurnId: string }
+  | { type: 'turn-empty'; generation: number; inputTurnId: string; speech?: SpeechSummary }
   /** Python's playback of an utterance began / finished sending audio (not yet «heard»: that is the browser drain). */
   | { type: 'playback'; phase: 'begin' | 'end'; generation: number; utteranceId: string }
   | { type: 'interrupted'; turnId: string; generation: number; textComplete: boolean }

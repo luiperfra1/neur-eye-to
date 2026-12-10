@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { speechSummary } from '../../shared/speech';
 
 export const PCM = {
   version: 'pcm-v1',
@@ -30,13 +31,15 @@ export const internalEvent = z.discriminatedUnion('type', [
       inputTurnId: opaqueId,
       text: text.min(1),
       confidence: z.number().min(0).max(1).optional(),
+      /** How the turn was spoken: numbers only (SPEECH_FEATURES in the voice service). */
+      speech: speechSummary.optional(),
     })
     .strict(),
   // The person began to speak; carries no content, only lets Node bind the transcript to a step.
   z.object({ ...base, type: z.literal('patient.speech_started'), inputTurnId: opaqueId }).strict(),
   // Voice activity ended for this logical turn; the transcript (or an empty end) is still expected.
   z.object({ ...base, type: z.literal('patient.speech_stopped'), inputTurnId: opaqueId }).strict(),
-  z.object({ ...base, type: z.literal('patient.turn_empty'), inputTurnId: opaqueId }).strict(),
+  z.object({ ...base, type: z.literal('patient.turn_empty'), inputTurnId: opaqueId, speech: speechSummary.optional() }).strict(),
   z
     .object({
       ...base,

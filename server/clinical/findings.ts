@@ -7,6 +7,7 @@ import { terminal } from '../../shared/domain';
 import type { ProtocolResult } from '../../shared/protocol';
 import { variableNames } from '../../shared/variables';
 import { loadDefinitionFor, type LoadedDefinition } from '../protocol/definition';
+import { buildSpeechFindings, speechNotes } from './speech';
 
 /**
  * Findings of the clinical report, computed only by rules from the frozen results. A model never decides
@@ -210,7 +211,10 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
   };
 
   // Evolution: every previous evaluation in the window, partial ones included and flagged.
-  const previous = previousEvaluations(current, history).map(({ e, result: r }) => snapshot(e, r));
+  const earlier = previousEvaluations(current, history);
+  const previous = earlier.map(({ e, result: r }) => snapshot(e, r));
+  // How the person spoke, compared with the same earlier evaluations.
+  const speech = buildSpeechFindings({ e: current, result }, earlier);
   const versions = [...new Set([...previous.map((p) => p.protocolVersion), snap.protocolVersion])];
   const changes: VariableChange[] = [];
   const last = previous.at(-1);
@@ -238,8 +242,10 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
   const r3 = result.structure?.rules.find((r) => r.id === 'R3');
   if (currentFull.patientSpoke && !domains.some((d) => d.variable === 13))
     recommendations.push(
-      `Disartria (variable 13): valorar la articulación en las respuestas de la persona${r3 ? ' (regla R3)' : ''}; el sistema no la marca de forma automática.`,
+      `Disartria (variable 13): valorar la articulación en las respuestas de la persona${r3 ? ' (regla R3)' : ''}; el sistema no la marca de forma automática${speech.status === 'available' ? ', aunque los indicadores de «Habla y expresión» pueden orientar' : ''}.`,
     );
+  const speechExtra = speechNotes(speech, (v) => byVar.get(v)?.instrumentName ?? names.get(v)?.instrument ?? null);
+  recommendations.push(...speechExtra.recommendations);
   const missing = snap.tasks.total - snap.tasks.reached;
   if (result.outcome !== 'completed' && missing > 0)
     recommendations.push(`Completar la valoración en otra sesión: ${missing} de ${snap.tasks.total} tareas no se alcanzaron.`);
@@ -278,9 +284,10 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
     limitations.push(`${partialBefore} de las ${previous.length} valoraciones anteriores no se completaron; se comparan igualmente, indicando su cobertura.`);
   if (changes.some((c) => c.coverageChanged))
     limitations.push('En algunas variables cambió el número de tareas evaluadas entre valoraciones: parte de la diferencia puede deberse a la cobertura.');
+  limitations.push(...speechExtra.limitations);
 
   return {
-    rulesVersion: 'clinical-findings-1',
+    rulesVersion: 'clinical-findings-2',
     mappingVersion: map.version,
     current: currentFull,
     domains,
@@ -288,5 +295,6 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
     evolution: { windowMonths: WINDOW_MONTHS, previous, versions, changes, painChange },
     recommendations,
     limitations,
+    speech,
   };
 }

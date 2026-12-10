@@ -1,0 +1,92 @@
+{
+  "version": "speech-indicators-1",
+  "description": "Indicadores de cómo habla la persona durante la actividad (no de lo que dice). Cada indicador tiene la dirección en que la literatura lo asocia a la condición de su perfil, un margen de cambio por debajo del cual se considera estable (orientativo, pendiente de calibrar con medidas test-retest en este equipo) y un rango de referencia opcional. No hay rangos de referencia validados para esta población y este dispositivo: mientras 'reference' sea null, la primera valoración es la línea base de la persona y las señales salen solo de su evolución.",
+  "quality": {
+    "minVoicedTurns": 5,
+    "minSpeechSeconds": 10,
+    "minSnrDb": 15,
+    "rateMinWords": 3,
+    "rateMinSpeechMs": 800,
+    "rateMinTurns": 5,
+    "minPauses": 5,
+    "minLatencies": 5,
+    "minVoiceFrames": 500,
+    "minAsrTurns": 5,
+    "minOpenAnswers": 3,
+    "minLexicalWindows": 25,
+    "minWordsForRates": 50,
+    "minSecondsForLongPauses": 20
+  },
+  "profiles": [
+    {
+      "id": "animo",
+      "title": "Ritmo y prosodia",
+      "relatesTo": "el estado de ánimo",
+      "literature": "síntomas depresivos",
+      "variables": [16, 15],
+      "note": "En la depresión se describen un habla más lenta, más pausas y más largas, más tiempo hasta responder y menos variación de tono e intensidad, y su evolución acompaña a la respuesta al tratamiento. Son señales inespecíficas: también aparecen con disartria, afasia, fatiga, deterioro cognitivo o algunos fármacos.",
+      "sources": ["mundt2007", "mundt2012", "cannizzaro2004", "bouhuys1984", "yang2013", "martinez2025", "lin2026", "cummins2015", "low2020"]
+    },
+    {
+      "id": "articulacion",
+      "title": "Articulación y voz",
+      "relatesTo": "el habla motora",
+      "literature": "disartria",
+      "variables": [13],
+      "note": "La velocidad de articulación y la inteligibilidad estimada por reconocimiento automático se relacionan con la gravedad de la disartria; la relación armónicos-ruido refleja la calidad de la voz. El reconocimiento automático es poco sensible a las alteraciones ligeras y empeora con el ruido.",
+      "sources": ["kim2011", "troger2024", "gutz2022", "vinet2026", "rusz2021", "boersma1993", "eyben2016"]
+    },
+    {
+      "id": "lenguaje",
+      "title": "Lenguaje y coherencia",
+      "relatesTo": "el lenguaje",
+      "literature": "afasia",
+      "variables": [14],
+      "note": "En la afasia se describen respuestas más cortas, menor diversidad léxica, más titubeos y pausas largas de búsqueda de palabras, y respuestas que no se ajustan a la pregunta. El reconocimiento de voz tiende a omitir muletillas y repeticiones, por lo que sus recuentos son mínimos.",
+      "sources": ["cunningham2020", "covington2010", "macwhinney2010", "fromm2017", "maran2026"]
+    }
+  ],
+  "indicators": [
+    { "id": "speech_rate", "profile": "animo", "label": "Velocidad de habla", "unit": "síl/s", "decimals": 1, "direction": "down", "minChange": 0.3, "reference": null, "sources": ["cannizzaro2004", "mundt2012", "martinez2025"] },
+    { "id": "pause_ratio", "profile": "animo", "label": "Tiempo en pausas", "unit": "%", "decimals": 0, "direction": "up", "minChange": 5, "reference": null, "sources": ["mundt2007", "martinez2025"] },
+    { "id": "pause_mean", "profile": "animo", "label": "Duración media de las pausas", "unit": "s", "decimals": 2, "direction": "up", "minChange": 0.15, "reference": null, "sources": ["mundt2012", "bouhuys1984"] },
+    { "id": "latency", "profile": "animo", "label": "Tiempo hasta empezar a responder (mediana)", "unit": "s", "decimals": 1, "direction": "up", "minChange": 0.3, "reference": null, "sources": ["bouhuys1984", "yang2013"] },
+    { "id": "f0_sd", "profile": "animo", "label": "Variación del tono", "unit": "semitonos", "decimals": 1, "direction": "down", "minChange": 0.5, "reference": null, "sources": ["mundt2007", "cannizzaro2004", "yang2013"] },
+    { "id": "level_sd", "profile": "animo", "label": "Variación de la intensidad", "unit": "dB", "decimals": 1, "direction": "down", "minChange": 1, "reference": null, "sources": ["martinez2025", "eyben2016"] },
+    { "id": "articulation_rate", "profile": "articulacion", "label": "Velocidad de articulación (sin pausas)", "unit": "síl/s", "decimals": 1, "direction": "down", "minChange": 0.3, "reference": null, "sources": ["kim2011", "rusz2021"] },
+    { "id": "asr_confidence", "profile": "articulacion", "label": "Confianza del reconocimiento de voz", "unit": "%", "decimals": 0, "direction": "down", "minChange": 5, "reference": null, "sources": ["troger2024", "gutz2022"] },
+    { "id": "voice_without_text", "profile": "articulacion", "label": "Turnos con voz que no se pudieron transcribir", "unit": "%", "decimals": 0, "direction": "up", "minChange": 5, "reference": null, "sources": ["troger2024", "vinet2026"] },
+    { "id": "hnr", "profile": "articulacion", "label": "Relación armónicos-ruido de la voz", "unit": "dB", "decimals": 1, "direction": "down", "minChange": 2, "reference": null, "sources": ["boersma1993", "eyben2016"] },
+    { "id": "words_per_answer", "profile": "lenguaje", "label": "Palabras por respuesta abierta", "unit": "palabras", "decimals": 1, "direction": "down", "minChange": 2, "reference": null, "sources": ["fromm2017", "maran2026"] },
+    { "id": "mattr", "profile": "lenguaje", "label": "Diversidad léxica (MATTR, ventana de 25 palabras)", "unit": "", "decimals": 2, "direction": "down", "minChange": 0.05, "reference": null, "sources": ["covington2010", "cunningham2020"] },
+    { "id": "fillers", "profile": "lenguaje", "label": "Titubeos («eh», «mmm») por 100 palabras", "unit": "", "decimals": 1, "direction": "up", "minChange": 1, "reference": null, "sources": ["macwhinney2010"] },
+    { "id": "repetitions", "profile": "lenguaje", "label": "Repeticiones inmediatas por 100 palabras", "unit": "", "decimals": 1, "direction": "up", "minChange": 1, "reference": null, "sources": ["macwhinney2010"] },
+    { "id": "long_pauses", "profile": "lenguaje", "label": "Pausas largas (≥ 2 s) por minuto de habla", "unit": "", "decimals": 1, "direction": "up", "minChange": 0.5, "reference": null, "sources": ["fromm2017"] },
+    { "id": "off_target", "profile": "lenguaje", "label": "Respuestas ambiguas o que no se ajustan a la pregunta", "unit": "%", "decimals": 0, "direction": "up", "minChange": 5, "reference": null, "sources": ["fromm2017"] },
+    { "id": "repeat_requests", "profile": "lenguaje", "label": "Repeticiones pedidas", "unit": "", "decimals": 0, "direction": "up", "minChange": 1, "reference": null, "sources": [] }
+  ],
+  "sources": {
+    "mundt2007": { "cite": "Mundt JC, Snyder PJ, Cannizzaro MS, Chappie K, Geralts DS. Voice acoustic measures of depression severity and treatment response collected via interactive voice response (IVR) technology. J Neurolinguistics. 2007;20(1):50-64.", "doi": "10.1016/j.jneuroling.2006.04.001" },
+    "mundt2012": { "cite": "Mundt JC, Vogel AP, Feltner DE, Lenderking WR. Vocal acoustic biomarkers of depression severity and treatment response. Biol Psychiatry. 2012;72(7):580-7.", "doi": "10.1016/j.biopsych.2012.03.015" },
+    "cannizzaro2004": { "cite": "Cannizzaro M, Harel B, Reilly N, Chappell P, Snyder PJ. Voice acoustical measurement of the severity of major depression. Brain Cogn. 2004;56(1):30-5.", "doi": "10.1016/j.bandc.2004.05.003" },
+    "bouhuys1984": { "cite": "Bouhuys AL, Mulder-Hajonides van der Meulen WR. Speech timing measures of severity, psychomotor retardation, and agitation in endogenously depressed patients. J Commun Disord. 1984;17(4):277-88.", "doi": "10.1016/0021-9924(84)90031-5" },
+    "yang2013": { "cite": "Yang Y, Fairbairn C, Cohn JF. Detecting depression severity from vocal prosody. IEEE Trans Affect Comput. 2013;4(2):142-150.", "doi": "10.1109/T-AFFC.2012.38" },
+    "martinez2025": { "cite": "Martínez-Nicolás I, et al. Speech analysis for detecting depression in older adults: a systematic review. Front Psychol. 2025;16:1715538.", "doi": "10.3389/fpsyg.2025.1715538" },
+    "lin2026": { "cite": "Lin Y, et al. Speech-derived acoustic biomarkers for depression: comprehensive cross-section and longitudinal analyses in different cohorts. J Affect Disord. 2026;403:121374.", "doi": "10.1016/j.jad.2026.121374" },
+    "maran2026": { "cite": "Maran PL, et al. Beyond acoustic features: incorporating linguistic variables in automatic speech analysis for depression detection. J Affect Disord. 2026;405:121563.", "doi": "10.1016/j.jad.2026.121563" },
+    "cummins2015": { "cite": "Cummins N, Scherer S, Krajewski J, Schnieder S, Epps J, Quatieri TF. A review of depression and suicide risk assessment using speech analysis. Speech Commun. 2015;71:10-49.", "doi": null },
+    "low2020": { "cite": "Low DM, Bentley KH, Ghosh SS. Automated assessment of psychiatric disorders using speech: a systematic review. Laryngoscope Investig Otolaryngol. 2020;5(1):96-116.", "doi": "10.1002/lio2.354" },
+    "kim2011": { "cite": "Kim Y, Kent RD, Weismer G. An acoustic study of the relationships among neurologic disease, dysarthria type, and severity of dysarthria. J Speech Lang Hear Res. 2011;54(2):417-29.", "doi": "10.1044/1092-4388(2010/10-0020)" },
+    "troger2024": { "cite": "Tröger J, et al. An automatic measure for speech intelligibility in dysarthrias: validation across multiple languages and neurological disorders. Front Digit Health. 2024;6:1440986.", "doi": "10.3389/fdgth.2024.1440986" },
+    "gutz2022": { "cite": "Gutz SE, et al. Validity of off-the-shelf automatic speech recognition for assessing speech intelligibility and speech severity in speakers with amyotrophic lateral sclerosis. J Speech Lang Hear Res. 2022;65(6):2128-2143.", "doi": "10.1044/2022_JSLHR-21-00589" },
+    "vinet2026": { "cite": "Vinet P, et al. Automatic speech recognition and acoustic analysis for dysarthria assessment in telerehabilitation: user-centered design and usability study. JMIR Form Res. 2026;10:e85230.", "doi": "10.2196/85230" },
+    "rusz2021": { "cite": "Rusz J, Tykalova T, Ramig LO, Tripoliti E. Guidelines for speech recording and acoustic analyses in dysarthrias of movement disorders. Mov Disord. 2021;36(4):803-814.", "doi": "10.1002/mds.28465" },
+    "boersma1993": { "cite": "Boersma P. Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise ratio of a sampled sound. Proc Inst Phonetic Sci Univ Amsterdam. 1993;17:97-110.", "doi": null },
+    "decheveigne2002": { "cite": "de Cheveigné A, Kawahara H. YIN, a fundamental frequency estimator for speech and music. J Acoust Soc Am. 2002;111(4):1917-30.", "doi": "10.1121/1.1458024" },
+    "eyben2016": { "cite": "Eyben F, et al. The Geneva Minimalistic Acoustic Parameter Set (GeMAPS) for voice research and affective computing. IEEE Trans Affect Comput. 2016;7(2):190-202.", "doi": "10.1109/TAFFC.2015.2457417" },
+    "cunningham2020": { "cite": "Cunningham KT, et al. Measuring lexical diversity for discourse analysis in aphasia: moving-average type-token ratio and word information measure. J Speech Lang Hear Res. 2020;63(3):710-721.", "doi": "10.1044/2019_JSLHR-19-00226" },
+    "covington2010": { "cite": "Covington MA, McFall JD. Cutting the Gordian knot: the moving-average type-token ratio (MATTR). J Quant Linguist. 2010;17(2):94-100.", "doi": null },
+    "macwhinney2010": { "cite": "MacWhinney B, et al. Automated analysis of the Cinderella story. Aphasiology. 2010;24(6-8):856-868.", "doi": "10.1080/02687030903452632" },
+    "fromm2017": { "cite": "Fromm D, et al. Discourse characteristics in aphasia beyond the Western Aphasia Battery cutoff. Am J Speech Lang Pathol. 2017;26(3):762-768.", "doi": "10.1044/2016_AJSLP-16-0071" }
+  }
+}

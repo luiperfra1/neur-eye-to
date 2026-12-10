@@ -46,6 +46,8 @@ class RawPCMSerializer(FrameSerializer):
             state.current_utterance = None
             state.segment_open = False
             state.drop_utterance(utterance)
+            if state.speech is not None:
+                state.speech.heard()  # the audio stops here: answering after it is not speaking over it
             fields = {"utteranceId": utterance} if utterance else {}
             return json.dumps(state.message("playback.clear", **fields))
         return None

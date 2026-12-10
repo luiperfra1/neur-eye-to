@@ -31,6 +31,10 @@ Reglas:
    las valoraciones parciales. Expresa los cambios con las cifras dadas, aunque sean pequeños.
 7. Escribe en tercera persona («la persona evaluada»), sin nombres, en español de España, con registro clínico
    y frases claras. No incluyas recomendaciones: el sistema las añade aparte.
+8. Los hechos de «habla» describen cómo habló la persona, no lo que dijo, y el sistema los redacta en su propio
+   apartado. En la síntesis puedes mencionarlos en una sola frase, con sus cifras y diciendo hacia dónde
+   cambiaron, pero nunca digas que indican, sugieren o son compatibles con una depresión, una disartria o una
+   afasia: solo que van en la dirección que la literatura asocia a ellas, si así figura en los hechos.
 
 Devuelve solo un objeto JSON con estas claves de texto:
 - "sintesis": 3 a 5 frases con lo más relevante de esta valoración.

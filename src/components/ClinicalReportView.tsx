@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { BadgeCheck, FilePenLine, FileText, RefreshCw } from 'lucide-react';
-import type { ClinicalReport, ReportSection, SectionId } from '../../shared/clinical';
+import { SPEECH_TREND, speechChange, speechValue, type ClinicalReport, type ReportSection, type SectionId, type SpeechFindings } from '../../shared/clinical';
 import { terminal, type Evaluation } from '../../shared/domain';
 import { api, formatDate } from '../api';
 import { Button, Modal } from '../components';
@@ -43,6 +43,64 @@ function writerLine(r: ClinicalReport) {
 }
 
 /** Deterministic data behind the text: what the rules found and how it changed. Never editable. */
+/** How the person spoke: one table per profile, with what each value rests on and why a value is missing. */
+function SpeechData({ speech }: { speech: SpeechFindings }) {
+  if (speech.status !== 'available') return <p className="muted">Habla y expresión: {speech.reason}.</p>;
+  const last = speech.history.at(-1);
+  const sources = [...new Map(speech.profiles.flatMap((p) => p.sources).map((s) => [s.id, s])).values()];
+  return (
+    <>
+      {speech.profiles.map((p) => (
+        <div className="table-scroll" key={p.id}>
+          <table className="clinical-table speech-table">
+            <caption>
+              Habla · {p.title} (relacionado con {p.relatesTo})
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Indicador</th>
+                <th scope="col">Esta valoración</th>
+                <th scope="col">{last ? `Anterior (${day(last.startedAt)})` : 'Anterior'}</th>
+                <th scope="col">Cambio</th>
+                <th scope="col">Base del cálculo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {p.indicators.map((i) => (
+                <tr key={i.id}>
+                  <th scope="row">{i.label}</th>
+                  <td>{i.value === null ? <span className="muted">No valorable</span> : speechValue(i, i.value)}</td>
+                  <td>{i.previous === null ? '—' : speechValue(i, i.previous)}</td>
+                  <td>
+                    {i.change === null ? '—' : speechChange(i, i.change)}
+                    {i.trend ? <small> {SPEECH_TREND[i.trend]}</small> : null}
+                  </td>
+                  <td>{i.value === null ? i.reason : i.basis}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+      <details className="clinical-sources">
+        <summary>Fuentes de los indicadores de habla</summary>
+        <ul>
+          {sources.map((s) => (
+            <li key={s.id}>
+              {s.cite}{' '}
+              {s.doi ? (
+                <a href={`https://doi.org/${s.doi}`} target="_blank" rel="noreferrer">
+                  doi:{s.doi}
+                </a>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </details>
+    </>
+  );
+}
+
 function Data({ report }: { report: ClinicalReport }) {
   const f = report.findings;
   const prev = f.evolution.previous;
@@ -144,8 +202,9 @@ function Data({ report }: { report: ClinicalReport }) {
           </table>
         </div>
       ) : null}
+      {f.speech ? <SpeechData speech={f.speech} /> : null}
       <p className="muted">
-        Reglas {f.rulesVersion} · correspondencias {f.mappingVersion}. Las marcas son orientativas: no son la puntuación del instrumento de referencia.
+        Reglas {f.rulesVersion}{f.speech ? ` · ${f.speech.rulesVersion}` : ''} · correspondencias {f.mappingVersion}. Las marcas son orientativas: no son la puntuación del instrumento de referencia.
       </p>
     </details>
   );

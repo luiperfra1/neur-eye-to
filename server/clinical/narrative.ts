@@ -1,5 +1,6 @@
-import type { ClinicalFindings, Coverage, SectionId, SessionSnapshot } from '../../shared/clinical';
+import { SPEECH_TREND, speechChange, speechValue, type ClinicalFindings, type Coverage, type SectionId, type SessionSnapshot, type SpeechFindings, type SpeechIndicator, type SpeechProfile } from '../../shared/clinical';
 import { marks, monthsBetween, num, outcomeText } from './findings';
+import { duration } from './speech';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const cov = (c: Coverage | null) => (c ? `${c.evaluated} de ${c.total} tareas que pueden marcarla` : 'cobertura desconocida');
@@ -8,6 +9,47 @@ const ago = (from: string, to: string) => {
   return m === 0 ? 'este mes' : `hace ${plural(m, 'mes', 'meses')}`;
 };
 const minutes = (s: number) => Math.max(1, Math.round(s / 60));
+
+const signed = speechChange;
+const TREND = SPEECH_TREND;
+function speechIndicatorText(i: SpeechIndicator): string {
+  const label = i.label.charAt(0).toLowerCase() + i.label.slice(1);
+  if (i.value === null) return `${label}: no valorable (${i.reason ?? 'sin datos'})`;
+  const parts = [i.change !== null ? `${signed(i, i.change)} respecto a la anterior, ${TREND[i.trend!]}` : '', i.outOfReference ? 'fuera del rango de referencia configurado' : '']
+    .filter(Boolean)
+    .join('; ');
+  return `${label} ${speechValue(i, i.value)}${parts ? ` (${parts})` : ''}`;
+}
+function speechProfileText(p: SpeechProfile): string {
+  const shown = p.indicators.map(speechIndicatorText).join('; ');
+  const stable = p.indicators.filter((i) => i.trend === 'stable').length;
+  const away = p.indicators.filter((i) => i.trend === 'away').length;
+  const compared = p.compared
+    ? `${p.toward} de ${p.compared} ${p.compared === 1 ? 'indicador comparable cambió' : 'indicadores comparables cambiaron'} en la dirección que la literatura asocia a ${p.literature}${stable ? `; ${stable} ${stable === 1 ? 'quedó' : 'quedaron'} dentro del margen de medida` : ''}${away ? `; ${away} en la dirección contraria` : ''}.`
+    : '';
+  const marked = p.content.filter((c) => c.observed);
+  const content = marked.length
+    ? `En el contenido de las respuestas: ${marked.map((c) => `${c.name} (variable ${c.variable}), ${plural(c.observed, 'marca', 'marcas')} (${marks(c.sum)})`).join('; ')}.`
+    : p.content.length
+      ? `En el contenido de las respuestas no hubo marcas en ${p.content.map((c) => `${c.name} (variable ${c.variable})`).join(' ni en ')}.`
+      : '';
+  return [`${p.title} (relacionado con ${p.relatesTo}): ${shown}.`, compared, content].filter(Boolean).join(' ');
+}
+/** The speech section: always written by the rules. */
+export function speechText(s: SpeechFindings | undefined, now: string): string {
+  if (!s) return 'Estos hallazgos se calcularon antes de existir los indicadores de habla.';
+  if (s.status === 'not_available') return `No hay medidas de habla para esta valoración: ${s.reason}.`;
+  if (s.status === 'insufficient') return `No se calcularon indicadores de habla: ${s.reason}.`;
+  const m = s.sample;
+  const last = s.history.at(-1);
+  const head = [
+    `Se analizó cómo habló la persona, no lo que dijo: ${plural(m.turns, 'turno de voz', 'turnos de voz')} (${m.transcribed} ${m.transcribed === 1 ? 'transcrito' : 'transcritos'}), ${duration(m.speechSeconds)} de habla y ${plural(m.words, 'palabra', 'palabras')}${m.snrDb !== null ? `; relación señal/ruido mediana de ${m.snrDb} dB` : ''}.`,
+    last
+      ? `Se compara con ${plural(s.history.length, 'valoración anterior', 'valoraciones anteriores')} con medidas de habla (la última, ${ago(last.startedAt, now)}).`
+      : 'Es la primera valoración con medidas de habla: los valores quedan como referencia de la persona para las siguientes.',
+  ].join(' ');
+  return [head, ...s.profiles.map(speechProfileText), 'Estos indicadores describen cómo se expresó la persona; no establecen un diagnóstico.'].join('\n\n');
+}
 const change = (delta: number) => (delta > 0 ? `${num(delta)} más de marcas` : delta < 0 ? `${num(-delta)} menos de marcas` : 'sin cambios');
 
 /** Rule-based wording of every section: always available, and the fallback for any section the model fails. */
@@ -95,6 +137,7 @@ export function templateSections(f: ClinicalFindings): Record<SectionId, string>
     sintesis,
     dominios,
     interaccion,
+    habla: speechText(f.speech, c.startedAt),
     evolucion,
     recomendaciones: f.recommendations.length ? f.recommendations.map((r) => `• ${r}`).join('\n') : 'Sin recomendaciones derivadas de las marcas.',
     limitaciones: f.limitations.map((l) => `• ${l}`).join('\n'),
@@ -177,7 +220,31 @@ export function factsForModel(f: ClinicalFindings): Record<string, unknown> {
       })),
       dolor_maximo: f.evolution.painChange ? { antes: f.evolution.painChange.from, ahora: f.evolution.painChange.to } : null,
     },
+    habla: speechFacts(f.speech),
     limitaciones: f.limitations,
+  };
+}
+
+/** How the person spoke, for the model: values already formatted, the direction of each change, nothing to compute. */
+function speechFacts(s: SpeechFindings | undefined) {
+  if (!s || s.status !== 'available') return { estado: s ? (s.status === 'insufficient' ? 'muestra insuficiente' : 'sin medidas') : 'sin medidas' };
+  return {
+    estado: 'disponible',
+    que_describe: 'cómo habló la persona, no lo que dijo; no es un diagnóstico',
+    linea_base: s.history.length === 0,
+    perfiles: s.profiles.map((p) => ({
+      apartado: p.title,
+      relacionado_con: p.relatesTo,
+      la_literatura_lo_asocia_a: p.literature,
+      indicadores: p.indicators
+        .filter((i) => i.value !== null)
+        .map((i) => ({
+          nombre: i.label,
+          valor: speechValue(i, i.value!),
+          ...(i.change !== null ? { cambio_respecto_a_la_anterior: signed(i, i.change), tendencia: TREND[i.trend!] } : {}),
+        })),
+      ...(p.compared ? { cambios_en_la_direccion_descrita: `${p.toward} de ${p.compared}` } : {}),
+    })),
   };
 }
 
@@ -205,6 +272,8 @@ const pairs = (text: string) =>
   new Set([...text.matchAll(PAIR)].map((m) => `${canonical(m[1]!)} ${UNIT.find(([re]) => re.test(m[2]!))?.[1] ?? m[2]!.toLowerCase()}`));
 /** Words that would turn observations into a diagnosis or a prognosis, unless the findings already use them. */
 const FORBIDDEN = /\b(demencia|alzh?eimer|parkinson|ictus|trastorno|deterioro cognitivo|diagnostica|diagnosticad[oa]|padece|sufre de|pron[oó]stico|grave|severo|severa|leve|moderad[oa])\b/gi;
+/** Reading a condition into the findings («sugiere una depresión», «compatible con disartria»): never in the facts, always rejected. */
+const INFERENCE = /\b(?:compatibles?|indicativ[oa]s?|sugestiv[oa]s?|sugiere[n]?|indica[n]?|confirma[n]?|revela[n]?|apunta[n]?|propi[oa]s?)\s+(?:con\s+|de\s+|a\s+)?(?:una?\s+|la\s+|el\s+)?(?:posible\s+)?(?:depresi[oó]n|disartria|afasia|ansiedad)/gi;
 
 /**
  * Why a section written by the model cannot be used, or null when it only words the findings. Every figure must
@@ -223,5 +292,7 @@ export function rejectReason(text: string, facts: Record<string, unknown>, templ
   const lower = source.toLowerCase();
   const words = [...new Set((text.match(FORBIDDEN) ?? []).map((w) => w.toLowerCase()))].filter((w) => !lower.includes(w));
   if (words.length) return `términos diagnósticos o de gravedad: ${words.join(', ')}`;
+  const inferred = text.match(INFERENCE);
+  if (inferred) return `interpreta los hallazgos como una condición: ${[...new Set(inferred.map((w) => w.toLowerCase()))].join(', ')}`;
   return null;
 }

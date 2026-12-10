@@ -335,7 +335,9 @@ export function createApp(store: Store, options: AppOptions = {}) {
     res.flushHeaders();
     let closed = false;
     const unsubscribe = sessions.subscribe(req.params.id!, (e) => {
-      if (!closed) res.write(`data: ${JSON.stringify(e)}\n\n`);
+      // The turn-by-turn speech numbers grow with the session and the live view does not use them.
+      const { speech: _speech, ...live } = e;
+      if (!closed) res.write(`data: ${JSON.stringify(live)}\n\n`);
     });
     const heartbeat = setInterval(() => {
       if (!auth.user(req)) {
