@@ -104,15 +104,20 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   await expect(
     page.getByRole('heading', { name: 'Protocolo guiado · Poner la mesa (URJC)', exact: true }),
   ).toBeVisible();
+  // The report opens on its results; the conversation and the notes have their own tabs.
+  await expect(page.getByRole('tab', { name: 'Resultados' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: /^Conversación/ }).click();
   await expect(
     page.getByText('No se ha almacenado el contenido de la conversación.', { exact: false }),
   ).toBeVisible();
+  await page.getByRole('tab', { name: 'Observaciones de la terapeuta' }).click();
   await page
     .getByLabel('Observaciones de la evaluación')
     .fill('Flujo técnico completado con datos ficticios.');
   await page.getByRole('button', { name: 'Guardar observaciones' }).click();
   await expect(page.getByText('Observaciones guardadas.', { exact: true })).toBeVisible();
   await page.reload();
+  await page.getByRole('tab', { name: 'Observaciones de la terapeuta' }).click();
   await expect(page.getByLabel('Observaciones de la evaluación')).toHaveValue(
     'Flujo técnico completado con datos ficticios.',
   );
@@ -162,6 +167,7 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   await page.getByRole('button', { name: 'Confirmar cierre' }).click();
   // Closing navigates to the detail on its own: wait for it before moving elsewhere.
   await expect(page).toHaveURL(/#\/evaluations\//);
+  await page.getByRole('tab', { name: /^Conversación/ }).click();
   await expect(page.getByText('Mensaje ficticio para conservar.', { exact: true })).toBeVisible();
   await page.goto(sessionUrl);
   await expect(page.getByRole('heading', { name: 'La sesión ha finalizado' })).toBeVisible();

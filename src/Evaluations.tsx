@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ProtocolResultView } from './components/ProtocolResultView';
 import {
   ArrowLeft,
@@ -12,7 +12,6 @@ import {
   RotateCcw,
   ShieldCheck,
   MessageSquare,
-  ClipboardCheck,
   Search,
   CircleAlert,
   X,
@@ -122,6 +121,7 @@ export function History({
   );
 }
 
+type DetailTab = 'results' | 'conversation' | 'notes' | 'technical';
 export function EvaluationDetail({
   id,
   patients,
@@ -138,6 +138,7 @@ export function EvaluationDetail({
   const [saved, setSaved] = useState(false);
   const [olderSaved, setOlderSaved] = useState<import('../shared/domain').Message[]>([]);
   const [olderMore, setOlderMore] = useState<boolean | null>(null);
+  const [tab, setTab] = useState<DetailTab | null>(null);
   async function loadOlderSaved() {
     const first = olderSaved[0] ?? evaluation?.messages[0];
     if (!first || busy) return;
@@ -188,6 +189,29 @@ export function EvaluationDetail({
   if (!evaluation)
     return <p role={error ? 'alert' : 'status'}>{error || 'Cargando evaluación…'}</p>;
   const patient = patients.find((p) => p.id === evaluation.patientId);
+  const result = evaluation.result;
+  const messageCount = olderSaved.length + evaluation.messages.length;
+  const tabs: Array<{ id: DetailTab; label: string }> = [
+    { id: 'results', label: 'Resultados' },
+    { id: 'conversation', label: evaluation.storeTranscript && messageCount ? `Conversación · ${messageCount} mensajes` : 'Conversación' },
+    { id: 'notes', label: 'Observaciones de la terapeuta' },
+    { id: 'technical', label: 'Datos técnicos' },
+  ];
+  const active = tab ?? (result || evaluation.protocolExecution ? 'results' : 'conversation');
+  const exportAs = (kind: 'json' | 'csv') =>
+    downloadTextFile(
+      exportFilename(evaluation, kind),
+      kind === 'json' ? buildResultExportJson(evaluation, result!) : buildResultExportCsv(evaluation, result!),
+      kind === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8',
+    );
+  // Arrow keys move between tabs, as in any tab list.
+  const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    const i = tabs.findIndex((t) => t.id === active);
+    const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]!;
+    setTab(next.id);
+    document.getElementById(`detail-tab-${next.id}`)?.focus();
+  };
   return (
     <>
       <button className="back-link" onClick={() => navigate('/evaluations')}>
@@ -195,56 +219,83 @@ export function EvaluationDetail({
         Evaluaciones
       </button>
       <PageTitle
-        eyebrow="DETALLE DE LA SESIÓN"
+        eyebrow="INFORME DE LA SESIÓN"
         title={evaluation.scaleTitle}
-        description={formatDate(evaluation.startedAt)}
+        description={[
+          `${patient?.alias ?? evaluation.patientAlias} · ${evaluation.patientCode}`,
+          formatDate(evaluation.startedAt),
+          `${duration(evaluation.durationSeconds)} activos`,
+          `Terapeuta: ${evaluation.therapist}`,
+        ].join(' · ')}
       >
         <Badge status={evaluation.status} />
-      </PageTitle>
-      <div className="profile-grid">
-        <div>
-          <section className="panel padded">
-            <div className="detail-person">
-              <Avatar name={patient?.alias ?? evaluation.patientAlias} />
-              <div>
-                <h2>{patient?.alias ?? evaluation.patientAlias}</h2>
-                <p>{evaluation.patientCode}</p>
-              </div>
-              <Button variant="ghost" onClick={() => navigate(`/patients/${evaluation.patientId}`)}>
-                Ver ficha
+        <div className="result-actions">
+          <Button variant="ghost" onClick={() => navigate(`/patients/${evaluation.patientId}`)}>
+            Ver ficha
+          </Button>
+          {result ? (
+            <>
+              <Button variant="ghost" type="button" onClick={() => window.print()}>
+                <Printer size={16} />
+                Imprimir
               </Button>
-            </div>
-            <dl className="info-grid">
-              <div>
-                <dt>Terapeuta responsable</dt>
-                <dd>{evaluation.therapist}</dd>
-              </div>
-              <div>
-                <dt>Duración activa</dt>
-                <dd>{duration(evaluation.durationSeconds)}</dd>
-              </div>
-              <div>
-                <dt>Inicio</dt>
-                <dd>{formatDate(evaluation.startedAt)}</dd>
-              </div>
-              <div>
-                <dt>Cierre</dt>
-                <dd>{evaluation.endedAt ? formatDate(evaluation.endedAt) : 'Sesión abierta'}</dd>
-              </div>
-              <div>
-                <dt>Protocolo / prompts</dt>
-                <dd>
-                  {evaluation.protocolExecution
-                    ? `${evaluation.scaleTitle} · v${evaluation.protocolExecution.definitionVersion} · Prompts ${evaluation.promptVersion} · Interacción ${evaluation.protocolExecution.interaction?.profile.version ?? '—'}`
-                    : `Demo ${evaluation.scaleVersion} / ${evaluation.promptVersion}`}
-                </dd>
-              </div>
-              <div>
-                <dt>Estado</dt>
-                <dd>{labels[evaluation.status]}</dd>
-              </div>
-            </dl>
-          </section>
+              <Button variant="secondary" type="button" onClick={() => exportAs('csv')}>
+                <FileSpreadsheet size={16} />
+                Exportar CSV
+              </Button>
+              <Button variant="secondary" type="button" onClick={() => exportAs('json')}>
+                <Download size={16} />
+                Exportar JSON
+              </Button>
+            </>
+          ) : null}
+        </div>
+      </PageTitle>
+      {evaluation.protocolExecution ? (
+        <p className="report-disclaimer">
+          <ShieldCheck size={17} aria-hidden="true" />
+          <span>
+            Sin validación clínica. Las observaciones son <strong>candidatas para revisión clínica</strong>: no son
+            puntuaciones ni diagnóstico. Puntuación no configurada.
+          </span>
+        </p>
+      ) : null}
+      <div className="detail-tabs" role="tablist" aria-label="Secciones del informe" onKeyDown={onTabKey}>
+        {tabs.map((t) => (
+          <button
+            key={t.id}
+            id={`detail-tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={active === t.id}
+            aria-controls={`detail-panel-${t.id}`}
+            tabIndex={active === t.id ? 0 : -1}
+            onClick={() => setTab(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div
+        className="detail-panel"
+        role="tabpanel"
+        id={`detail-panel-${active}`}
+        aria-labelledby={`detail-tab-${active}`}
+      >
+        {active === 'results' ? (
+          result ? (
+            <ProtocolResultView result={result} />
+          ) : (
+            <section className="panel padded">
+              <p>
+                {evaluation.protocolExecution
+                  ? 'Dato no disponible: esta evaluación se guardó sin resumen de resultado y no se pudo reconstruir. La ausencia de datos no es un resultado negativo.'
+                  : 'La demostración no administra una escala ni genera puntuaciones.'}
+              </p>
+            </section>
+          )
+        ) : null}
+        {active === 'conversation' ? (
           <section className="panel padded">
             <h2>Conversación de la sesión</h2>
             {evaluation.storeTranscript ? (
@@ -277,73 +328,23 @@ export function EvaluationDetail({
               </div>
             )}
           </section>
-        </div>
-        <aside>
-          <section className="panel padded">
-            <span className="note-icon">
-              <ClipboardCheck size={23} />
-            </span>
-            <h2>Resultados</h2>
-            {evaluation.result ? (
-              <>
-                <div className="result-actions">
-                  <Button
-                    variant="secondary"
-                    type="button"
-                    onClick={() =>
-                      downloadTextFile(
-                        exportFilename(evaluation, 'json'),
-                        buildResultExportJson(evaluation, evaluation.result!),
-                        'application/json;charset=utf-8',
-                      )
-                    }
-                  >
-                    <Download size={16} />
-                    Exportar JSON
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    type="button"
-                    onClick={() =>
-                      downloadTextFile(
-                        exportFilename(evaluation, 'csv'),
-                        buildResultExportCsv(evaluation, evaluation.result!),
-                        'text/csv;charset=utf-8',
-                      )
-                    }
-                  >
-                    <FileSpreadsheet size={16} />
-                    Exportar CSV
-                  </Button>
-                  <Button variant="ghost" type="button" onClick={() => window.print()}>
-                    <Printer size={16} />
-                    Imprimir
-                  </Button>
-                </div>
-                <ProtocolResultView result={evaluation.result} />
-              </>
-            ) : evaluation.protocolExecution ? (
-              <p>Dato no disponible: esta evaluación se guardó sin resumen de resultado y no se pudo reconstruir. La ausencia de datos no es un resultado negativo.</p>
-            ) : (
-              <p>La demostración no administra una escala ni genera puntuaciones.</p>
-            )}
-            <span className="outline-pill">Sin validación clínica</span>
-          </section>
-          <section className="panel padded">
+        ) : null}
+        {active === 'notes' ? (
+          <section className="panel padded detail-notes">
             <h2>Observaciones de la terapeuta</h2>
             {terminal(evaluation.status) ? (
               <form onSubmit={save}>
                 <label>
                   <span className="sr-only">Observaciones de la evaluación</span>
                   <textarea
-                    rows={7}
+                    rows={9}
                     maxLength={4000}
                     value={notes}
                     onChange={(e) => {
                       setNotes(e.target.value);
                       setSaved(false);
                     }}
-                    placeholder="Anota incidencias técnicas u observaciones de esta demostración…"
+                    placeholder="Anota incidencias técnicas u observaciones de esta evaluación…"
                   />
                 </label>
                 {error ? (
@@ -364,7 +365,60 @@ export function EvaluationDetail({
               <Button onClick={() => navigate(`/session/${id}`)}>Volver a la sesión</Button>
             )}
           </section>
-        </aside>
+        ) : null}
+        {active === 'technical' ? (
+          <section className="panel padded">
+            <div className="detail-person">
+              <Avatar name={patient?.alias ?? evaluation.patientAlias} />
+              <div>
+                <h2>{patient?.alias ?? evaluation.patientAlias}</h2>
+                <p>{evaluation.patientCode}</p>
+              </div>
+            </div>
+            <dl className="info-grid">
+              <div>
+                <dt>Terapeuta responsable</dt>
+                <dd>{evaluation.therapist}</dd>
+              </div>
+              <div>
+                <dt>Duración activa</dt>
+                <dd>{duration(evaluation.durationSeconds)}</dd>
+              </div>
+              <div>
+                <dt>Inicio</dt>
+                <dd>{formatDate(evaluation.startedAt)}</dd>
+              </div>
+              <div>
+                <dt>Cierre</dt>
+                <dd>{evaluation.endedAt ? formatDate(evaluation.endedAt) : 'Sesión abierta'}</dd>
+              </div>
+              <div>
+                <dt>Protocolo / prompts</dt>
+                <dd>
+                  {evaluation.protocolExecution
+                    ? `${evaluation.scaleTitle} · v${evaluation.protocolExecution.definitionVersion} · Prompts ${evaluation.promptVersion} · Interacción ${evaluation.protocolExecution.interaction?.profile.version ?? '—'}`
+                    : `Demo ${evaluation.scaleVersion} / ${evaluation.promptVersion}`}
+                </dd>
+              </div>
+              <div>
+                <dt>Estado</dt>
+                <dd>{labels[evaluation.status]}</dd>
+              </div>
+              {result ? (
+                <div className="wide">
+                  <dt>Huella de la definición</dt>
+                  <dd className="mono">{result.protocol.definitionHash}</dd>
+                </div>
+              ) : null}
+              {result ? (
+                <div>
+                  <dt>Resumen generado</dt>
+                  <dd>{formatDate(result.generatedAt)}</dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
+        ) : null}
       </div>
     </>
   );
