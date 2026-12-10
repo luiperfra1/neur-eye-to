@@ -8,7 +8,7 @@ Al cerrar una evaluación del protocolo, la pestaña «Resultados» ofrece «Gen
 
 1. Resume la valoración actual a partir de las 16 variables y de la interacción con el asistente y la visión.
    Además describe **cómo habló** la persona: ritmo, pausas, tono, voz y forma del discurso. Ver [indicadores de habla](speech-indicators.md).
-2. La compara con las valoraciones del mismo paciente y protocolo de los **últimos 24 meses**, incluidas las parciales, interrumpidas o canceladas (se indica). Si cambia la versión del protocolo entre ellas, se dice expresamente.
+2. La compara con las valoraciones del mismo paciente y protocolo de los **últimos 24 meses**, incluidas las parciales, interrumpidas o canceladas (se indica). El informe muestra por separado la versión, las marcas observadas y la cobertura de cada sesión. Que se hayan evaluado el mismo número de tareas no implica que sean las mismas.
 3. Queda como **borrador** hasta que la terapeuta lo revisa, lo edita si hace falta y lo **firma**. Firmado es definitivo: no se edita ni se regenera, y guarda nombre, fecha y un hash del contenido.
 
 ## Cómo se construye (híbrido)
@@ -16,15 +16,15 @@ Al cerrar una evaluación del protocolo, la pestaña «Resultados» ofrece «Gen
 | Parte | Quién la hace |
 | --- | --- |
 | Hallazgos (marcas, sumas, cobertura, cambios, recomendaciones, limitaciones) | Reglas en Node (`server/clinical/findings.ts`; habla en `server/clinical/speech.ts`) |
-| Texto de «Síntesis», «Hallazgos por dominio», «Interacción» y «Evolución» | El modelo, solo a partir de los hallazgos; si falla o no pasa la comprobación, la plantilla de reglas |
-| «Habla y expresión», «Recomendaciones» y «Limitaciones» | Siempre las reglas |
+| Texto de «Síntesis», «Hallazgos por dominio» e «Interacción» | El modelo, solo a partir de los hallazgos; si falla o no pasa la comprobación, la plantilla de reglas |
+| «Habla y expresión», «Evolución», «Recomendaciones» y «Limitaciones» | Siempre las reglas |
 | Revisión y firma | La terapeuta |
 
 Comprobación del texto del modelo (`rejectReason`): cada cifra debe estar en los hallazgos; cada cifra con unidad («9 marcas», «3 tareas») debe contar lo mismo que en los hallazgos o en la plantilla; no puede añadir términos diagnósticos o de gravedad (demencia, trastorno, leve, grave…) que los hallazgos no usen, y no puede interpretar los hallazgos como una condición («compatible con depresión», «sugiere disartria», «indica afasia»…). La sección que no pasa se sustituye por la plantilla y el informe lo indica.
 
 Sin puntos de corte: las marcas (−1 / −0,5 por criterio del documento de la UAH) se describen y, cuando las hay, se recomienda confirmar con el instrumento de referencia. Una variable sin marcas en tareas no evaluadas no se presenta como normal: se da su cobertura (tareas evaluadas de las que podían marcarla).
 
-Los cambios se cuantifican aunque sean pequeños («Heminegligencia de 0 a −0,5: 0,5 más de marcas»), frente a la valoración anterior y a la primera del periodo.
+Solo se calcula la diferencia de marcas cuando puede acreditarse que las dos sesiones aplicaron el mismo protocolo y los mismos criterios a las mismas tareas evaluadas de la variable. Si no puede confirmarse esa equivalencia, las observaciones se conservan por separado y el cambio figura como **no comparable**. Una tarea no evaluada no equivale a una tarea evaluada sin marcas. La regla de comparabilidad se aplica al generar o regenerar (reglas `clinical-findings-3`); los informes ya firmados se conservan sin cambios.
 
 ## Habla y expresión
 
@@ -59,7 +59,7 @@ En modo `mock` (sin servicio de voz) el borrador usa siempre la plantilla y no h
 
 ## API
 
-- `POST /api/evaluations/:id/clinical-report` `{ replaceEdited?: boolean }`: genera o regenera el borrador (409 si está firmado o si hay cambios de la terapeuta y no se confirma).
+- `POST /api/evaluations/:id/clinical-report` `{ replaceEdited?: boolean, expectedRevision?: number | null }`: genera o regenera el borrador. Devuelve 409 si está firmado, si hay ediciones no confirmadas o si la revisión que muestra la interfaz ya no coincide o si cambia durante la generación. En este último caso se conserva el borrador más reciente: vuelve a abrirlo antes de intentar regenerarlo.
 - `PUT /api/evaluations/:id/clinical-report` `{ expectedRevision, sections: [{ id, text }] }`: edita el borrador.
 - `POST /api/evaluations/:id/clinical-report/sign` `{ expectedRevision }`: firma.
 

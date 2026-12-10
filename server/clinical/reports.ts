@@ -69,24 +69,41 @@ export class ClinicalReports {
     if (e.result?.kind !== 'protocol') throw new AppError(409, 'Esta evaluación no tiene un resultado del protocolo del que partir.');
     return e;
   }
-  private save(id: string, report: ClinicalReport, actor: User, action: string) {
-    const stored = this.store.evaluation(id);
-    stored.clinicalReport = report;
-    stored.revision++;
+  private save(
+    id: string,
+    report: ClinicalReport,
+    actor: User,
+    action: string,
+    generation?: { expectedRevision: number | undefined },
+  ) {
     this.store.transaction(() => {
+      const stored = this.store.evaluation(id);
+      if (generation) {
+        const current = stored.clinicalReport;
+        if (current?.status === 'signed')
+          throw new AppError(409, 'El informe se firmó mientras se generaba el borrador.');
+        // undefined is a real precondition: there must still be no report on first generation.
+        if (current?.revision !== generation.expectedRevision)
+          throw new AppError(409, 'El borrador cambió mientras se generaba. Recargue la página antes de volver a intentarlo.');
+      }
+      stored.clinicalReport = report;
+      stored.revision++;
       this.store.saveEvaluation(stored);
       this.store.audit(actor.id, action, id);
     });
   }
 
   async generate(id: string, body: unknown, actor: User): Promise<Evaluation> {
-    const { replaceEdited } = reportGenerateSchema.parse(body ?? {});
+    const { replaceEdited, expectedRevision: clientRevision } = reportGenerateSchema.parse(body ?? {});
     const e = this.closed(id);
     const old = e.clinicalReport;
     if (old?.status === 'signed') throw new AppError(409, 'El informe ya está firmado y no se puede regenerar.');
+    if (clientRevision !== undefined && clientRevision !== (old?.revision ?? null))
+      throw new AppError(409, 'El borrador ha cambiado desde que lo abrió. Recargue la página para ver la versión actual.');
     if (old?.sections.some((s) => s.origin === 'clinician') && !replaceEdited)
       throw new AppError(409, 'El borrador tiene cambios de la terapeuta. Confirme que desea reemplazarlos.', { edited: true });
     if (this.generating.has(id)) throw new AppError(409, 'Ya se está generando el borrador de esta evaluación.');
+    const expectedRevision = old?.revision;
     this.generating.add(id);
     try {
       const history = this.store.evaluations().filter((x) => x.patientId === e.patientId && x.id !== id && terminal(x.status));
@@ -115,7 +132,7 @@ export class ClinicalReports {
       const report: ClinicalReport = {
         schemaVersion: 1,
         status: 'draft',
-        revision: (old?.revision ?? 0) + 1,
+        revision: (expectedRevision ?? 0) + 1,
         findings,
         sections,
         writer: {
@@ -131,9 +148,7 @@ export class ClinicalReports {
         editedBy: null,
         signature: null,
       };
-      // Signed meanwhile from another tab: never overwrite it.
-      if (this.store.evaluation(id).clinicalReport?.status === 'signed') throw new AppError(409, 'El informe se firmó mientras se generaba el borrador.');
-      this.save(id, report, actor, old ? 'clinical_report.regenerated' : 'clinical_report.generated');
+      this.save(id, report, actor, old ? 'clinical_report.regenerated' : 'clinical_report.generated', { expectedRevision });
       return this.read(id);
     } finally {
       this.generating.delete(id);

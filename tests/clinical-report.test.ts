@@ -159,11 +159,12 @@ test('clinical: a partial evaluation says so and does not read missing marks as 
 test('clinical: evolution covers 24 months, flags partial sessions and protocol versions, and quantifies small changes', () => {
   const p = 'patient';
   const now = '2026-06-01T10:00:00.000Z';
-  const current = evaluation(p, now, result({ marks: [[1, 'F3.1'], [1, '6.3'], [6, '2.1', 0.5]], pain: [3] }));
+  const resolved = ['F3.1', '6.3', '2.1'];
+  const current = evaluation(p, now, result({ resolved, marks: [[1, 'F3.1'], [1, '6.3'], [6, '2.1', 0.5]], pain: [3] }));
   const history = [
     evaluation(p, '2024-03-01T10:00:00.000Z', result({ marks: [[1, 'F3.1']] })), // outside the window
     evaluation(p, '2025-01-10T10:00:00.000Z', result({ version: '1.0.0', marks: [[1, 'F3.1']], pain: [1] })),
-    evaluation(p, '2025-11-20T10:00:00.000Z', result({ outcome: 'partial', marks: [[1, 'F3.1'], [1, '6.3']], pain: [2] }), 'interrupted'),
+    evaluation(p, '2025-11-20T10:00:00.000Z', result({ outcome: 'partial', resolved, marks: [[1, 'F3.1'], [1, '6.3']], pain: [2] }), 'interrupted'),
     evaluation('someone-else', '2026-01-01T10:00:00.000Z', result({ marks: [[1, 'F3.1']] })),
     evaluation(p, '2026-07-01T10:00:00.000Z', result({})), // later than the current one
   ];
@@ -173,15 +174,56 @@ test('clinical: evolution covers 24 months, flags partial sessions and protocol 
   assert.ok(f.limitations.some((l) => l.includes('v1.0.0') && l.includes('v1.1.0')), 'a version change is stated explicitly');
   assert.ok(f.limitations.some((l) => l.includes('1 de las 2 valoraciones anteriores no se completaron')));
   const memory = f.evolution.changes.find((c) => c.variable === 1)!;
-  assert.deepEqual([memory.from, memory.to, memory.delta, memory.fromFirst], [2, 2, 0, 1]);
+  assert.deepEqual([memory.from, memory.to, memory.delta, memory.fromFirst], [2, 2, 0, null], 'the earlier protocol version is not a comparable baseline');
   const neglect = f.evolution.changes.find((c) => c.variable === 6)!;
   assert.equal(neglect.delta, 0.5, 'even a slight change is reported, with its size');
   assert.deepEqual(f.evolution.painChange, { from: 2, to: 3 });
   const text = templateSections(f).evolucion;
   assert.match(text, /Heminegligencia de 0 a −0,5 \(0,5 más de marcas\)/);
-  assert.match(text, /Sin cambios: Memoria \(−2\)/);
+  assert.match(text, /Sin cambios en las marcas comparables: Memoria \(−2\)/);
   assert.match(text, /parcial/);
   assert.match(text, /v1\.0\.0, v1\.1\.0/);
+});
+
+test('clinical: identical coverage counts with different task IDs do not create an apparent improvement', () => {
+  const prior = evaluation('p', '2026-03-01T10:00:00.000Z',
+    result({ outcome: 'partial', resolved: ['F3.1'], marks: [[1, 'F3.1']] }), 'interrupted');
+  const current = evaluation('p', '2026-06-01T10:00:00.000Z', result({ outcome: 'partial', resolved: ['6.3'] }), 'interrupted');
+  const f = buildFindings(current, [prior]);
+  const c = f.evolution.changes.find((row) => row.variable === 1)!;
+  assert.equal(f.current.variables[1]!.coverage?.evaluated, 1);
+  assert.equal(f.evolution.previous[0]!.variables[1]!.coverage?.evaluated, 1);
+  assert.deepEqual([c.from, c.to, c.delta, c.coverageChanged], [1, 0, null, true]);
+  assert.match(templateSections(f).evolucion, /No comparable con la anterior: Memoria .*anterior: −1 .*actual: 0/);
+  assert.doesNotMatch(templateSections(f).evolucion, /menos de marcas|Sin cambios/);
+});
+
+test('clinical: unreached, uncertain and unsupported legacy observations never produce a delta', () => {
+  const before = evaluation('p', '2026-03-01T10:00:00.000Z', result({ resolved: ['F3.1'], marks: [[1, 'F3.1']] }));
+  const cases = [
+    result({ outcome: 'partial', resolved: [] }),
+    result({ resolved: ['F3.1'], marks: [[1, 'F3.1', 1, 'unknown']] }),
+    result({ resolved: ['F3.1'], marks: [[1, 'F3.1', 1, 'simulated']] }),
+    { ...result({ resolved: ['F3.1'] }), reconstructed: true },
+    { ...result({ resolved: ['F3.1'] }), protocol: { ...before.result!.protocol, definitionHash: 'unverified-historical-definition' } },
+  ];
+  for (const r of cases) {
+    const f = buildFindings(evaluation('p', '2026-06-01T10:00:00.000Z', r), [before]);
+    assert.equal(f.evolution.changes.find((row) => row.variable === 1)?.delta, null);
+    assert.match(templateSections(f).evolucion, /No comparable con la anterior/);
+  }
+  assert.match(templateSections(buildFindings(evaluation('p', '2026-06-01T10:00:00.000Z', cases[0]!), [before])).evolucion, /actual: no evaluada/);
+});
+
+test('clinical: the first session delta is evaluated independently of the preceding session', () => {
+  const first = evaluation('p', '2026-01-01T10:00:00.000Z', result({ resolved: ['F3.1'], marks: [[1, 'F3.1']] }));
+  const prior = evaluation('p', '2026-03-01T10:00:00.000Z', result({ resolved: ['6.3'] }));
+  const current = evaluation('p', '2026-06-01T10:00:00.000Z', result({ resolved: ['F3.1'] }));
+  const f = buildFindings(current, [prior, first]);
+  const memory = f.evolution.changes.find((row) => row.variable === 1)!;
+  assert.equal(memory.delta, null);
+  assert.equal(memory.fromFirst, -1);
+  assert.match(templateSections(f).evolucion, /Respecto a la primera valoración del periodo, en variables comparables: Memoria 1 menos de marcas/);
 });
 
 test('clinical: the model may only word the findings', () => {
@@ -238,13 +280,14 @@ test('clinical: draft over HTTP, checked model sections, clinician edits, then a
       patientInput.parse({ code: 'CR-1', alias: 'Caso ficticio', ageRange: '60–79', context: '', observations: '', difficulties: [], adaptations: [] }),
       'test',
     );
-    const before = evaluation(patient.id, '2026-01-10T10:00:00.000Z', result({ marks: [[1, 'F3.1']] }));
-    const current = evaluation(patient.id, '2026-06-01T10:00:00.000Z', result({ marks: [[1, 'F3.1'], [1, '6.3']] }));
+    const resolved = ['F3.1', '6.3'];
+    const before = evaluation(patient.id, '2026-01-10T10:00:00.000Z', result({ resolved, marks: [[1, 'F3.1']] }));
+    const current = evaluation(patient.id, '2026-06-01T10:00:00.000Z', result({ resolved, marks: [[1, 'F3.1'], [1, '6.3']] }));
     store.insertEvaluation(before, 'test');
     store.insertEvaluation(current, 'test');
     const path = `/evaluations/${current.id}/clinical-report`;
 
-    // The model writes three sections well and invents a figure in the fourth: that one falls back to the template.
+    // A legacy narrator can return an evolution section, but it never replaces the rules.
     answer = {
       provider: 'ollama',
       model: 'qwen3.5:9b',
@@ -252,7 +295,7 @@ test('clinical: draft over HTTP, checked model sections, clinician edits, then a
         sintesis: 'Valoración completa con 2 marcas en Memoria (−2).',
         dominios: 'Memoria: 2 marcas observadas.',
         interaccion: 'La conversación se hizo por voz con el asistente.',
-        evolucion: 'Respecto a la anterior aumentan 9 marcas.',
+        evolucion: 'Respecto a la anterior mejora la Memoria, con 2 marcas.',
       },
     };
     const generated = await request(path, 'POST', {});
@@ -260,7 +303,7 @@ test('clinical: draft over HTTP, checked model sections, clinician edits, then a
     let report = generated.data.clinicalReport as ClinicalReport;
     assert.equal(report.status, 'draft');
     assert.equal(report.writer.kind, 'hybrid');
-    assert.deepEqual(report.writer.rejected, ['evolucion']);
+    assert.deepEqual(report.writer.rejected, []);
     assert.equal(report.sections.find((s) => s.id === 'sintesis')!.origin, 'model');
     const evolution = report.sections.find((s) => s.id === 'evolucion')!;
     assert.equal(evolution.origin, 'template');
@@ -268,6 +311,7 @@ test('clinical: draft over HTTP, checked model sections, clinician edits, then a
     assert.equal(report.sections.find((s) => s.id === 'recomendaciones')!.origin, 'template', 'recommendations never come from the model');
     assert.equal(report.findings.evolution.previous.length, 1);
     assert.equal(calls.length, 1);
+    assert.ok(!('evolucion' in calls[0]!), 'history must not be sent to the narrator');
 
     const stale = await request(path, 'PUT', { expectedRevision: report.revision - 1, sections: [{ id: 'sintesis', text: 'x' }] });
     assert.equal(stale.status, 409);

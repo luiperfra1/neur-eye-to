@@ -123,7 +123,7 @@ const BASE: Voice = { rate: 4.5, pause: 0.15, latency: 1000, f0: 2.5, level: 6, 
 test('speech findings: a first session gives the values as the person\'s baseline, with no signal and no change', () => {
   const f = buildFindings(evaluation('2026-06-01T10:00:00.000Z', result(), record(BASE)), []);
   const s = f.speech!;
-  assert.equal(f.rulesVersion, 'clinical-findings-2');
+  assert.equal(f.rulesVersion, 'clinical-findings-3');
   assert.equal(s.status, 'available');
   assert.equal(s.history.length, 0);
   assert.equal(value(f, 'speech_rate').value, 4.5);
@@ -166,10 +166,8 @@ test('speech findings: changes are given with figures and only those beyond the 
   assert.match(text, /En el contenido de las respuestas: .*\(variable 16\), 1 marca/);
   const rec = f.recommendations.find((r) => r.startsWith('Habla (ritmo y prosodia)'));
   assert.ok(rec && /valorar el estado de ánimo \(variable 16 · referencia: /.test(rec));
-  // The model sees the same figures already formatted, and the direction of each change.
-  const facts = factsForModel(f) as { habla: { perfiles: Array<{ indicadores: Array<{ valor: string; tendencia?: string }> }> } };
-  assert.equal(facts.habla.perfiles[0]!.indicadores[0]!.valor, '3,6 síl/s');
-  assert.equal(facts.habla.perfiles[0]!.indicadores[0]!.tendencia, 'en la dirección descrita');
+  const facts = factsForModel(f);
+  assert.ok(!('habla' in facts), 'speech trends are written by rules, not passed to the model');
 });
 
 test('speech findings: noise, a short sample or a simulated conversation leave the measures out and say why', () => {

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { z } from 'zod';
-import type { ClinicalFindings, Coverage, SessionSnapshot, VariableChange, VariableFinding } from '../../shared/clinical';
+import type { ClinicalFindings, SessionSnapshot, VariableChange, VariableFinding } from '../../shared/clinical';
 import type { Evaluation } from '../../shared/domain';
 import { terminal } from '../../shared/domain';
 import type { ProtocolResult } from '../../shared/protocol';
@@ -52,11 +52,6 @@ function markingNodes(loaded: LoadedDefinition | null): Map<number, Set<string>>
   return by;
 }
 const RESOLVED = new Set(['completed', 'answered']);
-function coverage(result: ProtocolResult, nodes: Set<string> | undefined): Coverage | null {
-  if (!nodes) return null;
-  const resolved = new Set(result.tasks.filter((t) => RESOLVED.has(t.status)).map((t) => t.nodeId));
-  return { evaluated: [...nodes].filter((id) => resolved.has(id)).length, total: nodes.size };
-}
 function definitionOf(result: ProtocolResult): LoadedDefinition | null {
   try {
     return loadDefinitionFor({ protocolId: result.protocol.id, definitionVersion: result.protocol.definitionVersion });
@@ -67,17 +62,25 @@ function definitionOf(result: ProtocolResult): LoadedDefinition | null {
 
 function snapshot(e: Evaluation, result: ProtocolResult): SessionSnapshot {
   const loaded = definitionOf(result);
-  const marking = markingNodes(loaded);
+  // Do not infer the original scoring tasks from a different installed definition.
+  const marking = markingNodes(loaded?.hash === result.protocol.definitionHash ? loaded : null);
+  const resolved = new Map(result.tasks.filter((t) => RESOLVED.has(t.status)).map((task) => [task.nodeId, task] as const));
   const ids = [...variableNames(result.variables).keys()];
   const variables: SessionSnapshot['variables'] = {};
   for (const id of ids) {
     const mine = result.evidence.filter((ev) => ev.variable === id);
     const observed = mine.filter((ev) => ev.status === 'observed');
+    const nodes = marking ? (marking.get(id) ?? new Set<string>()) : null;
+    const evaluatedTasks = nodes && [...nodes].flatMap((nodeId) => {
+      const task = resolved.get(nodeId);
+      return task ? [{ nodeId, title: task.title }] : [];
+    });
     variables[id] = {
       observed: observed.length,
       sum: observed.reduce((s, ev) => s + ev.weight, 0),
       unknown: mine.filter((ev) => ev.status === 'unknown').length,
-      coverage: marking ? coverage(result, marking.get(id) ?? new Set()) : null,
+      coverage: nodes && evaluatedTasks ? { evaluated: evaluatedTasks.length, total: nodes.size } : null,
+      ...(evaluatedTasks ? { evaluatedTasks } : {}),
     };
   }
   const motor = result.tasks.filter((t) => t.type === 'motor');
@@ -104,6 +107,52 @@ function snapshot(e: Evaluation, result: ProtocolResult): SessionSnapshot {
       total: motor.length,
     },
   };
+}
+
+type ResultPair = { e: Evaluation; result: ProtocolResult };
+
+function sameTaskSet(a: SessionSnapshot['variables'][number], b: SessionSnapshot['variables'][number]): boolean {
+  const x = a.evaluatedTasks;
+  const y = b.evaluatedTasks;
+  return !!x && !!y && x.length === y.length && x.every((task) => y.some((other) => other.nodeId === task.nodeId));
+}
+
+/** The selected visits need the same administration; their clinical responses may differ. */
+function administration(result: ProtocolResult, nodeId: string): string | null {
+  const tasks = result.tasks.filter((task) => task.nodeId === nodeId && RESOLVED.has(task.status));
+  if (tasks.length !== 1) return null;
+  const task = tasks[0]!;
+  if (task.resolution === 'manual_simulation') return null;
+  const selected = task.visitDetails?.find((visit) => visit.visitId === (task.selection?.selectedVisitId ?? task.visitId));
+  const variants = new Set(selected?.variants ?? []);
+  if (selected?.variant) variants.add(selected.variant);
+  if (variants.size > 1 || (!variants.size && (result.communicationSupport.enabled || result.communicationSupport.changes.length))) return null;
+  return JSON.stringify([task.resolution, [...variants][0] ?? 'standard']);
+}
+
+function comparable(prior: ResultPair, current: ResultPair, before: SessionSnapshot['variables'][number], now: SessionSnapshot['variables'][number], variable: number): boolean {
+  const a = prior.result;
+  const b = current.result;
+  if (a.reconstructed || b.reconstructed || a.protocol.id !== b.protocol.id ||
+      a.protocol.definitionVersion !== b.protocol.definitionVersion ||
+      a.protocol.definitionHash !== b.protocol.definitionHash ||
+      a.protocol.interactionProfileVersion !== b.protocol.interactionProfileVersion ||
+      !a.protocol.interactionProfileVersion || a.protocol.interactionProfileVersion === 'unknown' ||
+      prior.e.conversationMode !== current.e.conversationMode ||
+      prior.e.protocolExecution?.visionMode !== current.e.protocolExecution?.visionMode ||
+      before.coverage?.total !== now.coverage?.total || !before.evaluatedTasks?.length || !sameTaskSet(before, now)) return false;
+  const ids = new Set(before.evaluatedTasks.map((task) => task.nodeId));
+  // The totals include every observation; a mark from an unselected visit must not enter a delta.
+  const uncertain = (r: ProtocolResult) => {
+    const visitByTask = new Map(r.tasks.map((task) => [task.nodeId, task.selection?.selectedVisitId ?? task.visitId]));
+    return r.evidence.some((x) => x.variable === variable &&
+      (x.status === 'unknown' || x.status === 'simulated' || (x.status === 'observed' && (!ids.has(x.nodeId) || visitByTask.get(x.nodeId) !== x.visitId))));
+  };
+  if (uncertain(a) || uncertain(b)) return false;
+  return [...ids].every((id) => {
+    const mode = administration(a, id);
+    return mode !== null && mode === administration(b, id);
+  });
 }
 
 export const monthsBetween = (from: string, to: string) => {
@@ -219,19 +268,22 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
   const changes: VariableChange[] = [];
   const last = previous.at(-1);
   const first = previous.length > 1 ? previous[0]! : null;
-  if (last)
+  const currentPair = { e: current, result };
+  const lastPair = earlier.at(-1);
+  if (last && lastPair)
     for (const [id, info] of names) {
       const before = last.variables[id];
       const now = snap.variables[id]!;
-      if (!before || (!before.sum && !now.sum)) continue;
+      const initial = first?.variables[id];
+      if (!before || (!before.sum && !now.sum && !initial?.sum && !before.unknown && !now.unknown)) continue;
       changes.push({
         variable: id,
         name: info.name,
         from: before.sum,
         to: now.sum,
-        delta: now.sum - before.sum,
-        fromFirst: first?.variables[id] ? now.sum - first.variables[id]!.sum : null,
-        coverageChanged: !!before.coverage && !!now.coverage && before.coverage.evaluated !== now.coverage.evaluated,
+        delta: comparable(lastPair, currentPair, before, now, id) ? now.sum - before.sum : null,
+        fromFirst: initial && comparable(earlier[0]!, currentPair, initial, now, id) ? now.sum - initial.sum : null,
+        coverageChanged: !!before.evaluatedTasks && !!now.evaluatedTasks && !sameTaskSet(before, now),
       });
     }
   const maxPain = (p: number[]) => (p.length ? Math.max(...p) : null);
@@ -277,17 +329,17 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
   }
   if (versions.length > 1)
     limitations.push(
-      `Las valoraciones comparadas usan distintas versiones del protocolo (${versions.map((v) => `v${v}`).join(', ')}): las tareas y marcas posibles difieren entre versiones.`,
+      `Las valoraciones mostradas usan distintas versiones del protocolo (${versions.map((v) => `v${v}`).join(', ')}): las tareas y marcas posibles difieren entre versiones.`,
     );
   const partialBefore = previous.filter((p) => p.outcome !== 'completed').length;
   if (partialBefore)
-    limitations.push(`${partialBefore} de las ${previous.length} valoraciones anteriores no se completaron; se comparan igualmente, indicando su cobertura.`);
-  if (changes.some((c) => c.coverageChanged))
-    limitations.push('En algunas variables cambió el número de tareas evaluadas entre valoraciones: parte de la diferencia puede deberse a la cobertura.');
+    limitations.push(`${partialBefore} de las ${previous.length} valoraciones anteriores no se completaron; se muestran con su cobertura.`);
+  if (changes.some((c) => c.delta === null))
+    limitations.push('Solo se muestran diferencias cuando son comparables las tareas evaluadas y sus criterios; la ausencia de marcas no indica mejoría.');
   limitations.push(...speechExtra.limitations);
 
   return {
-    rulesVersion: 'clinical-findings-2',
+    rulesVersion: 'clinical-findings-3',
     mappingVersion: map.version,
     current: currentFull,
     domains,

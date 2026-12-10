@@ -43,7 +43,14 @@ export type SessionSnapshot = {
   outcome: ProtocolResult['outcome'];
   reconstructed: boolean;
   tasks: { reached: number; total: number };
-  variables: Record<number, { observed: number; sum: number; unknown: number; coverage: Coverage | null }>;
+  variables: Record<number, {
+    observed: number;
+    sum: number;
+    unknown: number;
+    coverage: Coverage | null;
+    /** Exact resolved marking tasks; absent in reports created before this comparison rule. */
+    evaluatedTasks?: Array<{ nodeId: string; title: string }>;
+  }>;
   /** Valid pain values on the 0–5 scale, in order. */
   pain: number[];
   repetitions: { requested: number; automatic: number };
@@ -56,9 +63,10 @@ export type VariableChange = {
   /** Positive: more marks than before (−sum is what the report shows). */
   from: number;
   to: number;
-  delta: number;
+  /** Null when the evaluated tasks, criteria, or evidence do not establish comparability. */
+  delta: number | null;
   fromFirst: number | null;
-  /** The steps evaluated differ between both sessions: the change may come from coverage, not from the person. */
+  /** True when the confirmed evaluated task sets differ, even with equal counts. */
   coverageChanged: boolean;
 };
 
@@ -141,7 +149,7 @@ export const SPEECH_TREND: Record<SpeechTrend, string> = {
 };
 
 export type ClinicalFindings = {
-  rulesVersion: 'clinical-findings-1' | 'clinical-findings-2';
+  rulesVersion: 'clinical-findings-1' | 'clinical-findings-2' | 'clinical-findings-3';
   mappingVersion: string;
   current: SessionSnapshot & {
     durationSeconds: number;
@@ -189,7 +197,7 @@ export const SECTION_TITLES: Record<SectionId, string> = {
 };
 /** Sections the model may word; the rest are always written by the rules (the speech section among them: its
  * wording is where an over-interpretation would do the most harm). */
-export const MODEL_SECTIONS: SectionId[] = ['sintesis', 'dominios', 'interaccion', 'evolucion'];
+export const MODEL_SECTIONS: SectionId[] = ['sintesis', 'dominios', 'interaccion'];
 
 export type ReportSection = { id: SectionId; title: string; text: string; origin: 'model' | 'template' | 'clinician' };
 
@@ -224,4 +232,9 @@ export const reportEditSchema = z
   })
   .strict();
 export const reportSignSchema = z.object({ expectedRevision: z.number().int().min(0) }).strict();
-export const reportGenerateSchema = z.object({ replaceEdited: z.boolean().default(false) }).strict();
+export const reportGenerateSchema = z
+  .object({
+    replaceEdited: z.boolean().default(false),
+    expectedRevision: z.number().int().positive().nullable().optional(),
+  })
+  .strict();

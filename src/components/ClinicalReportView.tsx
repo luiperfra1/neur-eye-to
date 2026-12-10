@@ -151,7 +151,7 @@ function Data({ report }: { report: ClinicalReport }) {
         <div className="table-scroll">
           <table className="clinical-table evolution-table">
             <caption>
-              Evolución en los últimos {f.evolution.windowMonths} meses (suma de marcas; entre paréntesis, tareas evaluadas que podían marcar la variable)
+              Valoraciones de los últimos {f.evolution.windowMonths} meses (marcas registradas y cobertura por sesión; los totales no implican por sí solos un cambio)
             </caption>
             <thead>
               <tr>
@@ -177,8 +177,13 @@ function Data({ report }: { report: ClinicalReport }) {
                     const v = s.variables[id];
                     return (
                       <td key={s.evaluationId}>
-                        {v ? marks(v.sum) : '—'}
-                        {v?.coverage ? <small> ({v.coverage.evaluated}/{v.coverage.total})</small> : null}
+                        {v?.evaluatedTasks && v.coverage?.total && !v.coverage.evaluated && v.sum === 0 ? 'No evaluada' : v ? marks(v.sum) : '—'}
+                        {v?.evaluatedTasks?.length && v.coverage ? (
+                          <details>
+                            <summary>{v.coverage.evaluated}/{v.coverage.total} tareas</summary>
+                            <ul>{v.evaluatedTasks.map((task) => <li key={task.nodeId}>{task.title}</li>)}</ul>
+                          </details>
+                        ) : v?.coverage ? <small> ({v.coverage.evaluated}/{v.coverage.total})</small> : null}
                       </td>
                     );
                   })}
@@ -231,12 +236,14 @@ export function ClinicalReportView({ evaluation, changed }: { evaluation: Evalua
       setConfirm(null);
       requestAnimationFrame(() => heading.current?.focus());
     } catch (e) {
+      if (kind === 'generate') setConfirm(null);
       setError((e as Error).message);
     } finally {
       setBusy(null);
     }
   }
-  const generate = (replaceEdited: boolean) => run('generate', () => api<Evaluation>(path, 'POST', { replaceEdited }));
+  const generate = (replaceEdited: boolean) =>
+    run('generate', () => api<Evaluation>(path, 'POST', { replaceEdited, expectedRevision: report?.revision ?? null }));
   const save = () =>
     run('save', () =>
       api<Evaluation>(path, 'PUT', {

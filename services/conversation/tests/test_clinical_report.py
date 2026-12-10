@@ -1,4 +1,4 @@
-"""Clinical report narrative: local by default, bounded, and parsed into the four sections only."""
+"""Clinical report narrative: local by default, bounded, and parsed into the allowed sections only."""
 
 import json
 from dataclasses import replace
@@ -83,8 +83,8 @@ async def test_the_request_is_authenticated_strict_and_bounded():
     assert (await post(app, {"requestId": "r5", "facts": big})).status_code == 413
 
 
-def test_parse_keeps_only_the_four_text_sections():
-    fenced = "```json\n" + json.dumps({"sintesis": " Uno. ", "dominios": 3, "otra": "x"}) + "\n```"
+def test_parse_keeps_only_model_authored_text_sections():
+    fenced = "```json\n" + json.dumps({"sintesis": " Uno. ", "dominios": 3, "evolucion": "No se usa.", "otra": "x"}) + "\n```"
     assert parse_sections(fenced) == {"sintesis": "Uno."}
     assert parse_sections("[]") is None and parse_sections("") is None
     assert build_messages(FACTS)[0]["role"] == "system"

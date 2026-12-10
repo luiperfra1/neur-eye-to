@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any, Awaitable, Callable
 
-SECTIONS = ("sintesis", "dominios", "interaccion", "evolucion")
+SECTIONS = ("sintesis", "dominios", "interaccion")
 MAX_SECTION_CHARS = 4000
 
 SYSTEM = """Redactas el borrador de un informe clínico de terapia ocupacional. La valoración es una actividad de
@@ -27,21 +27,15 @@ Reglas:
 4. Una variable sin marcas en tareas no evaluadas no es un resultado normal: dilo si la cobertura es incompleta.
 5. Si la valoración fue parcial, interrumpida o cancelada, indícalo. Si alguna observación procede de
    simulación manual o solo de lo que declaró la persona, indícalo.
-6. Al comparar con valoraciones anteriores, nombra la versión del protocolo cuando cambie entre ellas y señala
-   las valoraciones parciales. Expresa los cambios con las cifras dadas, aunque sean pequeños.
+6. Redacta solo la valoración actual. No compares con valoraciones anteriores ni infieras evolución: el sistema
+   presenta el historial y los indicadores de habla por separado, con reglas.
 7. Escribe en tercera persona («la persona evaluada»), sin nombres, en español de España, con registro clínico
    y frases claras. No incluyas recomendaciones: el sistema las añade aparte.
-8. Los hechos de «habla» describen cómo habló la persona, no lo que dijo, y el sistema los redacta en su propio
-   apartado. En la síntesis puedes mencionarlos en una sola frase, con sus cifras y diciendo hacia dónde
-   cambiaron, pero nunca digas que indican, sugieren o son compatibles con una depresión, una disartria o una
-   afasia: solo que van en la dirección que la literatura asocia a ellas, si así figura en los hechos.
-
 Devuelve solo un objeto JSON con estas claves de texto:
 - "sintesis": 3 a 5 frases con lo más relevante de esta valoración.
 - "dominios": un párrafo por cada dominio con marcas o con observaciones sin determinar, en el orden dado,
   separados por una línea en blanco. Si no hay ninguno, una frase que lo diga.
 - "interaccion": un párrafo sobre cómo transcurrió la interacción con el asistente y la visión.
-- "evolucion": un párrafo sobre los cambios respecto a valoraciones anteriores; si no hay, una frase que lo diga.
 """
 
 JSON_SCHEMA: dict[str, Any] = {
@@ -62,7 +56,7 @@ def build_messages(facts: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def parse_sections(raw: str) -> dict[str, str] | None:
-    """The four sections as plain text, or None when the answer is not the object asked for."""
+    """The model-authored sections as plain text, or None for an unparseable answer."""
     text = _FENCE.sub("", raw.strip())
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:

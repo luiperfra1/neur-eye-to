@@ -66,7 +66,7 @@ export function templateSections(f: ClinicalFindings): Record<SectionId, string>
     f.domains.some((d) => d.unknown) ? `Quedaron ${plural(f.domains.reduce((n, d) => n + d.unknown, 0), 'observación', 'observaciones')} sin determinar, pendientes del juicio de la terapeuta.` : '',
     c.pain.length ? `Dolor referido en la escala de 0 a 5: ${c.pain.join(' → ')}.` : '',
     prev.length
-      ? `Se compara con ${plural(prev.length, 'valoración anterior', 'valoraciones anteriores')} de los últimos ${f.evolution.windowMonths} meses${f.evolution.versions.length > 1 ? `, con distintas versiones del protocolo (${f.evolution.versions.map((v) => `v${v}`).join(', ')})` : ''}.`
+      ? `El historial contiene ${plural(prev.length, 'valoración anterior', 'valoraciones anteriores')} de los últimos ${f.evolution.windowMonths} meses${f.evolution.versions.length > 1 ? `, con distintas versiones del protocolo (${f.evolution.versions.map((v) => `v${v}`).join(', ')})` : ''}.`
       : `No hay valoraciones anteriores en los últimos ${f.evolution.windowMonths} meses.`,
   ]
     .filter(Boolean)
@@ -113,20 +113,33 @@ export function templateSections(f: ClinicalFindings): Record<SectionId, string>
     const list = prev
       .map((p) => `${ago(p.startedAt, c.startedAt)}, v${p.protocolVersion}, ${outcomeText(p.outcome)} (${p.tasks.reached} de ${p.tasks.total} tareas)`)
       .join('; ');
-    const moved = f.evolution.changes.filter((x) => x.delta);
-    const still = f.evolution.changes.filter((x) => !x.delta);
+    const moved = f.evolution.changes.filter((x) => x.delta !== null && x.delta !== 0);
+    const still = f.evolution.changes.filter((x) => x.delta === 0);
+    const incomparable = f.evolution.changes.filter((x) => x.delta === null);
+    const sinceFirst = f.evolution.changes.filter((x) => x.fromFirst !== null && x.fromFirst !== 0);
+    const last = prev.at(-1)!;
+    const raw = (snapshot: SessionSnapshot, variable: number) => {
+      const row = snapshot.variables[variable];
+      if (!row) return 'sin datos';
+      const total = row.coverage?.total;
+      if (total && row.coverage?.evaluated === 0 && row.sum === 0) return `no evaluada (0 de ${total} tareas)`;
+      return `${marks(row.sum)} (${cov(row.coverage)})`;
+    };
     evolucion = [
-      `Se compara con ${plural(prev.length, 'valoración', 'valoraciones')} de los últimos ${f.evolution.windowMonths} meses: ${list}.`,
+      `Se muestran ${plural(prev.length, 'valoración anterior', 'valoraciones anteriores')} de los últimos ${f.evolution.windowMonths} meses: ${list}.`,
       f.evolution.versions.length > 1 ? `Atención: las valoraciones usan distintas versiones del protocolo (${f.evolution.versions.map((v) => `v${v}`).join(', ')}).` : '',
       moved.length
-        ? `Respecto a la anterior: ${moved.map((x) => `${x.name} de ${marks(x.from)} a ${marks(x.to)} (${change(x.delta)}${x.coverageChanged ? ', con distinta cobertura' : ''})`).join('; ')}.`
-        : 'Respecto a la anterior no cambia ninguna variable con marcas.',
-      still.length ? `Sin cambios: ${still.map((x) => `${x.name} (${marks(x.to)})`).join(', ')}.` : '',
-      prev.length > 1 && moved.some((x) => x.fromFirst !== null)
-        ? `Desde la primera valoración del periodo: ${f.evolution.changes.filter((x) => x.fromFirst).map((x) => `${x.name} ${change(x.fromFirst!)}`).join('; ') || 'sin cambios'}.`
+        ? `Respecto a la anterior, en variables comparables: ${moved.map((x) => `${x.name} de ${marks(x.from)} a ${marks(x.to)} (${change(x.delta!)})`).join('; ')}.`
+        : '',
+      still.length ? `Sin cambios en las marcas comparables: ${still.map((x) => `${x.name} (${marks(x.to)})`).join(', ')}.` : '',
+      incomparable.length
+        ? `No comparable con la anterior: ${incomparable.map((x) => `${x.name} (anterior: ${raw(last, x.variable)}; actual: ${raw(c, x.variable)})`).join('; ')}.`
+        : '',
+      sinceFirst.length
+        ? `Respecto a la primera valoración del periodo, en variables comparables: ${sinceFirst.map((x) => `${x.name} ${change(x.fromFirst!)}`).join('; ')}.`
         : '',
       f.evolution.painChange
-        ? `Dolor máximo referido (0–5): de ${f.evolution.painChange.from ?? 'sin medida'} a ${f.evolution.painChange.to ?? 'sin medida'}.`
+        ? `Dolor máximo referido (0–5): anterior ${f.evolution.painChange.from ?? 'sin medida'}; actual ${f.evolution.painChange.to ?? 'sin medida'}.`
         : '',
     ]
       .filter(Boolean)
@@ -143,13 +156,6 @@ export function templateSections(f: ClinicalFindings): Record<SectionId, string>
     limitaciones: f.limitations.map((l) => `• ${l}`).join('\n'),
   };
 }
-
-const snapshotFacts = (p: SessionSnapshot, now: string) => ({
-  cuando: ago(p.startedAt, now),
-  version_protocolo: p.protocolVersion,
-  resultado: outcomeText(p.outcome),
-  tareas: `${p.tasks.reached} de ${p.tasks.total}`,
-});
 
 /**
  * What the model receives: the findings in plain Spanish, already formatted, without names, codes,
@@ -206,45 +212,8 @@ export function factsForModel(f: ClinicalFindings): Record<string, unknown> {
       },
       pidio_retirarse: c.withdrawn,
     },
-    evolucion: {
-      ventana_meses: f.evolution.windowMonths,
-      valoraciones_anteriores: f.evolution.previous.map((p) => snapshotFacts(p, c.startedAt)),
-      versiones_del_protocolo: f.evolution.versions,
-      cambios_respecto_a_la_anterior: f.evolution.changes.map((x) => ({
-        variable: x.name,
-        antes: marks(x.from),
-        ahora: marks(x.to),
-        cambio: change(x.delta),
-        ...(x.fromFirst !== null ? { desde_la_primera: change(x.fromFirst) } : {}),
-        cobertura_distinta: x.coverageChanged,
-      })),
-      dolor_maximo: f.evolution.painChange ? { antes: f.evolution.painChange.from, ahora: f.evolution.painChange.to } : null,
-    },
-    habla: speechFacts(f.speech),
-    limitaciones: f.limitations,
-  };
-}
-
-/** How the person spoke, for the model: values already formatted, the direction of each change, nothing to compute. */
-function speechFacts(s: SpeechFindings | undefined) {
-  if (!s || s.status !== 'available') return { estado: s ? (s.status === 'insufficient' ? 'muestra insuficiente' : 'sin medidas') : 'sin medidas' };
-  return {
-    estado: 'disponible',
-    que_describe: 'cómo habló la persona, no lo que dijo; no es un diagnóstico',
-    linea_base: s.history.length === 0,
-    perfiles: s.profiles.map((p) => ({
-      apartado: p.title,
-      relacionado_con: p.relatesTo,
-      la_literatura_lo_asocia_a: p.literature,
-      indicadores: p.indicators
-        .filter((i) => i.value !== null)
-        .map((i) => ({
-          nombre: i.label,
-          valor: speechValue(i, i.value!),
-          ...(i.change !== null ? { cambio_respecto_a_la_anterior: signed(i, i.change), tendencia: TREND[i.trend!] } : {}),
-        })),
-      ...(p.compared ? { cambios_en_la_direccion_descrita: `${p.toward} de ${p.compared}` } : {}),
-    })),
+    // Longitudinal findings and speech are rendered only by rules, not by the model.
+    limitaciones: f.limitations.filter((line) => !/^(?:Las valoraciones mostradas|\d+ de las \d+ valoraciones anteriores|Solo se muestran diferencias)/.test(line)),
   };
 }
 

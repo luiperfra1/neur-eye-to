@@ -106,6 +106,30 @@ test('complete supervised workflow and desktop, tablet and mobile interfaces', a
   ).toBeVisible();
   // The report opens on its results; the conversation and the notes have their own tabs.
   await expect(page.getByRole('tab', { name: 'Resultados' })).toHaveAttribute('aria-selected', 'true');
+  const report = page.getByRole('region', { name: 'Informe clínico' });
+  await report.getByRole('button', { name: 'Generar borrador' }).click();
+  await report.getByRole('button', { name: 'Editar borrador' }).click();
+  await report.getByRole('textbox', { name: 'Síntesis', exact: true }).fill('Primer borrador ficticio revisado.');
+  await report.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(report.getByText('Primer borrador ficticio revisado.', { exact: true })).toBeVisible();
+  await report.getByRole('button', { name: 'Regenerar', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Regenerar el borrador' });
+  await expect(dialog).toBeVisible();
+  const evaluationId = new URL(page.url()).hash.split('/').at(-1);
+  expect(evaluationId).toBeTruthy();
+  const evaluationPath = `/api/evaluations/${evaluationId}`;
+  const otherEdit = 'Edición ficticia más reciente que debe conservarse.';
+  const latest = await page.request.get(evaluationPath).then((r) => r.json());
+  const put = await page.request.put(`${evaluationPath}/clinical-report`, {
+    headers: { 'X-Neur-Eye': '1' },
+    data: { expectedRevision: latest.clinicalReport.revision, sections: [{ id: 'sintesis', text: otherEdit }] },
+  });
+  expect(put.ok()).toBe(true);
+  await dialog.getByRole('button', { name: 'Regenerar', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(report.getByRole('alert')).toContainText(/borrador ha cambiado/);
+  await page.reload();
+  await expect(report.getByText(otherEdit, { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: /^Conversación/ }).click();
   await expect(
     page.getByText('No se ha almacenado el contenido de la conversación.', { exact: false }),
