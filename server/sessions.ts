@@ -308,6 +308,7 @@ export class Sessions {
     storeTranscript: boolean,
     actor: string,
     therapist: string,
+    recordAudio = false,
   ) {
     const patient = this.store.patient(patientId);
     if (patient.archived)
@@ -326,6 +327,8 @@ export class Sessions {
     }
     if (storeTranscript && !this.store.settings().storeTranscripts)
       throw new AppError(403, 'Activa primero la conservación en la configuración.');
+    if (recordAudio && this.store.settings().recordAudio === false)
+      throw new AppError(403, 'Activa primero la grabación de audio en la configuración.');
     const id = randomUUID();
     const evaluation: Evaluation = {
       id,
@@ -343,6 +346,8 @@ export class Sessions {
       durationSeconds: 0,
       notes: '',
       storeTranscript,
+      // Only voice sessions have audio to record.
+      recordAudio: recordAudio && this.mode === 'pipecat',
       messages: [],
       promptVersion,
       result: null,

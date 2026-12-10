@@ -21,7 +21,7 @@
 - **Prototipo de investigación** pendiente de validación clínica: debe utilizarse con datos seudonimizados/ficticios y **no emite puntuaciones ni diagnósticos clínicos automáticos**.
 - **Supervisión humana obligatoria:** la terapeuta puede pausar, repetir, silenciar el micrófono, avanzar o registrar manualmente cualquier actividad física en cualquier momento.
 - **Una sola evaluación activa por sala:** evita mezclar señales de audio o visión entre sesiones.
-- **Privacidad del audio:** el micrófono solo se activa al pulsar *«Activar voz»*, el audio se procesa en tiempo real y **nunca se almacenan grabaciones**. Las transcripciones de texto solo se guardan si la terapeuta activa expresamente la conservación.
+- **Privacidad del audio:** el micrófono solo se activa al pulsar *«Activar voz»*, el audio se procesa en tiempo real y solo se graba si la evaluación lo autoriza (casilla «Grabar el audio de esta evaluación», marcada por defecto; indicador rojo «Grabando audio» durante la sesión). La grabación se escucha en la pestaña «Conversación» de la evaluación y se borra con ella. Las transcripciones de texto solo se guardan si la terapeuta activa expresamente la conservación.
 
 ### Arquitectura del sistema
 

@@ -4,6 +4,7 @@ import type { Scale, Settings as SettingsData, Audit } from '../shared/domain';
 import { api, formatDate } from './api';
 import { useCapabilities } from './hooks/useCapabilities';
 import { Button, PageTitle } from './components';
+import { LlmSettings } from './components/LlmSettings';
 
 const MQTT_STATUS_LABELS: Record<'disabled' | 'connecting' | 'connected' | 'error', string> = {
   disabled: 'Desactivado',
@@ -21,6 +22,7 @@ export function Settings({
 }) {
   const [transcripts, setTranscripts] = useState(settings.storeTranscripts);
   const [retention, setRetention] = useState(settings.retentionDays);
+  const [recordAudio, setRecordAudio] = useState(settings.recordAudio !== false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
@@ -42,7 +44,7 @@ export function Settings({
     setSaved(false);
     setError('');
     try {
-      await api('/settings', 'PUT', { storeTranscripts: transcripts, retentionDays: retention });
+      await api('/settings', 'PUT', { storeTranscripts: transcripts, retentionDays: retention, recordAudio });
       await refresh();
       setAudit(await api<Audit[]>('/audit'));
       setSaved(true);
@@ -88,6 +90,27 @@ export function Settings({
                   <span />
                 </label>
               </div>
+              <div className="setting-row">
+                <div>
+                  <h3>Permitir grabar el audio de las sesiones de voz</h3>
+                  <p>
+                    Al iniciar cada evaluación con voz aparece marcada la casilla «Grabar el audio»;
+                    la terapeuta puede desmarcarla. Se graban la persona y el asistente.
+                  </p>
+                </div>
+                <label className="switch">
+                  <input
+                    aria-label="Permitir grabar el audio de las sesiones de voz"
+                    type="checkbox"
+                    checked={recordAudio}
+                    onChange={(e) => {
+                      setRecordAudio(e.target.checked);
+                      setSaved(false);
+                    }}
+                  />
+                  <span />
+                </label>
+              </div>
               <label className="retention-label">
                 Conservación de registros cerrados
                 <select
@@ -113,11 +136,13 @@ export function Settings({
                 afecta a registros existentes.
               </p>
               <div className="info-box">
-                <strong>Sin grabaciones de audio</strong>
+                <strong>{recordAudio ? 'Grabaciones de audio' : 'Sin grabaciones de audio'}</strong>
                 <p>
                   {voiceMode
-                    ? 'No se almacenan grabaciones de audio: el micrófono solo se activa bajo tu control dentro de la sesión y el audio se procesa en tiempo real sin guardarse. La conversación sin conservación se descarta al cerrar la sesión.'
-                    : 'En modo simulado no se solicita acceso al micrófono. La conversación sin conservación es temporal y se descarta al cerrar la sesión.'}
+                    ? recordAudio
+                      ? 'El micrófono solo se activa bajo tu control dentro de la sesión. Si la evaluación lo autoriza, el audio se guarda en el servidor junto a la base de datos y se escucha desde la pestaña «Conversación» de la evaluación; se conserva y se elimina con ella.'
+                      : 'No se graba el audio: el micrófono solo se activa bajo tu control dentro de la sesión y el audio se procesa en tiempo real sin guardarse.'
+                    : 'En modo simulado no se solicita acceso al micrófono ni se graba audio. La conversación sin conservación es temporal y se descarta al cerrar la sesión.'}
                 </p>
               </div>
               {error ? (
@@ -138,6 +163,7 @@ export function Settings({
               </div>
             </form>
           </section>
+          {voiceMode ? <LlmSettings /> : null}
           <section className="panel">
             <div className="panel-heading">
               <div>

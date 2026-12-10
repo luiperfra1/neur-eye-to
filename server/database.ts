@@ -25,6 +25,8 @@ const normalize = (e: Evaluation): Evaluation => ({
 });
 export class Store {
   readonly db: DatabaseSync;
+  /** Called for each evaluation retention deletes, so files stored beside the database (recordings) go too. */
+  onEvaluationDeleted: ((evaluationId: string) => void) | null = null;
   constructor(path: string) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
@@ -44,10 +46,24 @@ export class Store {
         document TEXT NOT NULL,
         PRIMARY KEY (evaluation_id, id),
         UNIQUE (evaluation_id, seq)
+      );
+      CREATE TABLE IF NOT EXISTS recordings (
+        id TEXT PRIMARY KEY,
+        evaluation_id TEXT NOT NULL REFERENCES evaluations(id) ON DELETE CASCADE,
+        part INTEGER NOT NULL,
+        mime TEXT NOT NULL,
+        file TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        last_chunk_at TEXT NOT NULL,
+        chunks INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        duration_ms INTEGER,
+        finished INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (evaluation_id, part)
       );`);
     this.db
       .prepare('INSERT OR IGNORE INTO settings VALUES (1, ?)')
-      .run(JSON.stringify({ storeTranscripts: true, retentionDays: null, transcriptPolicy: 1, retentionPolicy: 1 }));
+      .run(JSON.stringify({ storeTranscripts: true, retentionDays: null, transcriptPolicy: 1, retentionPolicy: 1, recordAudio: true }));
     this.migrateTranscriptDefault();
     this.migrateRetentionDefault();
     this.migrateMessages();
@@ -295,8 +311,10 @@ export class Store {
     );
     if (apply)
       this.transaction(() => {
-        for (const e of evaluations)
+        for (const e of evaluations) {
           this.db.prepare('DELETE FROM evaluations WHERE id=?').run(e.id);
+          this.onEvaluationDeleted?.(e.id);
+        }
         for (const p of patients) this.db.prepare('DELETE FROM patients WHERE id=?').run(p.id);
         const reports = this.evaluations()
           .filter((e) => e.clinicalReport?.status === 'signed')

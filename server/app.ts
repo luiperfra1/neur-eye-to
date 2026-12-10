@@ -13,6 +13,9 @@ import { MediaLeases, mediaPath } from './conversation/media-gateway';
 import { PCM } from './conversation/wire';
 import type { AdapterFactory } from './conversation/adapter';
 import { ClinicalReports, serviceNarrator, type Narrator } from './clinical/reports';
+import { Recordings, RECORDING_LIMITS } from './recordings/recordings';
+import { llmSelection, llmStatus, type LlmStatus } from '../shared/llm';
+import { resolve } from 'node:path';
 
 export type AppOptions = {
   secure?: boolean;
@@ -31,7 +34,11 @@ export type AppOptions = {
   demoSeedEnabled?: boolean;
   /** Test seam: who words the clinical report (default: the voice service, or none in mock mode). */
   narrator?: Narrator;
+  /** Where recordings are stored (server/index.ts: RECORDINGS_DIR, or a «recordings» folder next to the database). */
+  recordingsDir?: string;
 };
+/** Path (below /api) of an uploaded recording piece. */
+const RECORDING_CHUNK = /^\/(?:api\/)?evaluations\/[^/]+\/recordings\/[^/]+\/chunks$/;
 export function createApp(store: Store, options: AppOptions = {}) {
   const app = express();
   const config = options.conversation ?? loadConversationConfig();
@@ -42,6 +49,12 @@ export function createApp(store: Store, options: AppOptions = {}) {
   if (options.mqtt) sessions.attachMqtt(options.mqtt);
   const reports = new ClinicalReports(store, (id) => sessions.get(id), options.narrator ?? serviceNarrator(config));
   const leases = new MediaLeases(config.mediaLeaseTtlMs);
+  const recordings = new Recordings(
+    store,
+    options.recordingsDir ?? resolve(process.env.RECORDINGS_DIR ?? './data/recordings'),
+    (id) => store.evaluation(id),
+  );
+  store.onEvaluationDeleted = (id) => recordings.remove(id);
   const publicOrigin = options.publicOrigin || undefined;
   const bootstrapEnabled =
     options.bootstrapEnabled ?? !(process.env.NODE_ENV === 'production' || publicOrigin);
@@ -83,7 +96,9 @@ export function createApp(store: Store, options: AppOptions = {}) {
   app.use('/api', (req, _res, next) => {
     // No CORS. Non-simple custom header + same-origin check protect cookie-authenticated mutations.
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      if (req.get('X-Neur-Eye') !== '1' || !req.is('application/json'))
+      // Recording pieces are binary: the same custom header, with their own content type.
+      const binary = RECORDING_CHUNK.test(req.path) && req.is('application/octet-stream');
+      if (req.get('X-Neur-Eye') !== '1' || !(binary || req.is('application/json')))
         return next(new AppError(403, 'Solicitud no autorizada.'));
       const origin = req.get('origin');
       if (origin && origin !== (publicOrigin ?? `${req.protocol}://${req.get('host')}`))
@@ -94,7 +109,14 @@ export function createApp(store: Store, options: AppOptions = {}) {
   // A report draft carries several long sections: only its own route accepts a larger body.
   const smallJson = express.json({ limit: '32kb' });
   const reportJson = express.json({ limit: '160kb' });
-  app.use((req, res, next) => (/^\/api\/evaluations\/[^/]+\/clinical-report$/.test(req.path) ? reportJson : smallJson)(req, res, next));
+  const audioPiece = express.raw({ type: 'application/octet-stream', limit: RECORDING_LIMITS.chunkBytes });
+  app.use((req, res, next) =>
+    (RECORDING_CHUNK.test(req.path)
+      ? audioPiece
+      : /^\/api\/evaluations\/[^/]+\/clinical-report$/.test(req.path)
+        ? reportJson
+        : smallJson)(req, res, next),
+  );
   const actor = (res: express.Response) => (res.locals.user as User).id;
   app.get('/api/health', (_req, res) =>
     res.json({ ok: true, application: 'NEUR-EYE TOS', prototype: true }),
@@ -155,6 +177,38 @@ export function createApp(store: Store, options: AppOptions = {}) {
       mqtt: options.mqtt?.status() ?? { enabled: false, status: 'disabled', processingEnabled: false },
     }),
   );
+  /** The voice service's conversation model: Gemini or a local Ollama model, switched from Configuración. */
+  async function llmService(method: 'GET' | 'PUT', body?: unknown): Promise<LlmStatus> {
+    if (config.mode !== 'pipecat') throw new AppError(404, 'El cambio de modelo requiere el servicio de voz (CONVERSATION_MODE=pipecat).');
+    let response: globalThis.Response;
+    try {
+      response = await fetch(`${config.serviceUrl}/internal/llm`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch {
+      throw new AppError(502, 'No se pudo conectar con el servicio de voz.');
+    }
+    if (response.status === 409) throw new AppError(409, 'Ya hay un cambio o una descarga de modelo en curso. Espera a que termine.');
+    if (response.status === 422) throw new AppError(400, 'Nombre de modelo no válido.');
+    if (response.status === 501) throw new AppError(501, 'Este servicio de voz no permite cambiar de modelo.');
+    if (!response.ok) throw new AppError(502, 'El servicio de voz no pudo informar de su modelo.');
+    return llmStatus.parse(await response.json());
+  }
+  app.get('/api/conversation/llm', async (_req, res) => {
+    res.json(await llmService('GET'));
+  });
+  app.put('/api/conversation/llm', async (req, res) => {
+    const selection = llmSelection.parse(req.body);
+    // A session in course keeps the model it started with.
+    if (store.evaluations().some((e) => ['active', 'paused', 'error'].includes(e.status)))
+      throw new AppError(409, 'Hay una evaluación en curso: cambia el modelo cuando termine.');
+    const status = await llmService('PUT', selection);
+    store.audit(actor(res), 'conversation.llm_changed', `${selection.provider}:${selection.ollamaModel}`.slice(0, 120));
+    res.json(status);
+  });
   app.post('/api/conversation/tts-pace', async (req, res) => {
     const { durationDelta } = z
       .object({ durationDelta: z.number().min(-1).max(1.5) })
@@ -202,6 +256,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
         patientId: z.string().uuid(),
         scaleId: z.string().max(80),
         storeTranscript: z.boolean(),
+        recordAudio: z.boolean().default(false),
       })
       .strict()
       .parse(req.body);
@@ -214,10 +269,41 @@ export function createApp(store: Store, options: AppOptions = {}) {
           data.storeTranscript,
           actor(res),
           (res.locals.user as User).name,
+          data.recordAudio,
         ),
       );
   });
   app.get('/api/evaluations/:id', (req, res) => res.json(sessions.get(req.params.id!)));
+  const partParams = z.object({ id: z.string().uuid(), part: z.string().uuid() });
+  app.post('/api/evaluations/:id/recordings/:part/chunks', (req, res) => {
+    const { id, part } = partParams.parse(req.params);
+    const { seq, mime } = z
+      .object({ seq: z.coerce.number().int().min(0).max(100_000), mime: z.string().max(40) })
+      .strict()
+      .parse(req.query);
+    if (!Buffer.isBuffer(req.body)) throw new AppError(400, 'Fragmento de audio no válido.');
+    recordings.append(id, part, seq, mime, req.body, actor(res));
+    res.json({ ok: true });
+  });
+  app.post('/api/evaluations/:id/recordings/:part/finish', (req, res) => {
+    const { id, part } = partParams.parse(req.params);
+    const { durationMs } = z.object({ durationMs: z.number().min(0).max(24 * 3600 * 1000) }).strict().parse(req.body);
+    recordings.finish(id, part, durationMs);
+    res.json({ ok: true });
+  });
+  app.get('/api/evaluations/:id/recordings', (req, res) => {
+    const id = z.string().uuid().parse(req.params.id);
+    store.evaluation(id);
+    res.json(recordings.list(id));
+  });
+  app.get('/api/evaluations/:id/recordings/:part/audio', (req, res, next) => {
+    const { id, part } = partParams.parse(req.params);
+    const file = recordings.file(id, part);
+    // Range requests let the player seek; the browser keeps it only for this page (no-store).
+    res.sendFile(file.path, { headers: { 'Content-Type': file.mime, 'Content-Disposition': 'inline' }, dotfiles: 'deny' }, (error) => {
+      if (error && !res.headersSent) next(error);
+    });
+  });
   app.get('/api/evaluations/:id/messages', (req, res) => {
     const { before } = z.object({ before: z.string().uuid() }).strict().parse(req.query);
     res.json(sessions.messagesBefore(req.params.id!, before));
@@ -358,11 +444,17 @@ export function createApp(store: Store, options: AppOptions = {}) {
   app.get('/api/settings', (_req, res) => res.json(store.settings()));
   app.put('/api/settings', (req, res) => {
     const settings = z
-      .object({ storeTranscripts: z.boolean(), retentionDays: z.number().int().min(1).max(365).nullable() })
+      .object({
+        storeTranscripts: z.boolean(),
+        retentionDays: z.number().int().min(1).max(365).nullable(),
+        recordAudio: z.boolean().optional(),
+      })
       .strict()
       .parse(req.body);
-    store.setSettings(settings, actor(res));
-    res.json(settings);
+    // Older clients do not send the recording permission: it keeps its current value.
+    const next = { ...settings, recordAudio: settings.recordAudio ?? store.settings().recordAudio !== false };
+    store.setSettings(next, actor(res));
+    res.json(store.settings());
   });
   app.get('/api/audit', (_req, res) => res.json(store.audits()));
   app.post('/api/demo/seed', (_req, res) => {

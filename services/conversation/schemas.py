@@ -148,6 +148,11 @@ class TtsPaceRequest(Strict):
     durationDelta: float = Field(ge=-1.0, le=1.5)
 
 
+class LlmSelection(Strict):
+    provider: Literal["gemini", "ollama"]
+    ollamaModel: str = Field(min_length=1, max_length=180, pattern=r"^[A-Za-z0-9][A-Za-z0-9._\-/]{0,120}(:[A-Za-z0-9._\-]{1,60})?$")
+
+
 class DrainedMessage(Strict):
     version: Literal[1]
     generation: int

@@ -23,6 +23,8 @@ export class PlaybackQueue {
     private rate: number,
     private sink: PlaybackSink,
     private makeDecoder: () => (bytes: Uint8Array) => Float32Array,
+    /** Where the voice goes: the speakers, or a node that also feeds the session recording. */
+    private output: AudioNode = ctx.destination,
   ) {}
 
   begin(utteranceId: string) {
@@ -49,7 +51,7 @@ export class PlaybackQueue {
     buffer.copyToChannel(Float32Array.from(samples), 0);
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
-    source.connect(this.ctx.destination);
+    source.connect(this.output);
     const startAt = Math.max(this.nextPlayTime, this.ctx.currentTime + LEAD_SECONDS);
     this.nextPlayTime = startAt + buffer.duration;
     segment.sources.add(source);

@@ -611,6 +611,8 @@ export function StartEvaluation({
   started: (evaluation: Evaluation) => Promise<void>;
 }) {
   const [storeTranscript, setStoreTranscript] = useState(settings.storeTranscripts);
+  const recordingAllowed = settings.recordAudio !== false;
+  const [recordAudio, setRecordAudio] = useState(recordingAllowed);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const voiceMode = useCapabilities()?.voiceAvailable === true;
@@ -641,6 +643,7 @@ export function StartEvaluation({
         patientId: patient.id,
         scaleId,
         storeTranscript,
+        recordAudio: voiceMode && recordAudio,
       });
       await started(e);
       close();
@@ -712,6 +715,24 @@ export function StartEvaluation({
           ? 'Puedes desmarcarla: entonces solo se conservará el resultado estructurado. Utiliza datos ficticios.'
           : 'La conservación está desactivada en Configuración. La conversación se eliminará al cerrar la sesión.'}
       </p>
+      {voiceMode ? (
+        <>
+          <label className="check-option">
+            <input
+              type="checkbox"
+              checked={recordAudio}
+              disabled={!recordingAllowed}
+              onChange={(e) => setRecordAudio(e.target.checked)}
+            />
+            Grabar el audio de esta evaluación
+          </label>
+          <p className="field-help">
+            {recordingAllowed
+              ? 'Se graban la voz de la persona y la del asistente mientras la voz esté activa, para escucharlas después en la evaluación. Puedes desmarcarla.'
+              : 'La grabación de audio está desactivada en Configuración.'}
+          </p>
+        </>
+      ) : null}
       {error ? (
         <p className="error-box" role="alert">
           {error}

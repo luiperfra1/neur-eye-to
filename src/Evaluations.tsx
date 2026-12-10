@@ -39,6 +39,7 @@ import { useConversationAudio } from './hooks/useConversationAudio';
 import { useCapabilities } from './hooks/useCapabilities';
 import { ProtocolTaskPanel } from './components/ProtocolTaskPanel';
 import { VoiceControls } from './components/VoiceControls';
+import { SessionRecordings } from './components/SessionRecordings';
 import { Avatar, Badge, Button, Empty, EvaluationRows, Modal, PageTitle } from './components';
 
 const stateLabels: Record<AssistantState, string> = {
@@ -302,6 +303,7 @@ export function EvaluationDetail({
         {active === 'conversation' ? (
           <section className="panel padded">
             <h2>Conversación de la sesión</h2>
+            <SessionRecordings evaluation={evaluation} />
             {evaluation.storeTranscript ? (
               <div className="saved-messages">
                 {evaluation.earlierMessages === 'stored' && olderMore !== false ? (
@@ -481,6 +483,7 @@ export function ActiveEvaluation({
     onFatal: ({ pause }) => {
       if (pause) void control('pause');
     },
+    record: evaluation?.recordAudio === true,
   });
   const voiceMode =
     capabilities?.voiceAvailable === true && evaluation?.conversationMode === 'pipecat';
@@ -893,6 +896,8 @@ export function ActiveEvaluation({
               onStart={() => void voice.start()}
               onStop={voice.stop}
               onResumeAudio={voice.resumeAudio}
+              recording={voice.recording}
+              recordingIssue={voice.recordingIssue}
             />
           ) : null}
           <form className="message-form" onSubmit={send}>

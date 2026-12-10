@@ -28,6 +28,7 @@ flowchart LR
 | `settings`      | Documento de configuración                             | Una fila; transcripciones activadas y conservación indefinida inicialmente                                                                                              |
 | `users`         | UUID, usuario, nombre, hash con sal                    | Una cuenta de terapeuta creada solo al inicializar; no registro público                                                                                                 |
 | `auth_sessions` | Hash SHA-256 de token aleatorio, usuario y vencimiento | Token de 32 bytes, caducidad absoluta 12 horas; cookie HttpOnly; borrado al salir                                                                                       |
+| `recordings`    | UUID, evaluación, número de parte, formato y archivo   | Evaluación mediante FK con borrado en cascada; trozos recibidos, bytes, duración y si se cerró. El audio está en `RECORDINGS_DIR`, no en SQLite                         |
 | `audit`         | UUID, fecha, actor, acción e ID de entidad             | No almacena mensajes, nombres, notas ni errores del proveedor                                                                                                           |
 
 Los documentos JSON se mantienen dentro de tablas relacionales con columnas e índices para las invariantes críticas. Esto reduce duplicación en la primera versión y permite evolucionar con escalas distintas. Las fronteras de entrada HTTP usan validación estricta; la base de datos se considera almacenamiento de confianza del servidor. Una base dañada requiere recuperación administrativa, no reparación automática.
@@ -50,7 +51,7 @@ La duración cuenta solo tiempo activo. Se captura al recibir eventos y al contr
 
 ## Transcripciones y memoria
 
-Sin autorización específica, las conversaciones viven solo en el coordinador durante la sesión. Las escrituras SQLite fuerzan `messages: []`; el cierre también vacía el búfer. Con conservación autorizada, mensajes y fechas se guardan en la evaluación. La auditoría nunca contiene palabras del paciente. No se persiste ni se captura audio.
+Sin autorización específica, las conversaciones viven solo en el coordinador durante la sesión. Las escrituras SQLite fuerzan `messages: []`; el cierre también vacía el búfer. Con conservación autorizada, mensajes y fechas se guardan en la evaluación. La auditoría nunca contiene palabras del paciente. El audio solo se guarda si la evaluación autoriza la grabación (ver `docs/privacy-security.md`): el navegador lo graba en estéreo y Node escribe los archivos en `RECORDINGS_DIR`, una carpeta por evaluación que se borra con ella.
 
 ## Decisiones de primera versión
 

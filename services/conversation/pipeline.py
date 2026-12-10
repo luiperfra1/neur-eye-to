@@ -14,6 +14,7 @@ from config import Settings
 from context import SessionContext
 from instance import INSTANCE_ID
 from session_state import MediaState
+from llm_runtime import LlmSwitcher, OllamaAdmin, Preference, same_model
 
 
 class EngineStopError(RuntimeError):
@@ -111,6 +112,9 @@ class RealProviders:
         self._active_model = settings.llm_model
         self._active_api_key = settings.llm_api_key
         self._ollama_client: Any = None
+        # The local model: primary with Ollama, Gemini's fallback, and the report writer. Switchable at run time.
+        self._local_model = settings.ollama_model
+        self._switcher = LlmSwitcher(OllamaAdmin(settings.ollama_base_url), Preference(settings.state_dir), self._activate)
         # What each provider rejected once: never sent to it again in this process.
         self._no_extra_body: set[str] = set()
         self._json_ceiling: dict[str, int] = {}
@@ -125,7 +129,72 @@ class RealProviders:
         # No SDK retries: a retried call would outlive the budget Node gives each turn.
         return AsyncOpenAI(base_url=base_url, api_key=api_key, http_client=self._http_client, max_retries=0)
 
+    def _apply_preference(self) -> None:
+        """The model chosen in Configuración wins over LLM_PROVIDER/LLM_MODEL from the environment."""
+        pref = self._switcher.preference.load()
+        if not pref:
+            return
+        self._local_model = pref["ollamaModel"]
+        if pref["provider"] == "gemini" and self.settings.gemini_api_key:
+            self._active_provider = "gemini"
+            self._active_base_url = self.settings.gemini_base_url
+            self._active_model = self.settings.gemini_model
+            self._active_api_key = self.settings.gemini_api_key
+        else:
+            self._active_provider = "ollama"
+            self._active_base_url = self.settings.ollama_base_url
+            self._active_model = self._local_model
+            self._active_api_key = "ollama"
+        logger.info("LLM preference applied: provider={} local_model={}", self._active_provider, self._local_model)
+
+    async def _activate(self, provider: str, local_model: str) -> None:
+        """Swaps the client once the new model is ready; a failed Gemini check leaves the current one in place."""
+        if provider == "gemini":
+            key = self.settings.gemini_api_key
+            if not key:
+                raise RuntimeError("Falta una GEMINI_API_KEY válida en el .env del servicio de voz")
+            client = self._new_client(self.settings.gemini_base_url, key)
+            listed = await client.models.list(timeout=8.0)
+            ids = {getattr(m, "id", "").removeprefix("models/").lower() for m in getattr(listed, "data", [])}
+            if ids and self.settings.gemini_model.lower() not in ids:
+                raise RuntimeError(f"Gemini no ofrece el modelo {self.settings.gemini_model}")
+            self._local_model = local_model
+            self._ollama_client = None
+            self._active_provider, self._active_base_url = "gemini", self.settings.gemini_base_url
+            self._active_model, self._active_api_key = self.settings.gemini_model, key
+            self._client = client
+            self._gemini_paused_until = 0.0
+        else:
+            self._local_model = local_model
+            self._active_provider, self._active_base_url = "ollama", self.settings.ollama_base_url
+            self._active_model, self._active_api_key = local_model, "ollama"
+            self._client = self._new_client(self.settings.ollama_base_url, "ollama")
+            self._ollama_client = None
+            await self._warm_ollama()
+        logger.info("LLM provider ready: provider={} model={}", self._active_provider, self._active_model)
+
+    async def llm_status(self) -> dict[str, Any]:
+        try:
+            installed: list[str] | None = await self._switcher.admin.installed()
+        except Exception:
+            installed = None
+        return {
+            "active": {"provider": self._active_provider, "model": self._active_model},
+            "localModel": self._local_model,
+            "localInstalled": None if installed is None else any(same_model(self._local_model, m) for m in installed),
+            "installed": installed,
+            "ollamaReachable": installed is not None,
+            "gemini": {"available": bool(self.settings.gemini_api_key), "model": self.settings.gemini_model},
+            "geminiPausedSecs": max(0, round(self._gemini_paused_until - time.monotonic())),
+            "preference": self._switcher.preference.load(),
+            "job": self._switcher.job.public(),
+        }
+
+    def select_llm(self, provider: str, local_model: str) -> None:
+        self._switcher.start(provider, local_model)
+
     async def _init_llm_client(self) -> None:
+        self._apply_preference()
         client = self._new_client(self._active_base_url, self._active_api_key)
         if self._active_provider == "gemini":
             try:
@@ -145,19 +214,29 @@ class RealProviders:
                     "Gemini startup check failed ({}{}); falling back to Ollama model={}",
                     type(error).__name__,
                     detail,
-                    self.settings.ollama_model,
+                    self._local_model,
                 )
                 self._active_provider = "ollama"
                 self._active_base_url = self.settings.ollama_base_url
-                self._active_model = self.settings.ollama_model
+                self._active_model = self._local_model
                 self._active_api_key = "ollama"
                 client = self._new_client(self._active_base_url, self._active_api_key)
         self._client = client
         logger.info("LLM provider ready: provider={} model={}", self._active_provider, self._active_model)
+        # A chosen local model that is not installed yet is pulled in the background, without changing anything.
+        self._switcher.start_background_check(self._local_model, on_ready=self._local_ready)
+
+    async def _local_ready(self, model: str) -> None:
+        if self._active_provider == "ollama" and self._active_model == model:
+            await self._warm_ollama()
 
     @property
     def active_llm(self) -> tuple[str, str]:
         return (self._active_provider, self._active_model)
+
+    @property
+    def local_model(self) -> str:
+        return self._local_model
 
     @property
     def tts_duration_delta(self) -> float:
@@ -223,7 +302,7 @@ class RealProviders:
 
     async def _ping_ollama(self, timeout: float) -> None:
         await self._ollama().chat.completions.create(
-            model=self.settings.ollama_model if self._active_provider != "ollama" else self._active_model,
+            model=self._local_model if self._active_provider != "ollama" else self._active_model,
             messages=[{"role": "user", "content": "ok"}],
             max_tokens=1,
             timeout=timeout,
@@ -262,6 +341,7 @@ class RealProviders:
                 self._last_ollama_call = time.monotonic()  # do not retry in a tight loop
 
     async def close(self) -> None:
+        await self._switcher.close()
         task, self._keepalive_task = self._keepalive_task, None
         if task is not None:
             task.cancel()
@@ -293,7 +373,7 @@ class RealProviders:
         deadline = time.monotonic() + budget
         args = (messages, json_mode, json_schema, temperature, deadline, max_tokens)
         if local_only:
-            model = self._active_model if self._active_provider == "ollama" else self.settings.ollama_model
+            model = self._active_model if self._active_provider == "ollama" else self._local_model
             text = await self._complete_with("ollama", self._ollama(), model, *args)
         elif self._active_provider == "gemini" and time.monotonic() >= self._gemini_paused_until:
             try:
@@ -306,16 +386,16 @@ class RealProviders:
                 logger.warning(
                     "Gemini call failed ({}); using Ollama model={} for {}s",
                     type(error).__name__,
-                    self.settings.ollama_model,
+                    self._local_model,
                     pause,
                 )
                 if pause > 0:
                     self._start_keepalive()
                 if deadline - time.monotonic() < _MIN_FALLBACK_SECS:
                     raise
-                text = await self._complete_with("ollama", self._ollama(), self.settings.ollama_model, *args)
+                text = await self._complete_with("ollama", self._ollama(), self._local_model, *args)
         elif self._active_provider == "gemini":
-            text = await self._complete_with("ollama", self._ollama(), self.settings.ollama_model, *args)
+            text = await self._complete_with("ollama", self._ollama(), self._local_model, *args)
         else:
             text = await self._complete_with(self._active_provider, self._client, self._active_model, *args)
         filt = ThinkFilter()

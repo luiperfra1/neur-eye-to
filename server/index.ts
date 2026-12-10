@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { loadEnvFile } from 'node:process';
 import express from 'express';
 import { Store } from './database';
@@ -11,9 +11,12 @@ const envFile = existsSync('.env') ? '.env' : resolve(import.meta.dirname, '../.
 if (existsSync(envFile)) loadEnvFile(envFile);
 const dev = process.argv.includes('--dev');
 const mqttTransport = new MqttTransport(readMqttConfig());
-const store = new Store(resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite'));
+const databasePath = resolve(process.env.DATABASE_PATH ?? './data/neur-eye-to.sqlite');
+const store = new Store(databasePath);
 const { app, sessions, errors, auth, leases } = createApp(store, {
   dev,
+  // Recordings live next to the database unless placed elsewhere: same disk, same backups.
+  recordingsDir: process.env.RECORDINGS_DIR ? resolve(process.env.RECORDINGS_DIR) : join(dirname(databasePath), 'recordings'),
   mqtt: mqttTransport,
   secure: process.env.COOKIE_SECURE === 'true',
   publicOrigin: process.env.PUBLIC_ORIGIN || undefined,

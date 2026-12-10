@@ -3,6 +3,7 @@ import workletUrl from '../audio/pcm-capture.worklet.ts?worker&url';
 import { api, ApiError, publicWebSocketUrl } from '../api';
 import { FRAME_BYTES, INPUT_RATE, OUTPUT_RATE, Pcm16Decoder } from '../audio/pcm';
 import { PlaybackQueue } from '../audio/playback';
+import { recordingFormat, SessionRecorder } from '../audio/recorder';
 
 export const VOICE_STOP_EVENT = 'neur-eye-voice-stop';
 const NOISE_SUPPRESSION_KEY = 'neur-eye-noise-suppression';
@@ -95,6 +96,11 @@ type Run = {
   mute?: GainNode;
   ws?: WebSocket;
   playback?: PlaybackQueue;
+  /** Recording graph: the assistant's voice passes through `speaker`; both voices meet in `merger`. */
+  speaker?: GainNode;
+  merger?: ChannelMergerNode;
+  recordSource?: MediaStreamAudioSourceNode;
+  recorder?: SessionRecorder;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -102,7 +108,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export function useConversationAudio(
   evaluationId: string,
-  options: { onFatal?: (fatal: VoiceFatal) => void } = {},
+  options: { onFatal?: (fatal: VoiceFatal) => void; record?: boolean } = {},
 ) {
   const [status, setStatus] = useState<VoiceStatus>('idle');
   const [issue, setIssue] = useState<VoiceIssue | null>(null);
@@ -113,6 +119,10 @@ export function useConversationAudio(
   const [micMuted, setMicMutedState] = useState(false);
   const [inputLevel, setInputLevel] = useState(0);
   const [inputState, setInputState] = useState<VoiceInputState>('silent');
+  const [recording, setRecording] = useState(false);
+  const [recordingIssue, setRecordingIssue] = useState<string | null>(null);
+  const record = useRef(options.record ?? false);
+  record.current = options.record ?? false;
   const noiseSuppressionRef = useRef(noiseSuppression);
   noiseSuppressionRef.current = noiseSuppression;
   const micMutedRef = useRef(false);
@@ -160,6 +170,11 @@ export function useConversationAudio(
       run.cancelled = true;
       run.ready = false;
       if (current.current === run) current.current = null;
+      // Stopped before the contexts close, so its last piece is complete; the upload finishes on its own.
+      void run.recorder?.stop();
+      run.recordSource?.disconnect();
+      run.merger?.disconnect();
+      run.speaker?.disconnect();
       run.playback?.stop();
       if (run.node) {
         run.node.port.onmessage = null;
@@ -192,6 +207,7 @@ export function useConversationAudio(
         setMicMutedState(false);
         setInputLevel(0);
         setInputState('silent');
+        setRecording(false);
       }
       micMutedRef.current = false;
       meterState.current = { level: 0, lastAt: 0 };
@@ -359,7 +375,12 @@ export function useConversationAudio(
     setStatus('starting');
     try {
       // Contexts are created inside the click handler so the browser accepts them as user-initiated.
-      run.ctxOut = new AudioContext({ sampleRate: OUTPUT_RATE, latencyHint: 'interactive' });
+      // When recording, the output context runs at the device rate: the microphone joins it there, and some
+      // browsers refuse a microphone in a context at another rate. Playback resamples the 24 kHz voice either way.
+      const format = record.current ? recordingFormat() : null;
+      run.ctxOut = format
+        ? new AudioContext({ latencyHint: 'interactive' })
+        : new AudioContext({ sampleRate: OUTPUT_RATE, latencyHint: 'interactive' });
       run.ctxIn = new AudioContext({ latencyHint: 'interactive' });
       void run.ctxOut.resume().catch(() => {});
       void run.ctxIn.resume().catch(() => {});
@@ -472,6 +493,10 @@ export function useConversationAudio(
       }
       if (run.cancelled) return;
       if (out.state === 'suspended') setAudioBlocked(true);
+      if (format) {
+        run.speaker = out.createGain();
+        run.speaker.connect(out.destination);
+      }
       run.playback = new PlaybackQueue(
         out,
         OUTPUT_RATE,
@@ -496,11 +521,37 @@ export function useConversationAudio(
           const decoder = new Pcm16Decoder();
           return (bytes) => decoder.push(bytes);
         },
+        run.speaker,
       );
       await openSocket(run, lease);
       if (run.cancelled) return;
       if (mounted.current) setAudioBlocked(out.state === 'suspended');
       run.node.port.postMessage({ type: 'start' });
+      if (format && run.speaker) {
+        try {
+          // Left: the microphone as captured (silent while muted). Right: the assistant as it was played.
+          run.merger = out.createChannelMerger(2);
+          run.recordSource = out.createMediaStreamSource(stream);
+          run.recordSource.connect(run.merger, 0, 0);
+          run.speaker.connect(run.merger, 0, 1);
+          const sink = out.createMediaStreamDestination();
+          run.merger.connect(sink);
+          run.recorder = new SessionRecorder(evaluationId, sink.stream, format, (message) => {
+            if (mounted.current) {
+              setRecordingIssue(message);
+              setRecording(false);
+            }
+          });
+          run.recorder.start();
+          setRecording(true);
+          setRecordingIssue(null);
+        } catch {
+          // The session goes on without a recording; the clinician is told.
+          setRecordingIssue('Este navegador no ha podido iniciar la grabación del audio. La sesión continúa sin grabarse.');
+        }
+      } else if (record.current) {
+        setRecordingIssue('Este navegador no permite grabar el audio. La sesión continúa sin grabarse.');
+      }
       setStatus('live');
     } catch (error) {
       if (run.cancelled) return;
@@ -565,6 +616,8 @@ export function useConversationAudio(
     toggleMicMute,
     inputLevel,
     inputState,
+    recording,
+    recordingIssue,
     noiseSuppression,
     setNoiseSuppression,
     start,

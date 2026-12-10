@@ -29,7 +29,7 @@ ssh -i ~/.ssh/deepknowledge_rsa lsoriamo@deepknowledge.lsi.us.es
 
 ## 2. En el servidor: actualización completa (copiar y pegar)
 
-> Hazlo cuando no haya una evaluación en curso. Hace copia de seguridad de `.env` y SQLite, actualiza el código, recompila la interfaz y reinicia los servicios en orden.
+> Hazlo cuando no haya una evaluación en curso. Hace copia de seguridad de `.env` y SQLite, actualiza el código, recompila la interfaz y reinicia los servicios en orden. La copia no incluye las grabaciones de audio (`neur-eye-to-state/recordings`), que pueden ocupar mucho: cópialas aparte si las necesitas.
 
 ```bash
 set -e
@@ -125,6 +125,12 @@ OLLAMA_KEEPALIVE_SECS=240
 # Informe clínico: el texto del borrador lo redacta Ollama en local (por defecto). Con «active» usaría
 # Gemini y los hallazgos seudonimizados saldrían del servidor; con «off» solo la plantilla de reglas.
 REPORT_LLM=local
+
+# Grabaciones de audio y modelo elegido en Configuración, junto al resto del estado.
+# La elección de modelo hecha en Configuración prevalece sobre LLM_PROVIDER/LLM_MODEL/OLLAMA_MODEL;
+# para volver al .env, borra $SERVICE_STATE_DIR/llm.json y reinicia neur-eye-to-voice.
+RECORDINGS_DIR=/home/lsoriamo/neur-eye-to-state/recordings
+SERVICE_STATE_DIR=/home/lsoriamo/neur-eye-to-state/voice
 
 # Integración MQTT (Visión + publicación de resultados del Hombre de paja)
 MQTT_ENABLED=true

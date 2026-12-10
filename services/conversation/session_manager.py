@@ -119,6 +119,25 @@ class SessionManager:
         # Never reset: a stuck synthesizer thread cannot be reclaimed, the process must be restarted.
         self.unhealthy = True
 
+    def _llm(self) -> Any:
+        providers = getattr(self.engine, "providers", None)
+        if providers is None or not hasattr(providers, "llm_status"):
+            raise ServiceError(501, "LLM_SWITCH_UNAVAILABLE")
+        return providers
+
+    async def llm_status(self) -> dict[str, Any]:
+        return await self._llm().llm_status()
+
+    async def select_llm(self, provider: str, ollama_model: str) -> dict[str, Any]:
+        providers = self._llm()
+        try:
+            providers.select_llm(provider, ollama_model)
+        except RuntimeError:
+            raise ServiceError(409, "LLM_SWITCH_BUSY")
+        except ValueError:
+            raise ServiceError(422, "LLM_SELECTION_INVALID")
+        return await providers.llm_status()
+
     def set_tts_pace(self, delta: float) -> float:
         setter = getattr(self.engine, "set_tts_duration_delta", None)
         if callable(setter):
@@ -576,7 +595,8 @@ class SessionManager:
         active = getattr(self.engine, "active_llm", None)
         provider, model = active if isinstance(active, tuple) and len(active) == 2 else (self.settings.llm_provider, self.settings.llm_model)
         if local:
-            provider, model = "ollama", model if provider == "ollama" else self.settings.ollama_model
+            local_model = getattr(getattr(self.engine, "providers", None), "local_model", self.settings.ollama_model)
+            provider, model = "ollama", model if provider == "ollama" else local_model
 
         async def _complete(messages: list[dict[str, str]]) -> str:
             return await self.engine.complete(  # type: ignore[call-arg]

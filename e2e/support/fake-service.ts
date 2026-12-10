@@ -109,6 +109,13 @@ export class FakeConversationService {
         return json(401, { code: 'UNAUTHORIZED' });
       const body = raw ? JSON.parse(raw) : {};
       const path = req.url ?? '';
+      if (path === '/internal/llm') {
+        if (req.method === 'PUT') {
+          this.llm.selections.push(body);
+          this.llm.job = { provider: body.provider, model: body.ollamaModel, step: 0 };
+        }
+        return json(200, this.llmStatus());
+      }
       if (path === '/internal/sessions') {
         this.sessions.set(body.evaluationId, {
           generation: body.generation,
@@ -148,6 +155,46 @@ export class FakeConversationService {
         ack: true,
       });
     });
+  }
+
+  /**
+   * Conversation model as /internal/llm reports it. A selected model that is not installed
+   * "downloads" over three status reads (0 → 50 → 100 %) and only then becomes active.
+   */
+  llm = {
+    provider: 'ollama',
+    model: 'qwen3.5:9b',
+    installed: ['qwen3.5:9b'],
+    selections: [] as { provider: string; ollamaModel: string }[],
+    job: null as null | { provider: string; model: string; step: number },
+  };
+  private llmStatus() {
+    const llm = this.llm;
+    let job = { state: 'idle', provider: null as string | null, model: null as string | null, status: '', percent: null as number | null, error: null, warning: null };
+    if (llm.job) {
+      const { provider, model } = llm.job;
+      const missing = !llm.installed.includes(model);
+      if (missing && llm.job.step < 2) {
+        job = { ...job, state: 'pulling', provider, model, status: 'Descargando el modelo', percent: llm.job.step * 50 };
+        llm.job.step++;
+      } else {
+        if (missing) llm.installed.push(model);
+        llm.provider = provider;
+        llm.model = model;
+        llm.job = null;
+      }
+    }
+    return {
+      active: { provider: this.llm.provider, model: this.llm.provider === 'gemini' ? 'gemini-2.5-flash' : this.llm.model },
+      localModel: this.llm.model,
+      localInstalled: true,
+      installed: [...this.llm.installed],
+      ollamaReachable: true,
+      gemini: { available: false, model: 'gemini-2.5-flash' },
+      geminiPausedSecs: 0,
+      preference: null,
+      job,
+    };
   }
 
   /** JSON event with the generation the browser connection was opened for. */

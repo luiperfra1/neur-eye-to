@@ -209,7 +209,7 @@ export async function login(page: Page, stack: Stack) {
 
 const api = (stack: Stack, path: string) => `${stack.origin}${stack.prefix}/api${path}`;
 /** Creates a fictional patient and an evaluation through the API, then opens the session screen. */
-export async function openSession(page: Page, stack: Stack) {
+export async function openSession(page: Page, stack: Stack, options: { recordAudio?: boolean } = {}) {
   const headers = { 'X-Neur-Eye': '1' };
   const open = (await (await page.request.get(api(stack, '/evaluations'))).json()) as {
     id: string;
@@ -237,7 +237,7 @@ export async function openSession(page: Page, stack: Stack) {
   const created = (await patient.json()) as { id: string };
   const evaluation = await page.request.post(api(stack, '/evaluations'), {
     headers,
-    data: { patientId: created.id, scaleId: 'technical-demo', storeTranscript: false },
+    data: { patientId: created.id, scaleId: 'technical-demo', storeTranscript: false, recordAudio: options.recordAudio ?? false },
   });
   expect(evaluation.status(), await evaluation.text()).toBe(201);
   const { id } = (await evaluation.json()) as { id: string };

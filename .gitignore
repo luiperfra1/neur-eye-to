@@ -20,6 +20,8 @@ node_modules/
 
 # Datos de ejecución, copias y archivos auxiliares de SQLite
 /data/
+# Modelo elegido en Configuración (lo guarda el servicio de voz)
+/services/conversation/state/
 /backups/
 *.sqlite
 *.sqlite3

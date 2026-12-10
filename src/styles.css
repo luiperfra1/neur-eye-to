@@ -4640,3 +4640,25 @@ tbody tr:hover {
     break-inside: avoid;
   }
 }
+
+/* Recording of voice sessions */
+.voice-recording { display: inline-flex; align-items: center; gap: 5px; color: #b42318; font-weight: 600; }
+.voice-recording > span { width: 8px; height: 8px; border-radius: 50%; background: #d92d20; animation: recording-pulse 1.6s ease-in-out infinite; }
+@keyframes recording-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .voice-recording > span { animation: none; } }
+.session-recordings { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.session-recordings h3 { margin: 0; font-size: 1rem; }
+.session-recordings > p { margin: 0; font-size: 0.85rem; }
+.recording-part { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.recording-part strong { font-size: 0.9rem; }
+.recording-part small { color: #5b6b78; }
+.recording-part audio { width: 100%; max-width: 640px; }
+
+/* Conversation model (Configuración) */
+.llm-settings form { display: flex; flex-direction: column; gap: 10px; }
+.llm-settings fieldset { display: flex; flex-direction: column; gap: 10px; }
+.llm-active { margin: 0 0 10px; }
+.llm-job { display: flex; flex-direction: column; gap: 4px; }
+.llm-progress { height: 8px; border-radius: 4px; background: #e6edf2; overflow: hidden; }
+.llm-progress > div { height: 100%; background: var(--teal); transition: width 0.4s ease; }
+@media (prefers-reduced-motion: reduce) { .llm-progress > div { transition: none; } }

@@ -94,6 +94,8 @@ export type Evaluation = {
   durationSeconds: number;
   notes: string;
   storeTranscript: boolean;
+  /** Audio recording authorized when the evaluation started (absent: evaluations from before recordings existed). */
+  recordAudio?: boolean;
   messages: Message[];
   /** Messages older than the published window: «stored» can be paged in, «discarded» were never persisted (transcripts not authorized). */
   earlierMessages?: 'stored' | 'discarded' | null;
@@ -132,6 +134,20 @@ export type Settings = {
   retentionDays: number | null;
   transcriptPolicy?: number;
   retentionPolicy?: number;
+  /** Allows recording the audio of voice sessions; absent counts as allowed (the default). */
+  recordAudio?: boolean;
+};
+
+/** One continuous recording of a voice session (each activation of the voice is one part). */
+export type RecordingPart = {
+  id: string;
+  part: number;
+  mime: string;
+  startedAt: string;
+  durationMs: number | null;
+  bytes: number;
+  /** False when the browser never confirmed the end (closed tab, lost connection): playable up to the last piece. */
+  finished: boolean;
 };
 export type User = { id: string; username: string; name: string; role: 'therapist' };
 export type Audit = { id: string; at: string; actor: string; action: string; entityId: string };

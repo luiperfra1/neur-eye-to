@@ -39,6 +39,12 @@ class Settings:
     llm_api_key: str = field(default="ollama", repr=False)
     ollama_base_url: str = "http://127.0.0.1:11434/v1"
     ollama_model: str = "qwen3.5:9b"
+    # Gemini stays available for switching from Configuración whenever a valid key is in the environment.
+    gemini_api_key: str | None = field(default=None, repr=False)
+    gemini_model: str = DEFAULT_GEMINI_MODEL
+    gemini_base_url: str = GEMINI_OPENAI_BASE_URL
+    # Where the service keeps the model chosen in Configuración (it outlives restarts and overrides LLM_PROVIDER).
+    state_dir: str = ""
     llm_max_tokens: int = 280
     # Ollama unloads an idle model after 5 min by default: a light ping keeps it resident (0 disables the ping).
     ollama_keepalive_secs: int = 240
@@ -212,6 +218,14 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         llm_api_key=llm_api_key,
         ollama_base_url=ollama_base_url,
         ollama_model=ollama_model,
+        gemini_api_key=gemini_key,
+        gemini_model=(
+            raw_model
+            if _is_gemini_model(raw_model)
+            else (env.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL)
+        ),
+        gemini_base_url=gemini_base_url,
+        state_dir=_clean_env(env.get("SERVICE_STATE_DIR")) or os.path.join(os.path.dirname(os.path.abspath(__file__)), "state"),
         llm_max_tokens=_int(env, "LLM_MAX_TOKENS", Settings.llm_max_tokens, 16, 2048),
         ollama_keepalive_secs=_keepalive(env),
         gemini_cooldown_secs=_int(env, "GEMINI_COOLDOWN_SECS", Settings.gemini_cooldown_secs, 0, 3600),

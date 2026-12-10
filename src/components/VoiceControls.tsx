@@ -40,6 +40,8 @@ export function VoiceControls({
   onStart,
   onStop,
   onResumeAudio,
+  recording = false,
+  recordingIssue = null,
 }: {
   status: VoiceStatus;
   issue: VoiceIssue | null;
@@ -60,6 +62,9 @@ export function VoiceControls({
   onStart: () => void;
   onStop: () => void;
   onResumeAudio: () => void;
+  /** The audio of this activation is being recorded (consent given when the evaluation started). */
+  recording?: boolean;
+  recordingIssue?: string | null;
 }) {
   const live = status === 'live';
   const starting = status === 'starting';
@@ -84,6 +89,12 @@ export function VoiceControls({
           <strong data-testid="voice-status">{summary}</strong>
           {live ? (
             <small data-testid="voice-playback">
+              {recording ? (
+                <span className="voice-recording" data-testid="voice-recording">
+                  <span aria-hidden="true" />
+                  Grabando audio ·{' '}
+                </span>
+              ) : null}
               {playing
                 ? 'Reproduciendo respuesta'
                 : micMuted
@@ -186,6 +197,12 @@ export function VoiceControls({
           <CircleAlert size={16} />
           El navegador ha suspendido la reproducción de audio. Pulsa «Reactivar audio» para escuchar
           al asistente.
+        </p>
+      ) : null}
+      {recordingIssue ? (
+        <p className="voice-note voice-error" role="alert">
+          <CircleAlert size={16} />
+          <span>{recordingIssue}</span>
         </p>
       ) : null}
       {issue ? (
