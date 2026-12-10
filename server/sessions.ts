@@ -135,6 +135,14 @@ function answerLengthOf(node: { type: string; branches: Array<{ trigger: string;
   );
   return openBranch ? 'open' : 'short';
 }
+/**
+ * Closed questions whose answer comes without searching for it (pain 0–5, yes/no) end the turn after a shorter silence.
+ * Memory, orientation-by-recall and naming questions never do: pausing to find the word is part of what they observe.
+ */
+function quickTurnOf(node: Parameters<typeof answerLengthOf>[0] & Parameters<typeof isMemoryNode>[0]): boolean {
+  if (answerLengthOf(node) !== 'short' || isMemoryNode(node)) return false;
+  return !node.branches.some((b) => b.match?.startsWith('word:'));
+}
 /** The instruction the person actually heard: the adapted variant while communication support is on. */
 function effectiveUtterance(c: { state: { interaction: { communicationSupport: boolean } } }, node: { utterance: string; communicationSupport?: { utterance?: string | null } }) {
   return (c.state.interaction.communicationSupport && node.communicationSupport?.utterance) || node.utterance;
@@ -484,6 +492,7 @@ export class Sessions {
           executionId: controller.state.id,
           nextQuestion: fx.text,
           natural: true,
+          budgetMs: budget,
           ...(fromNode ? { previousQuestion: fromNode.utterance, memoryQuestion: isMemoryNode(fromNode) } : {}),
           ...(lastPatient ? { patientAnswer: lastPatient.slice(0, 600) } : {}),
         })
@@ -822,6 +831,7 @@ export class Sessions {
           promptId: live.focusNodeId(),
           text,
           answerLength: answerLengthOf(live.loaded.node(live.focusNodeId())),
+          quickTurn: quickTurnOf(live.loaded.node(live.focusNodeId())),
         });
         this.accepted(runtime, utteranceId);
       } catch (error) {
@@ -1109,7 +1119,8 @@ export class Sessions {
     };
     if (strict || controller.state.interaction.communicationSupport || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
       return queueMicrotask(() => settle(null));
-    budget = this.clock.after(profile.assistBudgetMs ?? 15_000, () => settle(null));
+    const assistBudget = profile.assistBudgetMs ?? 15_000;
+    budget = this.clock.after(assistBudget, () => settle(null));
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
@@ -1117,6 +1128,7 @@ export class Sessions {
         taskEpoch: ref.taskEpoch,
         instruction,
         text,
+        budgetMs: assistBudget,
         ...this.assistContext(runtime, controller, focusId, text),
       })
       .then((reply) => settle(reply), () => settle(null));
@@ -1187,7 +1199,8 @@ export class Sessions {
     if (perceptual) this.store.audit('system', 'protocol.elliptical.local_reply', runtime.evaluation.id);
     if (strict || skipModel || perceptual || !isVoiceAdapter(adapter) || !hasProtocolVoice(adapter) || !adapter.assistProtocolTurn)
       return queueMicrotask(() => finish(null));
-    budget = this.clock.after(profile.assistBudgetMs ?? 6000, () => finish(null));
+    const assistBudget = profile.assistBudgetMs ?? 6000;
+    budget = this.clock.after(assistBudget, () => finish(null));
     adapter
       .assistProtocolTurn({
         executionId: controller.state.id,
@@ -1196,6 +1209,7 @@ export class Sessions {
         instruction,
         text,
         aside: true,
+        budgetMs: assistBudget,
         ...this.assistContext(runtime, controller, focusId, text),
       })
       .then((reply) => finish(reply), () => finish(null));
@@ -1311,6 +1325,7 @@ export class Sessions {
               promptId: fx.promptId,
               text: link ? `${link} ${fx.text}` : fx.text,
               answerLength: answerLengthOf(runtime.protocol!.loaded.node(fx.promptId)),
+              quickTurn: quickTurnOf(runtime.protocol!.loaded.node(fx.promptId)),
             });
             this.accepted(runtime, fx.utteranceId);
             return true;
@@ -1626,7 +1641,8 @@ export class Sessions {
         : invalidWithAside && first.intent === 'answer'
           ? void apply(first)
           : apply({ intent: 'unclear', technical: true });
-    const budget = this.clock.after(controller.state.interaction.profile.classifyBudgetMs ?? 15_000, () => decide(fail, false));
+    const classifyBudget = controller.state.interaction.profile.classifyBudgetMs ?? 15_000;
+    const budget = this.clock.after(classifyBudget, () => decide(fail, false));
     void adapter
       .classifyProtocolAnswer({
         executionId: controller.state.id,
@@ -1641,6 +1657,7 @@ export class Sessions {
           ...(expected ? { respuestaEsperada: expected } : {}),
         },
         text,
+        budgetMs: classifyBudget,
         ...(!strict ? this.assistContext(runtime, controller, focusId, text) : {}),
       })
       .then((out) =>

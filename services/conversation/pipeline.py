@@ -33,8 +33,7 @@ class Engine(Protocol):
     on_unhealthy: Callable[[], None] | None
 
     @property
-    def active_llm(self) -> tuple[str, str]:
-        return (self._active_provider, self._active_model)
+    def active_llm(self) -> tuple[str, str]: ...
 
     async def prepare(self) -> None: ...
     async def complete(self, messages: list[dict[str, str]]) -> str: ...
@@ -60,6 +59,45 @@ def _llm_extra_body(provider: str, model: str, reasoning_effort: str) -> dict[st
     return None
 
 
+# Structured output, from most to least constrained. A backend that rejects a level is moved down for good (logged).
+JSON_SCHEMA, JSON_OBJECT, JSON_NONE = 2, 1, 0
+_JSON_NAMES = {JSON_SCHEMA: "json_schema", JSON_OBJECT: "json_object", JSON_NONE: "none"}
+# Below this, a fallback call cannot finish inside the caller's budget: the original failure is reported instead.
+_MIN_FALLBACK_SECS = 1.0
+
+
+def _response_format(level: int, schema: dict[str, Any] | None) -> dict[str, Any] | None:
+    if level >= JSON_SCHEMA and schema is not None:
+        return {"type": "json_schema", "json_schema": {"name": "respuesta", "strict": True, "schema": schema}}
+    if level >= JSON_OBJECT:
+        return {"type": "json_object"}
+    return None
+
+
+def _blames(error: Exception, *words: str) -> bool:
+    """Reads the provider's message only to decide which optional parameter to drop; it is never logged."""
+    text = str(getattr(error, "message", "") or error).lower()
+    return any(word in text for word in words)
+
+
+def _gemini_outage(error: Exception) -> bool:
+    """Failures that say nothing about the request itself: another provider can serve the same messages."""
+    from openai import (
+        APIConnectionError,
+        APIStatusError,
+        APITimeoutError,
+        AuthenticationError,
+        PermissionDeniedError,
+        RateLimitError,
+    )
+
+    if isinstance(error, (APITimeoutError, APIConnectionError, RateLimitError, AuthenticationError, PermissionDeniedError)):
+        return True
+    if isinstance(error, asyncio.TimeoutError):
+        return True
+    return isinstance(error, APIStatusError) and error.status_code >= 500
+
+
 class RealProviders:
     """The real models. Tests replace this object with fakes while the pipeline stays Pipecat's."""
 
@@ -72,18 +110,23 @@ class RealProviders:
         self._active_base_url = settings.llm_base_url
         self._active_model = settings.llm_model
         self._active_api_key = settings.llm_api_key
-        self._disable_extra_body = False
-        self._disable_json_mode = False
+        self._ollama_client: Any = None
+        # What each provider rejected once: never sent to it again in this process.
+        self._no_extra_body: set[str] = set()
+        self._json_ceiling: dict[str, int] = {}
+        self._gemini_paused_until = 0.0
+        self._last_ollama_call = 0.0
+        self._keepalive_task: asyncio.Task[None] | None = None
         self._tts_duration_delta = round(float(settings.phonon_duration_delta), 2)
 
-    async def _init_llm_client(self) -> None:
+    def _new_client(self, base_url: str, api_key: str) -> Any:
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(
-            base_url=self._active_base_url,
-            api_key=self._active_api_key,
-            http_client=self._http_client,
-        )
+        # No SDK retries: a retried call would outlive the budget Node gives each turn.
+        return AsyncOpenAI(base_url=base_url, api_key=api_key, http_client=self._http_client, max_retries=0)
+
+    async def _init_llm_client(self) -> None:
+        client = self._new_client(self._active_base_url, self._active_api_key)
         if self._active_provider == "gemini":
             try:
                 # Free metadata call: confirms the Gemini API key AND verifies that the chosen model ID exists.
@@ -108,11 +151,7 @@ class RealProviders:
                 self._active_base_url = self.settings.ollama_base_url
                 self._active_model = self.settings.ollama_model
                 self._active_api_key = "ollama"
-                client = AsyncOpenAI(
-                    base_url=self._active_base_url,
-                    api_key=self._active_api_key,
-                    http_client=self._http_client,
-                )
+                client = self._new_client(self._active_base_url, self._active_api_key)
         self._client = client
         logger.info("LLM provider ready: provider={} model={}", self._active_provider, self._active_model)
 
@@ -171,65 +210,164 @@ class RealProviders:
         await asyncio.to_thread(warm_stt, self.settings)
         await self._warm_ollama()
 
+    def _ollama(self) -> Any:
+        """The local client: the primary one when Ollama is primary, else a fallback created on first use."""
+        if self._active_provider == "ollama":
+            return self._client
+        if self._ollama_client is None:
+            self._ollama_client = self._new_client(self.settings.ollama_base_url, "ollama")
+        return self._ollama_client
+
+    def _ollama_in_use(self) -> bool:
+        return self._active_provider == "ollama" or time.monotonic() < self._gemini_paused_until
+
+    async def _ping_ollama(self, timeout: float) -> None:
+        await self._ollama().chat.completions.create(
+            model=self.settings.ollama_model if self._active_provider != "ollama" else self._active_model,
+            messages=[{"role": "user", "content": "ok"}],
+            max_tokens=1,
+            timeout=timeout,
+        )
+        self._last_ollama_call = time.monotonic()
+
     async def _warm_ollama(self) -> None:
         if self._active_provider != "ollama" or self._client is None:
             return
         started = time.perf_counter()
         try:
-            await self._client.chat.completions.create(
-                model=self._active_model,
-                messages=[{"role": "user", "content": "ok"}],
-                max_tokens=1,
-                timeout=30.0,
-            )
+            await self._ping_ollama(30.0)
             ms = int((time.perf_counter() - started) * 1000)
             logger.info("Ollama model warmed: model={} ms={}", self._active_model, ms)
         except Exception as error:
             logger.warning("Ollama warmup skipped: model={} error={}", self._active_model, type(error).__name__)
+        self._start_keepalive()
+
+    def _start_keepalive(self) -> None:
+        interval = self.settings.ollama_keepalive_secs
+        if interval <= 0 or self._keepalive_task is not None:
+            return
+        self._keepalive_task = asyncio.create_task(self._keepalive(interval), name="ollama-keepalive")
+
+    async def _keepalive(self, interval: int) -> None:
+        """Long motor steps can leave the model idle past Ollama's unload delay; the next question would start cold."""
+        while True:
+            await asyncio.sleep(interval / 4)
+            if not self._ollama_in_use() or time.monotonic() - self._last_ollama_call < interval:
+                continue
+            try:
+                await self._ping_ollama(30.0)
+                logger.debug("Ollama keepalive ping")
+            except Exception as error:
+                logger.warning("Ollama keepalive failed: {}", type(error).__name__)
+                self._last_ollama_call = time.monotonic()  # do not retry in a tight loop
+
+    async def close(self) -> None:
+        task, self._keepalive_task = self._keepalive_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def complete(
         self,
         messages: list[dict[str, str]],
         *,
         json_mode: bool = False,
+        json_schema: dict[str, Any] | None = None,
         temperature: float | None = None,
+        timeout: float | None = None,
     ) -> str:
-        from openai import BadRequestError
+        """One completion inside `timeout` seconds (capped by the turn timeout), across providers if Gemini fails."""
         from think_filter import ThinkFilter
 
-        extra_body = (
-            None
-            if self._disable_extra_body
-            else _llm_extra_body(self._active_provider, self._active_model, self.settings.reasoning_effort)
-        )
-        kwargs: dict[str, Any] = {
-            "model": self._active_model,
-            "messages": messages,
-            "max_tokens": self.settings.llm_max_tokens,
-            "timeout": self.settings.turn_timeout_secs,
-        }
-        if temperature is not None:
-            kwargs["temperature"] = temperature
-        if json_mode and not self._disable_json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
-        if extra_body:
-            kwargs["extra_body"] = extra_body
-        try:
-            response = await self._client.chat.completions.create(**kwargs)
-        except BadRequestError:
-            if not extra_body and "response_format" not in kwargs:
-                raise
-            # Retry without optional parameters if the backend/model rejects them.
-            if extra_body:
-                self._disable_extra_body = True
-                kwargs.pop("extra_body", None)
-            if "response_format" in kwargs:
-                self._disable_json_mode = True
-                kwargs.pop("response_format", None)
-            response = await self._client.chat.completions.create(**kwargs)
-        text = response.choices[0].message.content or ""
+        budget = self.settings.turn_timeout_secs if timeout is None else min(timeout, self.settings.turn_timeout_secs)
+        deadline = time.monotonic() + budget
+        args = (messages, json_mode, json_schema, temperature, deadline)
+        if self._active_provider == "gemini" and time.monotonic() >= self._gemini_paused_until:
+            try:
+                text = await self._complete_with("gemini", self._client, self._active_model, *args)
+            except Exception as error:
+                if not _gemini_outage(error):
+                    raise
+                pause = self.settings.gemini_cooldown_secs
+                self._gemini_paused_until = time.monotonic() + pause
+                logger.warning(
+                    "Gemini call failed ({}); using Ollama model={} for {}s",
+                    type(error).__name__,
+                    self.settings.ollama_model,
+                    pause,
+                )
+                if pause > 0:
+                    self._start_keepalive()
+                if deadline - time.monotonic() < _MIN_FALLBACK_SECS:
+                    raise
+                text = await self._complete_with("ollama", self._ollama(), self.settings.ollama_model, *args)
+        elif self._active_provider == "gemini":
+            text = await self._complete_with("ollama", self._ollama(), self.settings.ollama_model, *args)
+        else:
+            text = await self._complete_with(self._active_provider, self._client, self._active_model, *args)
         filt = ThinkFilter()
         return (filt.feed(text) + filt.flush()).strip()
+
+    async def _complete_with(
+        self,
+        provider: str,
+        client: Any,
+        model: str,
+        messages: list[dict[str, str]],
+        json_mode: bool,
+        json_schema: dict[str, Any] | None,
+        temperature: float | None,
+        deadline: float,
+    ) -> str:
+        """Sends the call; when the backend rejects an optional parameter, drops only that one and remembers it."""
+        from openai import BadRequestError
+
+        extra = None if provider in self._no_extra_body else _llm_extra_body(provider, model, self.settings.reasoning_effort)
+        wanted = JSON_SCHEMA if json_schema is not None else JSON_OBJECT if json_mode else JSON_NONE
+        level = min(wanted, self._json_ceiling.get(provider, JSON_SCHEMA))
+        dropped_extra = False
+        lowered = False
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise asyncio.TimeoutError()
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "max_tokens": self.settings.llm_max_tokens,
+                "timeout": remaining,
+            }
+            if temperature is not None:
+                kwargs["temperature"] = temperature
+            fmt = _response_format(level, json_schema)
+            if fmt is not None:
+                kwargs["response_format"] = fmt
+            if extra:
+                kwargs["extra_body"] = extra
+            if provider == "ollama":
+                self._last_ollama_call = time.monotonic()
+            try:
+                response = await client.chat.completions.create(**kwargs)
+                break
+            except BadRequestError as error:
+                format_blamed = _blames(error, "response_format", "json", "schema")
+                if extra and (level == JSON_NONE or not format_blamed or _blames(error, "reasoning", "thinking")):
+                    extra, dropped_extra = None, True
+                elif level > JSON_NONE:
+                    level, lowered = level - 1, True
+                else:
+                    raise
+        if dropped_extra:
+            self._no_extra_body.add(provider)
+            logger.warning("{} rejected reasoning_effort; model={} now runs with its default reasoning", provider, model)
+        if lowered:
+            self._json_ceiling[provider] = level
+            logger.warning(
+                "{} rejected structured output; model={} now uses response_format={}", provider, model, _JSON_NAMES[level]
+            )
+        if provider == "ollama":
+            self._last_ollama_call = time.monotonic()
+        return response.choices[0].message.content or ""
 
     async def stt(self) -> Any:
         from stt_factory import build_stt
@@ -298,7 +436,8 @@ class PipecatEngine:
 
     @property
     def active_llm(self) -> tuple[str, str]:
-        return (self._active_provider, self._active_model)
+        active = getattr(self.providers, "active_llm", None)
+        return active if isinstance(active, tuple) else (self.settings.llm_provider, self.settings.llm_model)
 
     @property
     def tts_duration_delta(self) -> float:
@@ -313,18 +452,34 @@ class PipecatEngine:
     async def prepare(self) -> None:
         await self.providers.prepare()
 
+    async def close(self) -> None:
+        closer = getattr(self.providers, "close", None)
+        if callable(closer):
+            await closer()
+
     async def complete(
         self,
         messages: list[dict[str, str]],
         *,
         json_mode: bool = False,
+        json_schema: dict[str, Any] | None = None,
         temperature: float | None = None,
+        timeout: float | None = None,
     ) -> str:
-        if json_mode or temperature is not None:
+        options: dict[str, Any] = {}
+        if json_mode:
+            options["json_mode"] = True
+        if json_schema is not None:
+            options["json_schema"] = json_schema
+        if temperature is not None:
+            options["temperature"] = temperature
+        if timeout is not None:
+            options["timeout"] = timeout
+        if options:
             try:
-                return await self.providers.complete(messages, json_mode=json_mode, temperature=temperature)
+                return await self.providers.complete(messages, **options)
             except TypeError:
-                pass
+                pass  # test doubles that only take the messages
         return await self.providers.complete(messages)
 
     async def run_pipeline(self, websocket: Any, state: MediaState, context: SessionContext) -> None:
@@ -360,18 +515,24 @@ class PipecatEngine:
         gate = LogicalTurnGate(state, allow_barge_in=self.settings.allow_barge_in)
         if state.scripted:
             from pipecat.turns.user_start import VADUserTurnStartStrategy
-            from pipecat.turns.user_stop import SpeechTimeoutUserTurnStopStrategy
             from pipecat.turns.user_turn_strategies import UserTurnStrategies
-            from vad_limiter import BoundedVADAnalyzer
+            from vad_limiter import AdaptiveSpeechTimeoutUserTurnStopStrategy, BoundedVADAnalyzer
+
+            s = self.settings
+
+            def short_answer() -> bool:
+                return state.quick_turn
 
             bounded_vad = BoundedVADAnalyzer(
                 vad,
                 get_limit=lambda: (
                     state.max_speech_secs
                     if state.max_speech_secs is not None
-                    else self.settings.vad_max_speech_open_secs
+                    else s.vad_max_speech_open_secs
                 ),
-                cooldown_secs=max(1.5, self.settings.user_turn_grace_secs + 0.5),
+                # Closed questions end the turn after a shorter silence; open ones keep room for pauses.
+                get_stop_secs=lambda: s.vad_stop_secs_short if short_answer() else s.vad_stop_secs,
+                cooldown_secs=max(1.5, s.user_turn_grace_secs + 0.5),
             )
 
             # Disable raw-VAD barge-in by default so ambient room noises (dishes, chairs, coughs, speaker bleed)
@@ -381,8 +542,9 @@ class PipecatEngine:
                 user_turn_strategies=UserTurnStrategies(
                     start=[VADUserTurnStartStrategy(enable_interruptions=self.settings.allow_barge_in)],
                     stop=[
-                        SpeechTimeoutUserTurnStopStrategy(
-                            user_speech_timeout=self.settings.user_turn_grace_secs, wait_for_transcript=True
+                        AdaptiveSpeechTimeoutUserTurnStopStrategy(
+                            get_timeout=lambda: s.user_turn_grace_short_secs if short_answer() else s.user_turn_grace_secs,
+                            wait_for_transcript=True,
                         )
                     ],
                 ),

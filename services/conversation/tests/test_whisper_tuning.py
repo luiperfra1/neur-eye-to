@@ -7,9 +7,10 @@ from tests.fakes import TOKEN
 from whisper_tuning import accept_segment, has_speech_energy, resolve_whisper_model
 
 
-def test_defaults_use_large_v3_project_prompt_and_dysarthria_friendly_vad():
+def test_defaults_use_large_v3_turbo_project_prompt_and_dysarthria_friendly_vad():
     s = load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN})
-    assert s.whisper_model == "large-v3"
+    assert s.whisper_model == "large-v3-turbo"
+    assert load_settings({"CONVERSATION_INTERNAL_TOKEN": TOKEN, "WHISPER_MODEL": "large-v3"}).whisper_model == "large-v3"
     assert s.whisper_initial_prompt == DEFAULT_WHISPER_INITIAL_PROMPT
     assert "terapia ocupacional" in s.whisper_initial_prompt
     # Memory recall targets are intentionally omitted from the default prompt.

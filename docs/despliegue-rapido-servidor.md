@@ -115,6 +115,13 @@ PROTOCOL_ALLOW_BARGE_IN=false
 PROTOCOL_CLASSIFY_BUDGET_MS=15000
 PROTOCOL_ASSIST_BUDGET_MS=15000
 
+# Respuesta más ágil: Whisper turbo, fin de turno corto en preguntas cerradas, LLM sin arranques en frío
+WHISPER_MODEL=large-v3-turbo
+VAD_STOP_SECS_SHORT=0.9
+PROTOCOL_USER_TURN_GRACE_SHORT_MS=500
+GEMINI_COOLDOWN_SECS=60
+OLLAMA_KEEPALIVE_SECS=240
+
 # Integración MQTT (Visión + publicación de resultados del Hombre de paja)
 MQTT_ENABLED=true
 MQTT_PROCESS_EVENTS=true

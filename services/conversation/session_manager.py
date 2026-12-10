@@ -17,12 +17,17 @@ from context import ActiveTurn, DialogTurn, Replay, Session, SessionContext, Tom
 from pipeline import Engine, EngineStopError, NotSupportedError
 from protocol_assist import reply as assist_reply
 from protocol_bridge import transition as bridge_transition
-from protocol_classifier import classify
+from protocol_classifier import classify, proposal_schema
 from schemas import AssistRequest, BridgeRequest, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
 from session_state import MediaState
 
 TOMBSTONE_TTL_SECS = 300.0
 MAX_TOMBSTONES = 64
+
+
+def _seconds(budget_ms: int | None) -> float | None:
+    """Node's wait for a protocol answer, as the model-call timeout (None keeps the service's own turn timeout)."""
+    return None if budget_ms is None else budget_ms / 1000
 
 
 class ServiceError(Exception):
@@ -127,6 +132,12 @@ class SessionManager:
         self._prepared = True
 
     async def shutdown(self) -> None:
+        closer = getattr(self.engine, "close", None)
+        if callable(closer):
+            try:
+                await closer()
+            except Exception as error:
+                logger.warning("engine close failed: {}", type(error).__name__)
         s = self.session
         if s is not None:
             s.stopped = True
@@ -402,6 +413,9 @@ class SessionManager:
                 state.max_speech_secs = self.settings.vad_max_speech_short_secs
             elif body.answerLength == "open":
                 state.max_speech_secs = self.settings.vad_max_speech_open_secs
+            # A supportive phrase carries no answer length: the pending question keeps its own.
+            if body.answerLength is not None:
+                state.quick_turn = bool(body.quickTurn)
         try:
             await self.engine.speak(state, body.utteranceId, body.text)
         except Exception:
@@ -421,9 +435,14 @@ class SessionManager:
             raise ServiceError(409, "NOT_ACTIVE")
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
+        schema = proposal_schema(body.allowedAnswers, natural=body.natural)
+        timeout = _seconds(body.budgetMs)
+
         async def _complete_json(messages: list[dict[str, str]]) -> str:
             try:
-                return await self.engine.complete(messages, json_mode=True, temperature=0.15)  # type: ignore[call-arg]
+                return await self.engine.complete(  # type: ignore[call-arg]
+                    messages, json_mode=True, json_schema=schema, temperature=0.15, timeout=timeout
+                )
             except TypeError:
                 return await self.engine.complete(messages)
 
@@ -475,9 +494,11 @@ class SessionManager:
             raise ServiceError(409, "NOT_ACTIVE")
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
+        timeout = _seconds(body.budgetMs)
+
         async def _complete_warm(messages: list[dict[str, str]]) -> str:
             try:
-                return await self.engine.complete(messages, temperature=0.45)  # type: ignore[call-arg]
+                return await self.engine.complete(messages, temperature=0.45, timeout=timeout)  # type: ignore[call-arg]
             except TypeError:
                 return await self.engine.complete(messages)
 
@@ -503,9 +524,11 @@ class SessionManager:
             raise ServiceError(409, "NOT_ACTIVE")
         if body.generation != s.generation:
             raise ServiceError(409, "STALE_GENERATION")
+        timeout = _seconds(body.budgetMs)
+
         async def _complete_warm(messages: list[dict[str, str]]) -> str:
             try:
-                return await self.engine.complete(messages, temperature=0.45)  # type: ignore[call-arg]
+                return await self.engine.complete(messages, temperature=0.45, timeout=timeout)  # type: ignore[call-arg]
             except TypeError:
                 return await self.engine.complete(messages)
 

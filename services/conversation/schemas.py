@@ -69,6 +69,8 @@ class SpeakUtterance(Strict):
     taskEpoch: int = Field(ge=0, le=1_000_000)
     text: str = Field(min_length=1, max_length=1200)
     answerLength: Literal["short", "open"] | None = None
+    # Closed question answered without searching for it: the turn may end after a shorter silence.
+    quickTurn: bool | None = None
 
 
 class HistoryTurn(Strict):
@@ -96,6 +98,8 @@ class ClassifyAnswer(Strict):
     stepType: Literal["motor", "question", "pain"] | None = None
     memoryQuestion: bool = False
     history: list[HistoryTurn] = Field(default_factory=list, max_length=8)
+    # How long Node waits for this answer: the model call is bounded to it so no orphan inference outlives the turn.
+    budgetMs: int | None = Field(default=None, ge=100, le=60_000)
 
 
 class BridgeRequest(Strict):
@@ -107,6 +111,8 @@ class BridgeRequest(Strict):
     previousQuestion: str | None = Field(default=None, max_length=1200)
     patientAnswer: str | None = Field(default=None, max_length=1000)
     memoryQuestion: bool = False
+    # How long Node waits for this answer: the model call is bounded to it so no orphan inference outlives the turn.
+    budgetMs: int | None = Field(default=None, ge=100, le=60_000)
 
 
 class AssistRequest(Strict):
@@ -127,6 +133,8 @@ class AssistRequest(Strict):
     stepType: Literal["motor", "question", "pain"] | None = None
     memoryQuestion: bool = False
     history: list[HistoryTurn] = Field(default_factory=list, max_length=8)
+    # How long Node waits for this answer: the model call is bounded to it so no orphan inference outlives the turn.
+    budgetMs: int | None = Field(default=None, ge=100, le=60_000)
 
 
 class TtsPaceRequest(Strict):

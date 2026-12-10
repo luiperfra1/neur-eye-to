@@ -52,6 +52,13 @@ ramas no cambia. No hay validación clínica de estos tiempos.
   a 3 intentos por pregunta; después queda «recovery_exhausted» y se avisa a la terapeuta.
 - **Validación de configuración (Python).** `VAD_STOP_SECS` (0,1–5 s) y `PROTOCOL_USER_TURN_GRACE_MS` (0–30000 ms,
   mismo rango que Node) deben ser numéricos y finitos; el servicio no arranca con un mensaje que nombra la variable.
+- **Fin de turno según la pregunta (sin validar con pacientes).** Node marca cada pregunta con `quickTurn` cuando es
+  cerrada y no exige recordar ni nombrar (dolor 0–5, sí/no). En ellas el silencio que cierra el habla baja a
+  `VAD_STOP_SECS_SHORT` (0,9 s) y el margen a `PROTOCOL_USER_TURN_GRACE_SHORT_MS` (500 ms): unos 1,4 s en lugar de
+  2,4 s antes de procesar la respuesta. Las preguntas abiertas, de memoria, de orientación por recuerdo y de nombrar
+  conservan la espera larga, porque la pausa para buscar la palabra forma parte de lo que observan. El cambio de
+  silencio solo se aplica con el VAD en reposo, nunca a mitad de una frase. Para desactivarlo, iguala los valores
+  cortos a los generales.
 - **Saltos del Word con apoyo.** La adaptación omite o reformula preguntas pero no altera los saltos explícitos
   (p. ej. 1.2 → F2.1); las tareas saltadas quedan registradas como `branch_jump`.
 - **Narrador.** Antes de una pregunta tras una respuesta del paciente, un modelo puede aportar una frase

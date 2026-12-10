@@ -74,6 +74,8 @@ export type BridgeArgs = {
   previousQuestion?: string;
   patientAnswer?: string;
   memoryQuestion?: boolean;
+  /** Time Node will wait for this answer; the service bounds its own model call to it. */
+  budgetMs?: number;
 };
 export type AssistArgs = ProtocolRef & {
   instruction: string;
@@ -86,6 +88,8 @@ export type AssistArgs = ProtocolRef & {
   stepType?: 'motor' | 'question' | 'pain';
   memoryQuestion?: boolean;
   history?: HistoryTurn[];
+  /** Time Node will wait for this answer; the service bounds its own model call to it. */
+  budgetMs?: number;
 };
 export type ClassifyArgs = ProtocolRef & {
   transcriptId: string;
@@ -101,11 +105,13 @@ export type ClassifyArgs = ProtocolRef & {
   stepType?: 'motor' | 'question' | 'pain';
   memoryQuestion?: boolean;
   history?: HistoryTurn[];
+  /** Time Node will wait for this answer; the service bounds its own model call to it. */
+  budgetMs?: number;
 };
 /** Private operations of the guided protocol. Node picks every word that is spoken. */
 export interface ProtocolVoice {
   speakProtocolUtterance(
-    args: ProtocolRef & { utteranceId: string; promptId: string; text: string; answerLength?: 'short' | 'open' },
+    args: ProtocolRef & { utteranceId: string; promptId: string; text: string; answerLength?: 'short' | 'open'; quickTurn?: boolean },
   ): Promise<void>;
   /** Narrator: a brief link sentence for the next literal question, or null. */
   bridgeProtocolTransition?(args: BridgeArgs): Promise<string | null>;

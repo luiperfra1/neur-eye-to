@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import platform
 import threading
+import time
 from collections.abc import AsyncGenerator, Callable
 from typing import Any, cast
 
@@ -219,10 +220,23 @@ def _check_device(settings: Settings) -> None:
         raise SttConfigError("WHISPER_DEVICE=mlx is only available on macOS")
 
 
+def _warm_mlx(name: str) -> None:
+    """mlx_whisper loads the model inside the first `transcribe` and keeps it per path: one second of silence,
+    decoded at startup, moves that load (and kernel compilation) off the first answer of the session."""
+    import mlx_whisper
+
+    started = time.perf_counter()
+    mlx_whisper.transcribe(
+        np.zeros(16000, dtype=np.float32), path_or_hf_repo=name, language="es", temperature=0.0, verbose=None
+    )
+    logger.info("MLX Whisper warmed: model={} ms={}", name, int((time.perf_counter() - started) * 1000))
+
+
 def warm_stt(settings: Settings) -> None:
-    """Blocking: call from a thread. MLX loads on demand, so there is nothing to warm."""
+    """Blocking: call from a thread. Loads (or downloads) the model so the first patient turn is not a cold start."""
     _check_device(settings)
     if settings.whisper_device == "mlx":
+        _warm_mlx(resolve_whisper_model(settings.whisper_model, "mlx"))
         return
     key = stt_key(settings)
     SharedWhisperSTT.cache.get(key, SharedWhisperSTT.loader_factory(*key))

@@ -40,6 +40,8 @@ class MediaState:
         self.scripted = False
         # Dynamic max continuous speech duration (seconds) for the active protocol step (None uses default open cap).
         self.max_speech_secs: float | None = None
+        # The active protocol question allows a quicker end of turn (closed, no recall); False keeps the long wait.
+        self.quick_turn = False
 
     def record(self, turn_id: str, stage: str, seq: int = 0, at_ms: int | None = None) -> int:
         at = int(time.time() * 1000) if at_ms is None else at_ms

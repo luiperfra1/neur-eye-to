@@ -278,7 +278,7 @@ async def test_llm_request_declares_parameters_and_hides_provider_errors():
     providers._client = AsyncOpenAI(base_url="http://x/v1", api_key="k", http_client=providers._http_client)
     assert await providers.complete([{"role": "user", "content": "hola"}]) == "Hola."
     body = seen[0]
-    assert body["model"] == "qwen3.5:9b" and body["max_tokens"] == 220 and body["reasoning_effort"] == "none"
+    assert body["model"] == "qwen3.5:9b" and body["max_tokens"] == 280 and body["reasoning_effort"] == "none"
 
     client, _, _ = await make_client(FakeFailingLLM(providers))
     async with client:

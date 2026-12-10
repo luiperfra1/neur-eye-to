@@ -32,6 +32,8 @@ import {
 
 type Fetch = typeof fetch;
 type Action = 'pause' | 'resume' | 'stop';
+/** Network and serialization slack over the budget the service already enforces on its model call. */
+const BUDGET_MARGIN_MS = 1000;
 
 /** Real conversation through the private Python service. Node keeps authority over the evaluation. */
 export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
@@ -105,6 +107,13 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     const parsed = schema.safeParse(await response.json().catch(() => null));
     if (!parsed.success) throw new ConversationError('INVALID_RESPONSE');
     return parsed.data;
+  }
+  /**
+   * HTTP deadline of a protocol call: Node's own budget plus a small margin, so an answer Node no longer awaits does not
+   * keep the connection (and, with a local model, the single inference slot) busy for the whole turn timeout.
+   */
+  private budgeted(budgetMs?: number) {
+    return budgetMs === undefined ? this.config.turnTimeoutMs : Math.min(this.config.turnTimeoutMs, budgetMs + BUDGET_MARGIN_MS);
   }
   /** Reported once: the media channel closes and the session is flagged; later calls fail fast without the network. */
   private markRestarted() {
@@ -509,7 +518,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     socket.send(chunk, { binary: true });
   }
   async speakProtocolUtterance(
-    args: ProtocolRef & { utteranceId: string; promptId: string; text: string; answerLength?: 'short' | 'open' },
+    args: ProtocolRef & { utteranceId: string; promptId: string; text: string; answerLength?: 'short' | 'open'; quickTurn?: boolean },
   ) {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();
@@ -528,7 +537,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();
     const generation = this.generation;
-    const out = await this.call('POST', `/${this.evaluationId}/bridge`, { requestId, generation, ...args }, bridgeAck, this.config.turnTimeoutMs);
+    const out = await this.call('POST', `/${this.evaluationId}/bridge`, { requestId, generation, ...args }, bridgeAck, this.budgeted(args.budgetMs));
     if (out.requestId !== requestId || out.generation !== generation || out.executionId !== args.executionId)
       throw new ConversationError('INVALID_RESPONSE');
     return out.transition;
@@ -537,7 +546,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     if (this.stopped || this.paused) throw new ConversationError('NOT_ACTIVE');
     const requestId = randomUUID();
     const generation = this.generation;
-    const out = await this.call('POST', `/${this.evaluationId}/assist`, { requestId, generation, ...args }, assistAck, this.config.turnTimeoutMs);
+    const out = await this.call('POST', `/${this.evaluationId}/assist`, { requestId, generation, ...args }, assistAck, this.budgeted(args.budgetMs));
     if (out.requestId !== requestId || out.generation !== generation || out.executionId !== args.executionId || out.visitId !== args.visitId || out.taskEpoch !== args.taskEpoch)
       throw new ConversationError('INVALID_RESPONSE');
     return out.reply;
@@ -564,7 +573,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
       `/${this.evaluationId}/classify`,
       { requestId, generation, ...args },
       answerProposal,
-      this.config.turnTimeoutMs,
+      this.budgeted(args.budgetMs),
     );
     if (
       out.requestId !== requestId ||

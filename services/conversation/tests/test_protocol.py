@@ -223,7 +223,7 @@ async def test_assist_and_bridge_endpoints_accept_natural_fields_and_stay_backwa
 
         async def complete(self, messages):
             self.seen.append(messages)
-            if "transición" in messages[0]["content"]:
+            if "<pregunta>" in messages[-1]["content"]:
                 return "Gracias por contármelo, vamos poco a poco."
             return "Lo necesito para saber cómo se encuentra hoy. ¿Cuánto dolor tiene del 0 al 5?"
 
