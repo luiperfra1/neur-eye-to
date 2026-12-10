@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ProtocolResultView } from './components/ProtocolResultView';
+import { ClinicalReportView } from './components/ClinicalReportView';
 import {
   ArrowLeft,
   BrainCircuit,
@@ -284,7 +285,10 @@ export function EvaluationDetail({
       >
         {active === 'results' ? (
           result ? (
-            <ProtocolResultView result={result} />
+            <>
+              <ClinicalReportView evaluation={evaluation} changed={setEvaluation} />
+              <ProtocolResultView result={result} />
+            </>
           ) : (
             <section className="panel padded">
               <p>

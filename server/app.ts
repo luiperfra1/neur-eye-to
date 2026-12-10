@@ -12,6 +12,7 @@ import { PipecatAdapter } from './conversation/pipecat';
 import { MediaLeases, mediaPath } from './conversation/media-gateway';
 import { PCM } from './conversation/wire';
 import type { AdapterFactory } from './conversation/adapter';
+import { ClinicalReports, serviceNarrator, type Narrator } from './clinical/reports';
 
 export type AppOptions = {
   secure?: boolean;
@@ -28,6 +29,8 @@ export type AppOptions = {
   bootstrapEnabled?: boolean;
   /** Demo patient seed endpoint. Off by default in production unless DEMO_SEED_ENABLED=true. */
   demoSeedEnabled?: boolean;
+  /** Test seam: who words the clinical report (default: the voice service, or none in mock mode). */
+  narrator?: Narrator;
 };
 export function createApp(store: Store, options: AppOptions = {}) {
   const app = express();
@@ -37,6 +40,7 @@ export function createApp(store: Store, options: AppOptions = {}) {
     (config.mode === 'pipecat' ? () => new PipecatAdapter(config) : () => new MockAdapter());
   const sessions = new Sessions(store, factory, config.mode);
   if (options.mqtt) sessions.attachMqtt(options.mqtt);
+  const reports = new ClinicalReports(store, (id) => sessions.get(id), options.narrator ?? serviceNarrator(config));
   const leases = new MediaLeases(config.mediaLeaseTtlMs);
   const publicOrigin = options.publicOrigin || undefined;
   const bootstrapEnabled =
@@ -87,7 +91,10 @@ export function createApp(store: Store, options: AppOptions = {}) {
     }
     next();
   });
-  app.use(express.json({ limit: '32kb' }));
+  // A report draft carries several long sections: only its own route accepts a larger body.
+  const smallJson = express.json({ limit: '32kb' });
+  const reportJson = express.json({ limit: '160kb' });
+  app.use((req, res, next) => (/^\/api\/evaluations\/[^/]+\/clinical-report$/.test(req.path) ? reportJson : smallJson)(req, res, next));
   const actor = (res: express.Response) => (res.locals.user as User).id;
   app.get('/api/health', (_req, res) =>
     res.json({ ok: true, application: 'NEUR-EYE TOS', prototype: true }),
@@ -304,6 +311,15 @@ export function createApp(store: Store, options: AppOptions = {}) {
       store.audit(actor(res), 'evaluation.notes_updated', e.id);
     });
     res.json(e);
+  });
+  app.post('/api/evaluations/:id/clinical-report', async (req, res) => {
+    res.json(await reports.generate(req.params.id!, req.body, res.locals.user as User));
+  });
+  app.put('/api/evaluations/:id/clinical-report', (req, res) => {
+    res.json(reports.edit(req.params.id!, req.body, res.locals.user as User));
+  });
+  app.post('/api/evaluations/:id/clinical-report/sign', (req, res) => {
+    res.json(reports.sign(req.params.id!, req.body, res.locals.user as User));
   });
   app.get('/api/evaluations/:id/events', (req, res, next) => {
     try {

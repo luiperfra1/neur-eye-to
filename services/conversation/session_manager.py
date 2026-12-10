@@ -15,10 +15,11 @@ from config import Settings
 from instance import INSTANCE_ID
 from context import ActiveTurn, DialogTurn, Replay, Session, SessionContext, Tombstone, remember
 from pipeline import Engine, EngineStopError, NotSupportedError
+from clinical_report import JSON_SCHEMA as REPORT_SCHEMA, write_sections
 from protocol_assist import reply as assist_reply
 from protocol_bridge import transition as bridge_transition
 from protocol_classifier import classify, proposal_schema
-from schemas import AssistRequest, BridgeRequest, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
+from schemas import AssistRequest, BridgeRequest, ClassifyAnswer, ClinicalReportRequest, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
 from session_state import MediaState
 
 TOMBSTONE_TTL_SECS = 300.0
@@ -562,6 +563,43 @@ class SessionManager:
             "taskEpoch": body.taskEpoch,
             "reply": text,
         }
+
+    async def clinical_report(self, body: ClinicalReportRequest) -> dict[str, Any]:
+        """Narrative sections of a report draft. Not tied to a voice session; Node keeps a template if this fails."""
+        mode = self.settings.report_llm
+        if mode == "off":
+            return {"requestId": body.requestId, "sections": None, "provider": None, "model": None, "reason": "disabled"}
+        if len(json.dumps(body.facts, ensure_ascii=False)) > 64_000:
+            raise ServiceError(413, "FACTS_TOO_LARGE")
+        local = mode == "local"
+        timeout = min(self.settings.report_timeout_secs, _seconds(body.budgetMs) or self.settings.report_timeout_secs)
+        active = getattr(self.engine, "active_llm", None)
+        provider, model = active if isinstance(active, tuple) and len(active) == 2 else (self.settings.llm_provider, self.settings.llm_model)
+        if local:
+            provider, model = "ollama", model if provider == "ollama" else self.settings.ollama_model
+
+        async def _complete(messages: list[dict[str, str]]) -> str:
+            return await self.engine.complete(  # type: ignore[call-arg]
+                messages,
+                json_schema=REPORT_SCHEMA,
+                temperature=0.2,
+                timeout=timeout,
+                max_tokens=self.settings.report_max_tokens,
+                local_only=local,
+                uncapped=True,
+            )
+
+        started = time.perf_counter()
+        reason = None
+        try:
+            sections = await write_sections(_complete, body.facts)
+            if sections is None:
+                reason = "unparsable"
+        except Exception as error:
+            logger.error("clinical report failed: {}", type(error).__name__)
+            sections, reason = None, "model_error"
+        logger.info("clinical report done: ms={} sections={}", int((time.perf_counter() - started) * 1000), len(sections or {}))
+        return {"requestId": body.requestId, "sections": sections, "provider": provider, "model": model, "reason": reason}
 
     async def _queue_text(self, s: Session, active: ActiveTurn, fp: str) -> dict[str, Any]:
         try:

@@ -71,6 +71,11 @@ class Settings:
     turn_timeout_secs: float = 40.0
     # Declared, not verified against the real endpoint/model yet (see docs/conversation-integration.md).
     reasoning_effort: str = "none"
+    # Who writes the narrative of the clinical report draft: "local" (Ollama on this server, nothing leaves it),
+    # "active" (the configured provider, Gemini included) or "off" (Node keeps its rule-based template).
+    report_llm: str = "local"
+    report_max_tokens: int = 1800
+    report_timeout_secs: float = 150.0
 
 
 def _int(env: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -191,6 +196,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         env, "TTS_CANCEL_TIMEOUT_SECS", Settings.tts_cancel_timeout_secs, 0.5, 30.0
     )
     cancel_timeout_secs = max(Settings.cancel_timeout_secs, tts_cancel_timeout_secs + 1.0)
+    report_llm = _clean_env(env.get("REPORT_LLM", Settings.report_llm)).lower() or Settings.report_llm
+    if report_llm not in {"local", "active", "off"}:
+        raise ConfigError("REPORT_LLM must be local, active or off")
     vad_stop = _float(env, "VAD_STOP_SECS", Settings.vad_stop_secs, 0.1, 5.0)
     # Same unit and range (0–30000 ms) as the Node profile.
     grace = _float(env, "PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000, 0, 30_000) / 1000
@@ -237,4 +245,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         max_context_messages=_int(env, "MAX_CONTEXT_MESSAGES", 40, 4, 200),
         tts_cancel_timeout_secs=tts_cancel_timeout_secs,
         cancel_timeout_secs=cancel_timeout_secs,
+        report_llm=report_llm,
+        report_max_tokens=_int(env, "REPORT_MAX_TOKENS", Settings.report_max_tokens, 256, 8192),
+        report_timeout_secs=_float(env, "REPORT_TIMEOUT_SECS", Settings.report_timeout_secs, 10.0, 600.0),
     )

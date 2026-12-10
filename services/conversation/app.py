@@ -17,7 +17,7 @@ from instance import INSTANCE_HEADER, INSTANCE_ID
 from logging_setup import configure_logging
 from context import SessionContext
 from pipeline import Engine, PipecatEngine, PipelineBuildError
-from schemas import OPAQUE_ID, AssistRequest, BridgeRequest, ClassifyAnswer, DetachMedia, Control, CreateSession, SpeakUtterance, TtsPaceRequest, Turn
+from schemas import OPAQUE_ID, AssistRequest, BridgeRequest, ClassifyAnswer, ClinicalReportRequest, DetachMedia, Control, CreateSession, SpeakUtterance, TtsPaceRequest, Turn
 from session_manager import ServiceError, SessionManager
 
 
@@ -81,6 +81,10 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
     @app.post("/internal/tts/pace")
     async def tts_pace(body: TtsPaceRequest) -> dict[str, float]:
         return {"durationDelta": manager.set_tts_pace(body.durationDelta)}
+
+    @app.post("/internal/reports/clinical")
+    async def clinical_report(body: ClinicalReportRequest) -> dict[str, Any]:
+        return await manager.clinical_report(body)
 
     @app.post("/internal/sessions")
     async def create(body: CreateSession) -> dict[str, Any]:

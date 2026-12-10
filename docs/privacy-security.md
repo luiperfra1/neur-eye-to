@@ -10,12 +10,14 @@
 - Todos los datos y eventos de pacientes requieren sesión válida. SSE verifica caducidad cada 10 segundos y cierra conexiones caducadas. La cuenta representa un único puesto, con acceso al conjunto de datos de esa instalación.
 - Sin CORS; las mutaciones requieren JSON y cabecera `X-Neur-Eye: 1`; si existe Origin, debe coincidir con el origen del servidor. No se confía en cabeceras de proxy.
 - Ocho intentos fallidos de acceso por IP en 15 minutos. El límite vive en memoria y se reinicia al arrancar; no es un mecanismo de defensa para un servicio público.
-- Validación estricta Zod, límite de cuerpo 32 KiB, consultas parametrizadas, renderizado de texto sin HTML, errores genéricos y ausencia de registros de cuerpos/conversaciones.
+- Validación estricta Zod, límite de cuerpo 32 KiB (160 KiB solo en la edición del informe clínico), consultas parametrizadas, renderizado de texto sin HTML, errores genéricos y ausencia de registros de cuerpos/conversaciones.
 - Cabeceras de seguridad Helmet; CSP en producción; micrófono/cámara/geolocalización deshabilitados por Permissions-Policy. La aplicación no solicita audio. El modo desarrollo permite los recursos necesarios para Vite y no se debe publicar.
 - Conversación solo en memoria inicialmente. Conservarla exige habilitación global y consentimiento/configuración explícitos por sesión. No existe grabación de audio.
 - Identidad y textos libres excluidos del contexto del adaptador; datos e instrucciones de sistema separados; listas cerradas para dificultades/adaptaciones. Sin herramientas ni acciones externas del simulador.
 - Auditoría de acciones con IDs, actor y fecha. No incluye texto clínico, contraseñas ni datos del proveedor. Conservación configurable y limpieza automática de registros cerrados antiguos y fichas archivadas sin historial restante.
 - Datos de aplicación, archivos `.env`, SQLite, dependencias, cachés y artefactos de pruebas excluidos de Git. Los ejemplos son ficticios y se cargan solo al solicitarlo.
+
+- Informe clínico: los hallazgos los calculan reglas en Node. Al modelo solo llegan hechos seudonimizados (sin alias, código, nombre de la terapeuta ni fechas; las valoraciones previas se nombran como «hace N meses»). Por defecto (`REPORT_LLM=local`) los redacta Ollama en el propio servidor; `active` los enviaría al proveedor configurado, Gemini incluido. Firmar el borrador lo congela con el nombre de la terapeuta, la fecha y un hash SHA-256 del contenido; queda en la auditoría.
 
 La política global de conservación de transcripciones se aplica a nuevas sesiones. Las autorizaciones capturadas por sesiones existentes se mantienen; no hay una función de revocación y purga inmediata de una transcripción individual en esta versión.
 

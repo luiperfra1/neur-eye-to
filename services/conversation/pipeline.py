@@ -275,14 +275,27 @@ class RealProviders:
         json_schema: dict[str, Any] | None = None,
         temperature: float | None = None,
         timeout: float | None = None,
+        max_tokens: int | None = None,
+        local_only: bool = False,
+        uncapped: bool = False,
     ) -> str:
-        """One completion inside `timeout` seconds (capped by the turn timeout), across providers if Gemini fails."""
+        """One completion inside `timeout` seconds (capped by the turn timeout), across providers if Gemini fails.
+
+        `local_only` never leaves the server (Ollama); `uncapped` lets an offline task such as a report draft use its
+        own budget instead of the conversational turn timeout.
+        """
         from think_filter import ThinkFilter
 
-        budget = self.settings.turn_timeout_secs if timeout is None else min(timeout, self.settings.turn_timeout_secs)
+        if uncapped and timeout is not None:
+            budget = timeout
+        else:
+            budget = self.settings.turn_timeout_secs if timeout is None else min(timeout, self.settings.turn_timeout_secs)
         deadline = time.monotonic() + budget
-        args = (messages, json_mode, json_schema, temperature, deadline)
-        if self._active_provider == "gemini" and time.monotonic() >= self._gemini_paused_until:
+        args = (messages, json_mode, json_schema, temperature, deadline, max_tokens)
+        if local_only:
+            model = self._active_model if self._active_provider == "ollama" else self.settings.ollama_model
+            text = await self._complete_with("ollama", self._ollama(), model, *args)
+        elif self._active_provider == "gemini" and time.monotonic() >= self._gemini_paused_until:
             try:
                 text = await self._complete_with("gemini", self._client, self._active_model, *args)
             except Exception as error:
@@ -318,6 +331,7 @@ class RealProviders:
         json_schema: dict[str, Any] | None,
         temperature: float | None,
         deadline: float,
+        max_tokens: int | None = None,
     ) -> str:
         """Sends the call; when the backend rejects an optional parameter, drops only that one and remembers it."""
         from openai import BadRequestError
@@ -334,7 +348,7 @@ class RealProviders:
             kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": messages,
-                "max_tokens": self.settings.llm_max_tokens,
+                "max_tokens": max_tokens or self.settings.llm_max_tokens,
                 "timeout": remaining,
             }
             if temperature is not None:
@@ -465,8 +479,17 @@ class PipecatEngine:
         json_schema: dict[str, Any] | None = None,
         temperature: float | None = None,
         timeout: float | None = None,
+        max_tokens: int | None = None,
+        local_only: bool = False,
+        uncapped: bool = False,
     ) -> str:
         options: dict[str, Any] = {}
+        if max_tokens is not None:
+            options["max_tokens"] = max_tokens
+        if local_only:
+            options["local_only"] = True
+        if uncapped:
+            options["uncapped"] = True
         if json_mode:
             options["json_mode"] = True
         if json_schema is not None:
@@ -479,7 +502,10 @@ class PipecatEngine:
             try:
                 return await self.providers.complete(messages, **options)
             except TypeError:
-                pass  # test doubles that only take the messages
+                # Test doubles that only take the messages. A local-only call is never retried without the
+                # restriction: it would let the data reach a remote provider.
+                if local_only:
+                    raise
         return await self.providers.complete(messages)
 
     async def run_pipeline(self, websocket: Any, state: MediaState, context: SessionContext) -> None:

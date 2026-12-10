@@ -60,6 +60,7 @@ export function buildResultExportJson(evaluation: Evaluation, result: ProtocolRe
       therapist: evaluation.therapist,
     },
     result: withVariableNames(result),
+    ...(evaluation.clinicalReport ? { clinicalReport: evaluation.clinicalReport } : {}),
   };
   return JSON.stringify(payload, null, 2);
 }

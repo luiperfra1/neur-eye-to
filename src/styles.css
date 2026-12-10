@@ -4552,6 +4552,32 @@ tbody tr:hover {
   line-height: 1.45;
 }
 
+/* Clinical report: draft → signed. Text sections, then the deterministic data behind them. */
+.clinical-report { margin-bottom: 16px; gap: 10px; }
+.clinical-heading { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.clinical-heading h3 { margin: 0; font-size: 1.1rem; }
+.clinical-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.clinical-empty p { margin: 0; max-width: 72ch; }
+.clinical-meta { margin: 0; font-size: 0.85rem; }
+.clinical-section h4 { margin: 6px 0 4px; font-size: 0.98rem; }
+.clinical-section h4 small { font-weight: 400; font-size: 0.78rem; }
+.clinical-section p, .clinical-section ul { margin: 0 0 8px; font-size: 0.92rem; line-height: 1.55; max-width: 92ch; }
+.clinical-section ul { padding-left: 20px; }
+.clinical-heading h3:focus { outline: none; }
+.clinical-table { width: 100%; min-width: 560px; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; line-height: 1.4; }
+.clinical-table th, .clinical-table td { padding: 8px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.clinical-table thead th { font-size: 0.75rem; font-weight: 600; color: #55687a; background: #f8fafb; }
+.clinical-table tbody th { font-weight: 500; color: #142d40; font-size: 0.85rem; background: none; }
+.clinical-table th { text-transform: none; letter-spacing: 0; }
+.clinical-table tbody tr:last-child > * { border-bottom: 0; }
+.clinical-section textarea { width: 100%; font: inherit; line-height: 1.5; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; resize: vertical; }
+.clinical-data summary { cursor: pointer; font-weight: 600; }
+.clinical-data caption { text-align: left; font-size: 0.85rem; color: #3d5466; padding: 8px 0 4px; }
+.clinical-data .evolution-table th small { display: block; font-weight: 400; color: #5b6b78; }
+.clinical-data td small { color: #5b6b78; }
+.clinical-actions, .modal-actions { display: flex; gap: 9px; flex-wrap: wrap; }
+.modal-actions { justify-content: flex-end; margin-top: 14px; }
+
 @media print {
   .sidebar,
   .topbar,
@@ -4585,7 +4611,11 @@ tbody tr:hover {
     margin-bottom: 14px !important;
     break-inside: avoid;
   }
-  .protocol-result details {
+  .protocol-result details,
+  .clinical-data {
     display: block !important;
+  }
+  .clinical-actions {
+    display: none !important;
   }
 }

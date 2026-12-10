@@ -122,6 +122,10 @@ PROTOCOL_USER_TURN_GRACE_SHORT_MS=500
 GEMINI_COOLDOWN_SECS=60
 OLLAMA_KEEPALIVE_SECS=240
 
+# Informe clínico: el texto del borrador lo redacta Ollama en local (por defecto). Con «active» usaría
+# Gemini y los hallazgos seudonimizados saldrían del servidor; con «off» solo la plantilla de reglas.
+REPORT_LLM=local
+
 # Integración MQTT (Visión + publicación de resultados del Hombre de paja)
 MQTT_ENABLED=true
 MQTT_PROCESS_EVENTS=true

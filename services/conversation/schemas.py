@@ -137,6 +137,13 @@ class AssistRequest(Strict):
     budgetMs: int | None = Field(default=None, ge=100, le=60_000)
 
 
+class ClinicalReportRequest(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    # De-identified findings computed by Node's rules; the size is checked again on its JSON form.
+    facts: dict[str, Any]
+    budgetMs: int | None = Field(default=None, ge=1000, le=600_000)
+
+
 class TtsPaceRequest(Strict):
     durationDelta: float = Field(ge=-1.0, le=1.5)
 

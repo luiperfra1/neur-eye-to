@@ -1,3 +1,4 @@
+import type { ClinicalReport } from './clinical';
 import type { ProtocolExecution, ProtocolResult } from './protocol';
 import { z } from 'zod';
 
@@ -104,6 +105,8 @@ export type Evaluation = {
   playbackState?: PlaybackState;
   /** Guided protocol state (protocol scales only). Codes and timings, never audio. */
   protocolExecution?: ProtocolExecution;
+  /** Clinical report of a closed evaluation: a draft the clinician reviews, then signs into a final version. */
+  clinicalReport?: ClinicalReport;
   /** The Python process that created the voice session is gone: this conversation can never continue or be confirmed closed. */
   continuityLost?: boolean;
   /** Present while a close is unconfirmed: «pending» until the voice service acknowledges, «failed» if it could not. */

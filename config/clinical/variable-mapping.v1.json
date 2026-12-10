@@ -1,0 +1,213 @@
+{
+  "version": "variable-mapping-1",
+  "description": "Correspondencia entre las 16 variables de la actividad «Poner la mesa» y los instrumentos de referencia. Propuesta inicial redactada a partir de los documentos RBMT (manual y hoja de puntuaciones), BPI-SF, LARS y DASS-21; pendiente de revisión por el equipo clínico. No define puntos de corte: las marcas de la actividad no equivalen a la puntuación de ningún instrumento.",
+  "sources": [
+    "Wilson, Cockburn y Baddeley. Test Conductual de Memoria Rivermead (RBMT), trad. M. J. Mozaz Garde. Manual y hoja de puntuaciones.",
+    "Cuestionario breve para la evaluación del dolor (BPI-SF), adaptado de Bermejo y col. (2008).",
+    "Escala de Apatía de Lille para la enfermedad de Parkinson (LARS), versión española.",
+    "DASS-21, versión española de Bados."
+  ],
+  "variables": [
+    {
+      "variable": 1,
+      "domain": "Memoria",
+      "instrumentName": "Test Conductual de Memoria Rivermead (RBMT)",
+      "recommendation": "Confirmar con el RBMT (perfil de puntuación y puntuación global), usando una versión paralela distinta en cada aplicación para evitar el efecto de aprendizaje.",
+      "timeframe": null,
+      "items": {
+        "F0.2": "RBMT ítems 3 y 4 · recordar algo al final de la sesión (memoria prospectiva)",
+        "F3.1": "RBMT ítems 3 y 4 · recordar algo al final de la sesión (memoria prospectiva)",
+        "F0.3.dia": "RBMT ítem 10 · orientación (día de la semana)",
+        "F0.3.manana": "Sin ítem equivalente · memoria autobiográfica reciente",
+        "1.3": "Relacionado con RBMT ítem 8a · retener una instrucción espacial",
+        "F2.2": "RBMT ítems 8b y 9b · recuerdo diferido de un recorrido y de dónde dejar algo",
+        "3.1.personas": "Relacionado con RBMT ítem 6a · retener información verbal de la instrucción",
+        "6.3": "RBMT ítems 1 y 2 · recordar un nombre",
+        "4.1": "RBMT ítem 9 · recordar dónde se dejó algo",
+        "5.1": "RBMT ítem 3 · recordar un lugar (la silla del inicio)",
+        "7.1": "RBMT ítem 3 · recordar un lugar (la silla del inicio)",
+        "F0.1.dolor": "Sin ítem equivalente · pide que se repita la instrucción",
+        "F0.4.pan": "Sin ítem equivalente · pide que se repita la instrucción",
+        "2.1": "Sin ítem equivalente · pide que se repita la instrucción",
+        "2.2.q7": "Sin ítem equivalente · pide que se repita la instrucción"
+      },
+      "notes": []
+    },
+    {
+      "variable": 2,
+      "domain": "Apraxia",
+      "instrumentName": "Test of Upper Limb Apraxia (TULIA)",
+      "recommendation": "Confirmar con la TULIA (imitación y pantomima de gestos).",
+      "timeframe": null,
+      "items": {
+        "F0.4.sopa": "Pantomima del uso de un objeto",
+        "F0.4.pan": "Pantomima del uso de un objeto",
+        "5.2": "Secuencia de acción con objetos reales"
+      },
+      "notes": []
+    },
+    {
+      "variable": 3,
+      "domain": "Atención, funciones ejecutivas y velocidad de procesamiento",
+      "instrumentName": "Trail Making Test A y B (TMT)",
+      "recommendation": "Confirmar con el TMT A y B.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 4,
+      "domain": "Dolor",
+      "instrumentName": "Cuestionario breve para la evaluación del dolor (BPI-SF) y algometría",
+      "recommendation": "Explorar el dolor con el BPI-SF: localización, intensidad máxima, mínima, media y actual (ítems 3 a 6), tratamiento y alivio (ítems 7 y 8) e interferencia en actividad, ánimo, marcha, trabajo, relaciones, sueño y disfrute (ítem 9).",
+      "timeframe": "El BPI-SF pregunta por las últimas 24 horas; la actividad, por el dolor en el momento.",
+      "items": {
+        "F0.1.dolor": "BPI-SF ítem 6 · intensidad del dolor actual",
+        "2.2.q7": "BPI-SF ítem 6 · intensidad del dolor actual",
+        "F2.4": "BPI-SF ítem 6 · intensidad del dolor actual"
+      },
+      "notes": [
+        "La actividad usa una escala de 0 a 5 y el BPI-SF de 0 a 10: los valores no son intercambiables.",
+        "Las tres medidas de la sesión no sustituyen a los ítems 3 a 5 del BPI-SF (máximo, mínimo y medio en 24 horas)."
+      ]
+    },
+    {
+      "variable": 5,
+      "domain": "Hemianopsia",
+      "instrumentName": "FLASH",
+      "recommendation": "Confirmar con la exploración del campo visual de referencia (FLASH).",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 6,
+      "domain": "Heminegligencia",
+      "instrumentName": "Test de cancelación de estrellas",
+      "recommendation": "Confirmar con el test de cancelación de estrellas.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 7,
+      "domain": "Marcha",
+      "instrumentName": "Timed Up and Go (TUG)",
+      "recommendation": "Confirmar con el TUG.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 8,
+      "domain": "Equilibrio estático",
+      "instrumentName": "Posturografía: organización sensorial y límites de estabilidad (SOT/LOS)",
+      "recommendation": "Confirmar con SOT/LOS.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 9,
+      "domain": "Control motor grueso",
+      "instrumentName": "Box and Block Test (BBT)",
+      "recommendation": "Confirmar con el BBT.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 10,
+      "domain": "Control motor fino",
+      "instrumentName": "Nine Hole Peg Test (NHPT)",
+      "recommendation": "Confirmar con el NHPT.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 11,
+      "domain": "Hemiplejia o hemiparesia",
+      "instrumentName": "Diagnóstico médico",
+      "recommendation": "Contrastar con el diagnóstico médico.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 12,
+      "domain": "Pérdida de fuerza",
+      "instrumentName": "Dinamometría",
+      "recommendation": "Confirmar con dinamometría.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 13,
+      "domain": "Disartria",
+      "instrumentName": "Diagnóstico médico (valoración del habla)",
+      "recommendation": "Valorar la articulación de forma específica y contrastar con el diagnóstico médico.",
+      "timeframe": null,
+      "items": {},
+      "notes": [
+        "El sistema no marca la disartria de forma automática: la valora la terapeuta al escuchar las respuestas (regla R3)."
+      ]
+    },
+    {
+      "variable": 14,
+      "domain": "Afasia motora",
+      "instrumentName": "Quick Aphasia Battery (QAB)",
+      "recommendation": "Confirmar con la QAB.",
+      "timeframe": null,
+      "items": {},
+      "notes": []
+    },
+    {
+      "variable": 15,
+      "domain": "Anhedonia o apatía",
+      "instrumentName": "Escala de Apatía de Lille (LARS)",
+      "recommendation": "Confirmar con la LARS (entrevista de 33 preguntas en 9 áreas, referida a las cuatro últimas semanas).",
+      "timeframe": "La LARS pregunta por las cuatro últimas semanas; la actividad, por el momento actual o «normalmente».",
+      "items": {
+        "2.2.q3": "LARS · vida social",
+        "6.2": "LARS · vida social",
+        "F2.3.salir": "LARS · búsqueda de novedades y vida social",
+        "4.2.q2": "LARS · búsqueda de novedades",
+        "4.2.q3": "LARS · respuesta emocional",
+        "2.2.q5": "LARS · preocupación",
+        "F2.5.ganas": "LARS · motivación (acciones voluntarias) y tomar la iniciativa"
+      },
+      "notes": [
+        {
+          "text": "En 4.2.q3 («¿se emociona con facilidad?») y 2.2.q5 («¿está preocupado…?») la actividad marca apatía cuando la respuesta es afirmativa; en la LARS, emocionarse o preocuparse puntúa como ausencia de apatía. Conviene revisar el sentido de estas marcas con la UAH.",
+          "nodes": [
+            "4.2.q3",
+            "2.2.q5"
+          ]
+        }
+      ]
+    },
+    {
+      "variable": 16,
+      "domain": "Ansiedad o depresión",
+      "instrumentName": "DASS-21 (depresión, ansiedad y estrés)",
+      "recommendation": "Confirmar con la DASS-21 (o la versión breve Mini-DASS que cita el protocolo), referida a los últimos 7 días.",
+      "timeframe": "La DASS-21 pregunta por los últimos 7 días; la actividad, por el momento actual o «últimamente».",
+      "items": {
+        "F0.1.saludo": "DASS-21 ítem 13 · desánimo y tristeza (depresión)",
+        "2.2.q4": "DASS-21 ítems 3 y 16 · emoción positiva y entusiasmo (depresión)",
+        "4.2.q4": "DASS-21 ítem 17 · valía personal (depresión)",
+        "F2.5.ganas": "DASS-21 ítem 5 · iniciativa (depresión)",
+        "2.2.q5": "DASS-21 ítem 9 · preocupación por situaciones (ansiedad)",
+        "6.4": "DASS-21 ítem 20 · miedo sin motivo (ansiedad)",
+        "2.2.q6": "DASS-21 ítems 11 y 12 · agitación y dificultad para relajarse (estrés)",
+        "F2.5.esfuerzo": "DASS-21 ítem 8 · sensación de gastar mucha energía (estrés)",
+        "2.2.q2": "Sin ítem equivalente · soledad percibida",
+        "F2.3.compania": "Sin ítem equivalente · soledad percibida",
+        "F2.3.salir": "Sin ítem equivalente"
+      },
+      "notes": []
+    }
+  ]
+}
