@@ -430,7 +430,7 @@
     "F0.2 · Instrucción de memoria prospectiva (imán)"
    ],
    "delivery": "LOCUCIÓN INICIAL · después esperar 10 s",
-   "utterance": "Antes de empezar, una cosa importante: ¿ve el imán que está pegado en la puerta de la nevera? Fíjese bien, porque al final de la actividad le preguntaré sobre él.",
+   "utterance": "Antes de empezar, una cosa importante. Fíjese bien en el imán que está pegado en la puerta de la nevera, porque al final de la actividad le preguntaré sobre él. ¿Ve el imán?",
    "branches": [
     {
      "row": 31,
