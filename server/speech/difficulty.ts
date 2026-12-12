@@ -69,12 +69,14 @@ export function rushed(acoustic: SpeechSummary, text: TextMeasures | null): bool
 export type TurnContext = {
   acoustic: SpeechSummary;
   text: TextMeasures | null;
+  /** The recognizer wrote something (the text may still be left out: another voice spoke in the turn). */
+  transcribed?: boolean;
   /** Short answer to a question that is not testing memory: there a long pause is not searching. */
   shortAnswer: boolean;
 };
 
 /** Markers of one turn. A turn with no voice in it says nothing about speech. */
-export function turnMarkers({ acoustic: a, text, shortAnswer }: TurnContext): DifficultyMarker[] {
+export function turnMarkers({ acoustic: a, text, transcribed, shortAnswer }: TurnContext): DifficultyMarker[] {
   if (!a.voicedSegments || !a.articulationMs) return [];
   const out: DifficultyMarker[] = [];
   const L = DIFFICULTY_LIMITS;
@@ -92,7 +94,7 @@ export function turnMarkers({ acoustic: a, text, shortAnswer }: TurnContext): Di
   if (turnRepetitions(a, text) > 0) out.push('sound_repetition');
   if (shortAnswer && a.pauseMaxMs >= L.longPauseMs) out.push('long_pause');
   if (text && a.asrLogprob !== null && a.asrLogprob <= L.asrLogprob) out.push('low_confidence');
-  if (!text && a.speechMs >= 300) out.push('unintelligible');
+  if (!text && !transcribed && a.speechMs >= 300) out.push('unintelligible');
   return out;
 }
 

@@ -111,6 +111,22 @@ def _smooth(mask: np.ndarray) -> np.ndarray:
     return out
 
 
+def speech_mask(audio: np.ndarray) -> np.ndarray:
+    """Speech frames (10 ms hop) of a segment, judged as `analyze_segment` does: frame level against the segment's
+    own noise floor. All False when the segment holds no speech."""
+    x = np.asarray(audio, dtype=np.float64)
+    if len(x) < WIN + HOP:
+        return np.zeros(0, dtype=bool)
+    windows = np.lib.stride_tricks.sliding_window_view(x, WIN)[::HOP]
+    db = 10 * np.log10(np.mean(windows * windows, axis=1) + 1e-12)
+    live = db > DIGITAL_SILENCE_DB
+    if live.sum() < 10:
+        return np.zeros(len(db), dtype=bool)
+    floor = float(np.percentile(db[live], 10))
+    snr = float(np.percentile(db[live], 95)) - floor
+    return _smooth(live & (db > floor + max(6.0, 0.3 * snr)))
+
+
 def _yin(x: np.ndarray, starts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """F0 (Hz, NaN when unvoiced) and HNR (dB) of the frames beginning at `starts`."""
     length = YIN_WIN + TAU_MAX + 1
@@ -362,6 +378,8 @@ class _Segment:
     stop_at: float | None
     transcribed: bool
     logprobs: list[float] = field(default_factory=list)
+    # Whose voice (speaker_voice): `other` segments never enter the measures. None when not judged.
+    speaker: str | None = None
 
 
 class SpeechMeter:
@@ -370,10 +388,15 @@ class SpeechMeter:
     It also keeps when the assistant's audio began and when the browser confirmed it was heard, so the
     time the person took to start answering can be measured. Holds numbers and clock readings only."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, *, measures: bool = True) -> None:
         self._clock = clock
         self._segments: list[_Segment] = []
         self._events: deque[tuple[str, float]] = deque(maxlen=32)
+        # False when only whose voice each segment was is wanted (SPEECH_FEATURES off): no summary is produced.
+        self.measures = measures
+
+    def now(self) -> float:
+        return self._clock()
 
     def began(self) -> None:
         self._events.append(("begin", self._clock()))
@@ -388,10 +411,22 @@ class SpeechMeter:
         stop_at: float | None,
         transcribed: bool,
         logprobs: list[float] | None = None,
+        speaker: str | None = None,
     ) -> None:
-        self._segments.append(_Segment(measure, stop_at, transcribed, list(logprobs or [])))
+        self._segments.append(_Segment(measure, stop_at, transcribed, list(logprobs or []), speaker))
         if len(self._segments) > 64:
             self._segments.pop(0)
+
+    def answering(self, onset: float | None) -> bool:
+        """The speech began after an assistant utterance was heard to its end, and not while the next one played:
+        the person is answering (no echo of the assistant, no talking over it)."""
+        if onset is None:
+            return False
+        last = None
+        for kind, at in self._events:
+            if at <= onset:
+                last = kind
+        return last == "heard"
 
     def _latency(self, onset: float | None) -> tuple[float | None, bool]:
         if onset is None:
@@ -410,9 +445,23 @@ class SpeechMeter:
 
     def take(self) -> dict[str, Any] | None:
         """Summary of the turn (numbers only) and a clean slate for the next one."""
+        return self.take_turn()[0]
+
+    def take_turn(self) -> tuple[dict[str, Any] | None, str | None]:
+        """Summary of the turn over the segments that are not another person's voice, whose voice the turn was
+        (`patient`, `other`, `mixed`, `uncertain`; None when not judged), and a clean slate for the next one."""
+        from speaker_voice import turn_speaker
+
         segments, self._segments = self._segments, []
         if not segments:
-            return None
+            return None, None
+        speaker = turn_speaker([s.speaker for s in segments if s.speaker is not None])  # type: ignore[misc]
+        segments = [s for s in segments if s.speaker != "other"]
+        if not segments or not self.measures:
+            return None, speaker
+        return self._summary(segments), speaker
+
+    def _summary(self, segments: list[_Segment]) -> dict[str, Any]:
         voiced = [s for s in segments if s.measure is not None]
         span = sum(s.measure.span_s for s in voiced if s.measure)
         articulation = sum(s.measure.articulation_s for s in voiced if s.measure)

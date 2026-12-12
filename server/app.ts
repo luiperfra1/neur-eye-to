@@ -14,6 +14,8 @@ import { PCM } from './conversation/wire';
 import type { AdapterFactory } from './conversation/adapter';
 import { ClinicalReports, serviceNarrator, type Narrator } from './clinical/reports';
 import { Recordings, RECORDING_LIMITS } from './recordings/recordings';
+import { renderTrack } from './recordings/tracks';
+import { RECORDING_TRACKS } from '../shared/voice';
 import { llmSelection, llmStatus, type LlmStatus } from '../shared/llm';
 import { resolve } from 'node:path';
 
@@ -294,7 +296,27 @@ export function createApp(store: Store, options: AppOptions = {}) {
   app.get('/api/evaluations/:id/recordings', (req, res) => {
     const id = z.string().uuid().parse(req.params.id);
     store.evaluation(id);
-    res.json(recordings.list(id));
+    res.json(
+      recordings.list(id).map((part) => {
+        const timeline = sessions.voiceTimeline.forRecording(id, part.id);
+        return timeline ? { ...part, timeline } : part;
+      }),
+    );
+  });
+  // One track of a part: the patient's voice, the assistant, or the rest of the room (WAV, downloaded).
+  app.get('/api/evaluations/:id/recordings/:part/tracks/:track', async (req, res) => {
+    const { id, part, track } = partParams.extend({ track: z.enum(RECORDING_TRACKS) }).parse(req.params);
+    const file = recordings.file(id, part);
+    const wav = await renderTrack(config, file.path, track, sessions.voiceTimeline.forRecording(id, part));
+    store.audit(actor(res), `recording.track_downloaded.${track}`, id);
+    const number = recordings.list(id).find((p) => p.id === part)?.part ?? 0;
+    res
+      .set({
+        'Content-Type': 'audio/wav',
+        'Content-Disposition': `attachment; filename="grabacion-parte-${number}-${track}.wav"`,
+        'Cache-Control': 'no-store',
+      })
+      .send(wav);
   });
   app.get('/api/evaluations/:id/recordings/:part/audio', (req, res, next) => {
     const { id, part } = partParams.parse(req.params);
@@ -375,6 +397,10 @@ export function createApp(store: Store, options: AppOptions = {}) {
   });
   app.post('/api/evaluations/:id/protocol/control', (req, res) => {
     res.json(sessions.protocolControl(req.params.id!, req.body));
+  });
+  app.post('/api/evaluations/:id/voice-profile', async (req, res) => {
+    z.object({ action: z.literal('relearn') }).strict().parse(req.body);
+    res.json(await sessions.relearnVoice(req.params.id!, actor(res)));
   });
   app.patch('/api/evaluations/:id/interaction-settings', (req, res) => {
     res.json(sessions.protocolSettings(req.params.id!, req.body, actor(res)));

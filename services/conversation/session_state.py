@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from speaker_voice import VoiceProfile
     from speech_features import SpeechMeter
 
 
@@ -47,6 +48,8 @@ class MediaState:
         self.quick_turn = False
         # Numeric measures of how the person speaks (SPEECH_FEATURES); None when disabled. Never audio.
         self.speech: SpeechMeter | None = None
+        # The session's voiceprint (SPEAKER_SEPARATION), shared by its media connections; None when disabled.
+        self.voice: VoiceProfile | None = None
 
     def record(self, turn_id: str, stage: str, seq: int = 0, at_ms: int | None = None) -> int:
         at = int(time.time() * 1000) if at_ms is None else at_ms
@@ -119,6 +122,10 @@ class MediaState:
         return {"version": 1, "generation": self.generation, "type": kind, **fields}
 
     def speech_fields(self) -> dict[str, Any]:
-        """`speech` for the event that closes the current logical turn: its numeric summary, if any."""
-        summary = self.speech.take() if self.speech is not None else None
-        return {"speech": summary} if summary else {}
+        """`speech` and `speaker` for the event that closes the current logical turn: the numeric summary of the
+        patient's segments and whose voice the turn was, when known."""
+        summary, speaker = self.speech.take_turn() if self.speech is not None else (None, None)
+        fields: dict[str, Any] = {"speech": summary} if summary else {}
+        if speaker:
+            fields["speaker"] = speaker
+        return fields

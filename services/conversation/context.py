@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from session_state import MediaState
+
+if TYPE_CHECKING:
+    from speaker_voice import VoiceProfile
 
 
 # What is known about how an assistant reply reached the person (generated text is not heard audio).
@@ -106,6 +109,8 @@ class Session:
         self.stopped = False
         self.paused = False
         self.media: MediaState | None = None
+        # The patient's voiceprint for this session (SPEAKER_SEPARATION): memory only, dropped with the session.
+        self.voice: VoiceProfile | None = None
         self.lock = asyncio.Lock()  # short state transitions only, never held while inferring
         self.control_lock = asyncio.Lock()  # serializes controls; turns never take it
 

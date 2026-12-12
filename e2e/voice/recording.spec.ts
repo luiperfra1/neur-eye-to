@@ -9,7 +9,7 @@ test.afterAll(async () => {
   await stack.stop();
 });
 
-type Part = { id: string; part: number; mime: string; durationMs: number | null; bytes: number; finished: boolean };
+type Part = { id: string; part: number; mime: string; durationMs: number | null; bytes: number; finished: boolean; timeline?: Array<{ startMs: number; endMs: number; label: string }> };
 
 test('recording: both voices on their own channel, uploaded while the session runs and playable with a known length', async ({ page }) => {
   const errors: string[] = [];
@@ -27,6 +27,11 @@ test('recording: both voices on their own channel, uploaded while the session ru
   await page.waitForTimeout(1500);
   void stack.service.speak(id, { turnId: 't1', utteranceId: 'r1', seconds: 3, final: 'Respuesta ficticia.' });
   await expect.poll(() => stack.service.drained.map((d) => d.utteranceId), { timeout: 15000 }).toContain('r1');
+  // The voice service has learned the patient's voice and heard another one 0.5–1.5 s into this connection's audio.
+  const connectionId = stack.service.connectionIds.get(id)!;
+  stack.service.send(id, { type: 'voice.profile', state: 'learned', speechMs: 10000, targetMs: 10000, mixed: false, relearned: 0 });
+  stack.service.send(id, { type: 'patient.voice_segment', connectionId, segment: 0, startMs: 500, endMs: 1500, label: 'other', score: 0.1, mixed: false, spans: [] });
+  await expect(page.getByTestId('voice-profile-state')).toHaveText('aprendida');
   // Pieces are uploaded while the session runs, not only at the end.
   await expect
     .poll(async () => ((await (await page.request.get(api(`/evaluations/${id}/recordings`))).json()) as Part[]).length, { timeout: 10000 })
@@ -44,6 +49,11 @@ test('recording: both voices on their own channel, uploaded while the session ru
     .toBe(true);
   expect(part!.mime).toBe('audio/webm');
   expect(part!.durationMs).toBeGreaterThan(4000);
+  // The browser told where the audio it sent begins in the recording: the segment lands about where it was heard.
+  expect(part!.timeline).toHaveLength(1);
+  expect(part!.timeline![0]!.label).toBe('other');
+  expect(Math.abs(part!.timeline![0]!.startMs - 500)).toBeLessThan(500);
+  expect(part!.timeline![0]!.endMs - part!.timeline![0]!.startMs).toBe(1000);
 
   // Decoded in the browser: patient on the left, assistant on the right.
   const audio = await page.evaluate(async (url) => {
@@ -88,6 +98,9 @@ test('recording: both voices on their own channel, uploaded while the session ru
   await page.getByRole('tab', { name: /^Conversación/ }).click();
   await expect(page.getByRole('heading', { name: 'Grabación de la sesión' })).toBeVisible();
   await expect(page.getByText('Parte 1', { exact: false })).toBeVisible();
+  await expect(page.getByTestId('voice-timeline')).toBeVisible();
+  await expect(page.getByTestId('recording-view-paciente')).toBeEnabled();
+  await expect(page.getByTestId('recording-download-resto')).toBeVisible();
   const player = page.locator('.recording-part audio');
   await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.duration)).toBeGreaterThan(4);
   expect(await player.evaluate((el: HTMLAudioElement) => Number.isFinite(el.duration))).toBe(true);

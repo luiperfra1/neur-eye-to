@@ -19,8 +19,9 @@ from clinical_report import JSON_SCHEMA as REPORT_SCHEMA, write_sections
 from protocol_assist import reply as assist_reply
 from protocol_bridge import transition as bridge_transition
 from protocol_classifier import classify, proposal_schema
-from schemas import AssistRequest, BridgeRequest, ClassifyAnswer, ClinicalReportRequest, DetachMedia, Control, CreateSession, SpeakUtterance, Turn
+from schemas import AssistRequest, BridgeRequest, ClassifyAnswer, ClinicalReportRequest, DetachMedia, Control, CreateSession, SpeakUtterance, Turn, VoiceProfileRequest
 from session_state import MediaState
+from speaker_voice import VoiceConfig, VoiceProfile
 
 TOMBSTONE_TTL_SECS = 300.0
 MAX_TOMBSTONES = 64
@@ -198,6 +199,21 @@ class SessionManager:
         s.control_results.clear()
         s.active = None
         s.media = None
+        if s.voice is not None:  # the voiceprint never outlives its session
+            s.voice.listeners.clear()
+            s.voice.clear()
+            s.voice = None
+
+    def _voice_profile(self) -> VoiceProfile | None:
+        """The session's voiceprint holder; None when SPEAKER_SEPARATION is off. Without a loaded model it stays
+        `off`: every segment is then unjudged and the session goes on as before."""
+        st = self.settings
+        if not st.speaker_separation:
+            return None
+        config = VoiceConfig(
+            enroll_secs=st.speaker_enroll_secs, patient=st.speaker_patient_threshold, other=st.speaker_other_threshold
+        )
+        return VoiceProfile(config, getattr(self.engine, "voice_embedder", None))
 
     # --- lookup -----------------------------------------------------------------------------
 
@@ -226,6 +242,7 @@ class SessionManager:
             delivery_notes=body.promptBundle.protocol.get("mode") == "simulation",
             scripted=body.promptBundle.protocol.get("mode") == "protocol",
         )
+        self.session.voice = self._voice_profile()
         return {"ready": True, "generation": body.generation, "instanceId": INSTANCE_ID}
 
     # --- media ------------------------------------------------------------------------------
@@ -243,6 +260,7 @@ class SessionManager:
         state = MediaState(evaluation_id, generation, connection_id)
         state.on_heard = SessionContext(s, generation).mark_heard
         state.scripted = s.scripted
+        state.voice = s.voice
         s.media = state
         return s, state
 
@@ -275,6 +293,18 @@ class SessionManager:
                 raise ServiceError(503, "CANCEL_FAILED") from None
         # Another (or no) connection owns the media now: nothing of the requested one is left.
         return {"requestId": body.requestId, "generation": s.generation, "connectionId": body.connectionId, "ack": True}
+
+    def reset_voice(self, evaluation_id: str, body: VoiceProfileRequest) -> dict[str, Any]:
+        """The therapist asks to learn the patient's voice again: the voiceprint is dropped and learned anew."""
+        s = self.get(evaluation_id)
+        if s.stopped:
+            raise ServiceError(409, "NOT_ACTIVE")
+        if body.generation < s.generation:
+            raise ServiceError(409, "STALE_GENERATION")
+        if s.voice is None:
+            raise ServiceError(409, "NOT_SUPPORTED")
+        s.voice.reset()
+        return {"requestId": body.requestId, "generation": s.generation, **s.voice.snapshot()}
 
     # --- controls ---------------------------------------------------------------------------
 

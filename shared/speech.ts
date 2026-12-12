@@ -95,7 +95,10 @@ export type SpeechTurn = {
   /** False when the voice could not be turned into text (the turn closed empty). */
   transcribed: boolean;
   acoustic: SpeechSummary;
+  /** Null when there was no text, or when another voice spoke in the turn (its words would count as the patient's). */
   text: TextMeasures | null;
+  /** Another voice spoke inside this turn: the numbers are the patient's segments only, the text is not counted. */
+  otherVoice?: boolean;
 };
 
 /** Every number needed for the speech indicators of an evaluation. Kept with the evaluation, not with the transcript. */
@@ -106,4 +109,6 @@ export type SpeechRecord = {
   dropped: number;
   /** Moving-average type-token ratio over the open answers, accumulated turn by turn (the words stay in memory only). */
   lexical: { window: number; windows: number; ttrSum: number; tokens: number };
+  /** Transcripts spoken entirely in another voice than the patient's (ids only): left out of every speech measure. */
+  otherVoice?: string[];
 };

@@ -85,6 +85,7 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
     // An utterance can be reported as drained once, and only after the service finished it.
     const finished = new Set<string>();
     const turnOf = new Map<string, string>();
+    const aligned = new Set<string>();
     let tokens = PCM.maxInputBytesPerSecond * 2;
     let refilled = Date.now();
     let unbind = () => {};
@@ -178,6 +179,18 @@ export function attachMediaGateway(server: Server, options: GatewayOptions): Med
       }
       const parsed = clientMessage.safeParse(json);
       if (!parsed.success) return shutdown('INVALID_MESSAGE', true);
+      if (parsed.data.type === 'recording.align') {
+        // Once per recording, after the first audio was sent: only then is this connection's clock known.
+        if (ready && !aligned.has(parsed.data.recordingId)) {
+          aligned.add(parsed.data.recordingId);
+          try {
+            sessions.linkRecording(id, parsed.data.recordingId, parsed.data.pcmOffsetMs);
+          } catch {
+            // Without the link the recording plays whole; only its split by voice is missing.
+          }
+        }
+        return;
+      }
       if (parsed.data.type === 'playback.drained') {
         if (parsed.data.generation !== generation) return;
         if (!finished.delete(parsed.data.utteranceId)) return;

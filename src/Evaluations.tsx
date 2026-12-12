@@ -52,6 +52,19 @@ const stateLabels: Record<AssistantState, string> = {
   error: 'Requiere atención',
   disconnected: 'Desconectado',
 };
+/** A patient turn in which the voice service heard another voice (a clinician in the room, for example). */
+function OtherVoiceFlag({ speaker }: { speaker: 'other' | 'mixed' }) {
+  return (
+    <span
+      className="message-flag message-voice"
+      data-testid="message-other-voice"
+      title="No cuenta en las medidas del habla del paciente. Se ha procesado igualmente como respuesta."
+    >
+      {speaker === 'other' ? 'Otra voz' : 'Incluye otra voz'}
+    </span>
+  );
+}
+
 export function History({
   evaluations,
   patients,
@@ -316,6 +329,7 @@ export function EvaluationDetail({
                     <div className={`saved-message ${m.role}`} key={m.id}>
                       <strong>{m.role === 'assistant' ? (evaluation.conversationMode === 'pipecat' ? 'Asistente conversacional' : 'Asistente simulado') : 'Paciente'}</strong>
                       <p>{m.text}</p>
+                      {m.speaker ? <OtherVoiceFlag speaker={m.speaker} /> : null}
                       <small>{formatDate(m.at, true)}</small>
                     </div>
                   ))
@@ -460,6 +474,7 @@ export function ActiveEvaluation({
     capabilities?.ttsDurationDelta ?? 0.25,
   );
   const [ttsPaceBusy, setTtsPaceBusy] = useState(false);
+  const [relearning, setRelearning] = useState(false);
   useEffect(() => {
     if (typeof capabilities?.ttsDurationDelta === 'number') {
       setTtsDurationDelta(capabilities.ttsDurationDelta);
@@ -641,6 +656,17 @@ export function ActiveEvaluation({
       setBusy(false);
     }
   }
+  async function relearnVoice() {
+    setRelearning(true);
+    setError('');
+    try {
+      acceptEvaluation(await api<Evaluation>(`/evaluations/${id}/voice-profile`, 'POST', { action: 'relearn' }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRelearning(false);
+    }
+  }
   async function send(e: FormEvent) {
     e.preventDefault();
     if (!text.trim()) return;
@@ -804,6 +830,7 @@ export function ActiveEvaluation({
                     {m.role === 'assistant' ? assistantName : (patient?.alias ?? 'Paciente')}
                   </strong>
                   <div className="bubble">{m.text}</div>
+                  {m.speaker ? <OtherVoiceFlag speaker={m.speaker} /> : null}
                   {m.role === 'assistant' && m.status === 'interrupted' ? (
                     <span className="message-flag" data-testid="message-interrupted">
                       Respuesta interrumpida
@@ -898,6 +925,9 @@ export function ActiveEvaluation({
               onResumeAudio={voice.resumeAudio}
               recording={voice.recording}
               recordingIssue={voice.recordingIssue}
+              voiceProfile={evaluation.voiceProfile}
+              onRelearnVoice={() => void relearnVoice()}
+              relearnBusy={relearning || evaluation.status !== 'active'}
             />
           ) : null}
           <form className="message-form" onSubmit={send}>

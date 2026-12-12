@@ -60,6 +60,25 @@ export class Store {
         duration_ms INTEGER,
         finished INTEGER NOT NULL DEFAULT 0,
         UNIQUE (evaluation_id, part)
+      );
+      CREATE TABLE IF NOT EXISTS recording_links (
+        recording_id TEXT PRIMARY KEY,
+        evaluation_id TEXT NOT NULL REFERENCES evaluations(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        pcm_offset_ms INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS voice_segments (
+        evaluation_id TEXT NOT NULL REFERENCES evaluations(id) ON DELETE CASCADE,
+        connection_id TEXT NOT NULL,
+        segment INTEGER NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        score REAL,
+        mixed INTEGER NOT NULL,
+        spans TEXT NOT NULL,
+        PRIMARY KEY (evaluation_id, connection_id, segment)
       );`);
     this.db
       .prepare('INSERT OR IGNORE INTO settings VALUES (1, ?)')

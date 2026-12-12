@@ -122,6 +122,7 @@ class RealProviders:
         self._last_ollama_call = 0.0
         self._keepalive_task: asyncio.Task[None] | None = None
         self._tts_duration_delta = round(float(settings.phonon_duration_delta), 2)
+        self.voice_embedder: Any = None  # speaker model, loaded in prepare() when SPEAKER_SEPARATION is on
 
     def _new_client(self, base_url: str, api_key: str) -> Any:
         from openai import AsyncOpenAI
@@ -287,7 +288,23 @@ class RealProviders:
 
         self._tts_engine = await asyncio.to_thread(_load_tts)
         await asyncio.to_thread(warm_stt, self.settings)
+        await self._load_voice_embedder()
         await self._warm_ollama()
+
+    async def _load_voice_embedder(self) -> None:
+        """The local speaker model (SPEAKER_SEPARATION). If it cannot be loaded the service still starts: whose
+        voice each segment is stays unknown and sessions go on as before."""
+        s = self.settings
+        if not s.speaker_separation:
+            return
+        from speaker_voice import load_embedder
+
+        try:
+            self.voice_embedder = await asyncio.to_thread(load_embedder, s.speaker_model_repo, s.speaker_model_file)
+            logger.info("speaker model ready: {}", s.speaker_model_repo)
+        except Exception as error:
+            self.voice_embedder = None
+            logger.warning("speaker model unavailable ({}): voices are not told apart", type(error).__name__)
 
     def _ollama(self) -> Any:
         """The local client: the primary one when Ollama is primary, else a fallback created on first use."""
@@ -537,6 +554,11 @@ class PipecatEngine:
     def tts_duration_delta(self) -> float:
         return float(getattr(self.providers, "tts_duration_delta", self.settings.phonon_duration_delta))
 
+    @property
+    def voice_embedder(self) -> Any:
+        """The speaker model, or None (disabled, not loaded, or providers without one)."""
+        return getattr(self.providers, "voice_embedder", None)
+
     def set_tts_duration_delta(self, delta: float) -> float:
         setter = getattr(self.providers, "set_tts_duration_delta", None)
         if callable(setter):
@@ -618,11 +640,32 @@ class PipecatEngine:
             logger.error("pipeline construction failed: {}", type(error).__name__)
             raise PipelineBuildError(type(error).__name__) from None
         transport = build_transport(websocket, state)
-        if self.settings.speech_features and hasattr(stt, "meter"):
+        voice = state.voice
+        judging = voice is not None and voice.embedder is not None and hasattr(stt, "voice")
+        # The meter also keeps when the assistant was heard: enrollment only takes answers given after that.
+        if (self.settings.speech_features or judging) and hasattr(stt, "meter"):
             from speech_features import SpeechMeter
 
-            state.speech = SpeechMeter()
+            state.speech = SpeechMeter(measures=self.settings.speech_features)
             stt.meter = state.speech
+        pending: set[asyncio.Task[Any]] = set()
+
+        def send_event(kind: str, fields: dict[str, Any]) -> None:
+            # Labels, times, scores and the enrollment state only: never the voiceprint.
+            if state.cancelled or not state.ready:
+                return
+            frame = OutputTransportMessageUrgentFrame(message=state.message(kind, **fields))
+            task = asyncio.get_running_loop().create_task(worker.queue_frame(frame))
+            pending.add(task)
+            task.add_done_callback(pending.discard)
+
+        def profile_changed(snapshot: dict[str, Any]) -> None:
+            send_event("voice.profile", snapshot)
+
+        if judging:
+            from speaker_voice import VoiceLink
+
+            stt.voice = VoiceLink(voice, state.connection_id, send_event)
         gate = LogicalTurnGate(state, allow_barge_in=self.settings.allow_barge_in)
         if state.scripted:
             from pipecat.turns.user_start import TranscriptionUserTurnStartStrategy, VADUserTurnStartStrategy
@@ -706,6 +749,10 @@ class PipecatEngine:
                     message=state.message("media.ready", connectionId=state.connection_id, instanceId=INSTANCE_ID)
                 )
             )
+            if voice is not None:
+                await _worker.queue_frame(
+                    OutputTransportMessageUrgentFrame(message=state.message("voice.profile", **voice.snapshot()))
+                )
 
         if state.cancelled:
             raise PipelineBuildError("CANCELLED")
@@ -719,10 +766,16 @@ class PipecatEngine:
         self._worker, self._state = worker, state
         runner = WorkerRunner(handle_sigint=False, handle_sigterm=False)
         await runner.add_workers(worker)
+        if voice is not None:
+            voice.listeners.append(profile_changed)
         self._runner_task = asyncio.create_task(runner.run(), name="voice-runner")
         try:
             await self._runner_task
         finally:
+            if voice is not None and profile_changed in voice.listeners:
+                voice.listeners.remove(profile_changed)
+            for task in list(pending):
+                task.cancel()
             if self._disconnect_task is not None:
                 await asyncio.gather(self._disconnect_task, return_exceptions=True)
                 self._disconnect_task = None

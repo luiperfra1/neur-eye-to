@@ -45,12 +45,16 @@ import {
 import { isFiller, LexicalWindow, measureText, tokens } from './speech/text';
 import { DifficultyMonitor, turnMarkers, type DifficultyMarker } from './speech/difficulty';
 import { resolveSoundAlikes } from './speech/sound-alike';
-import type { SpeechSummary, SpeechTurn } from '../shared/speech';
+import type { SpeechRecord, SpeechSummary, SpeechTurn } from '../shared/speech';
+import type { TurnSpeaker } from '../shared/voice';
+import { VoiceTimeline } from './recordings/voice-timeline';
 
 /** Speech turns kept per evaluation (numbers only); beyond it they are counted, not kept. */
 const SPEECH_TURNS_MAX = 600;
 /** Window of the moving-average type-token ratio over the open answers. */
 const MATTR_WINDOW = 25;
+/** Transcripts in another voice remembered per evaluation (ids only). */
+const OTHER_VOICE_MAX = 500;
 
 type Runtime = {
   adapter: ConversationAdapter;
@@ -214,6 +218,8 @@ export class Sessions {
   private running = new Map<string, Runtime>();
   private mqtt: MqttTransport | null = null;
   private detachMqtt: (() => void) | null = null;
+  /** Whose voice each speech segment was, placed on the recordings (kept only when audio is recorded). */
+  readonly voiceTimeline: VoiceTimeline;
   constructor(
     readonly store: Store,
     private factory: AdapterFactory = () => new MockAdapter(),
@@ -222,6 +228,7 @@ export class Sessions {
     private profile: InteractionProfile = readInteractionProfile(),
     private loadProtocol: (protocolId: string) => LoadedDefinition = loadDefinition,
   ) {
+    this.voiceTimeline = new VoiceTimeline(store);
     // An adapter cannot survive process restart. Never silently resume an assessment.
     for (const e of store.evaluations().filter((e) => !terminal(e.status))) {
       // An unconfirmed close is never presented as a finished one: it stays interrupted with its diagnosis.
@@ -782,7 +789,8 @@ export class Sessions {
   }
   /** A turn that was heard but not understood; true when listening is (now) tolerant, so the caller hands it over. */
   private unclearHeard(runtime: Runtime, controller: NonNullable<Runtime['protocol']>, turnId: string) {
-    this.noteDifficulty(runtime, turnId, ['unintelligible']);
+    // Another person's words not understood say nothing about how the patient speaks.
+    if (!runtime.evaluation.speech?.otherVoice?.includes(turnId)) this.noteDifficulty(runtime, turnId, ['unintelligible']);
     return tolerant(controller);
   }
   /**
@@ -2071,6 +2079,37 @@ export class Sessions {
   hasMedia(id: string) {
     return Boolean(this.running.get(id)?.mediaCloser);
   }
+  /**
+   * The browser's recording `recordingId` of this activation began `pcmOffsetMs` before the first audio sample it
+   * sent to the voice service: the voice segments of this media connection can be placed on that recording.
+   */
+  linkRecording(id: string, recordingId: string, pcmOffsetMs: number) {
+    const runtime = this.running.get(id);
+    if (!runtime?.evaluation.recordAudio || !isVoiceAdapter(runtime.adapter)) return;
+    const connectionId = runtime.adapter.mediaConnectionId;
+    if (connectionId) this.voiceTimeline.link(id, recordingId, connectionId, pcmOffsetMs);
+  }
+  /** The therapist asks to learn the patient's voice again (someone else's voice was learned, or it changed). */
+  async relearnVoice(id: string, actor: string) {
+    const runtime = this.runtime(id);
+    const e = runtime.evaluation;
+    if (terminal(e.status)) throw new AppError(409, 'La sesión ya está cerrada.');
+    const adapter = runtime.adapter;
+    if (!isVoiceAdapter(adapter) || !adapter.resetVoiceProfile || !e.voiceProfile)
+      throw new AppError(409, 'La separación de voces no está disponible en esta sesión.');
+    let snapshot;
+    try {
+      snapshot = await adapter.resetVoiceProfile();
+    } catch (error) {
+      if (error instanceof ConversationError && error.code === 'NOT_SUPPORTED')
+        throw new AppError(409, 'El servicio de voz no tiene activada la separación de voces.');
+      throw new AppError(502, 'No se pudo pedir al servicio de voz que vuelva a aprender la voz.');
+    }
+    e.voiceProfile = { ...snapshot, at: new Date().toISOString() };
+    this.store.audit(actor, 'voice_profile.relearn', id);
+    this.publish(runtime);
+    return this.get(id);
+  }
   setMediaState(id: string, patch: { captureState?: CaptureState; playbackState?: PlaybackState }) {
     const runtime = this.running.get(id);
     if (!runtime || terminal(runtime.evaluation.status)) return;
@@ -2329,10 +2368,32 @@ export class Sessions {
    * reduced here to counts (words, syllables, fillers, repetitions); only the open answers feed the lexical
    * diversity, whose last words stay in memory and are never stored.
    */
-  private recordSpeech(runtime: Runtime, speech: SpeechSummary | undefined, text: string | null, stamp: Stamp | undefined, turnId: string) {
+  private speechRecord(runtime: Runtime): SpeechRecord {
+    return (runtime.evaluation.speech ??= { schemaVersion: 1, turns: [], dropped: 0, lexical: { window: MATTR_WINDOW, windows: 0, ttrSum: 0, tokens: 0 } });
+  }
+  /**
+   * `speaker` is whose voice the turn was (SPEAKER_SEPARATION). A turn entirely in another voice (a clinician in the
+   * room) is left out of every speech measure and marker; it is only remembered by id, so the report can leave out
+   * what the protocol made of it. In a turn where another voice also spoke, the voice service already measured the
+   * patient's segments only, but the words cannot be split: the text is not counted.
+   */
+  private recordSpeech(
+    runtime: Runtime,
+    speech: SpeechSummary | undefined,
+    text: string | null,
+    stamp: Stamp | undefined,
+    turnId: string,
+    speaker?: TurnSpeaker,
+  ) {
+    if (speaker === 'other') {
+      const list = (this.speechRecord(runtime).otherVoice ??= []);
+      if (list.length < OTHER_VOICE_MAX && !list.includes(turnId)) list.push(turnId);
+      return;
+    }
     if (!speech) return;
-    const e = runtime.evaluation;
-    const record = (e.speech ??= { schemaVersion: 1, turns: [], dropped: 0, lexical: { window: MATTR_WINDOW, windows: 0, ttrSum: 0, tokens: 0 } });
+    const record = this.speechRecord(runtime);
+    const otherVoice = speaker === 'mixed';
+    const counted = otherVoice ? null : text;
     let node: ReturnType<NonNullable<Runtime['protocol']>['loaded']['node']> | null = null;
     try {
       node = stamp && runtime.protocol ? runtime.protocol.loaded.node(stamp.focus) : null;
@@ -2348,15 +2409,20 @@ export class Sessions {
       at: new Date().toISOString(),
       transcribed: text !== null,
       acoustic: speech,
-      text: text === null ? null : measureText(text),
+      text: counted === null ? null : measureText(counted),
+      ...(otherVoice ? { otherVoice: true } : {}),
     };
     if (record.turns.length < SPEECH_TURNS_MAX) record.turns.push(turn);
     else record.dropped++;
     // How it sounded, before what it said is interpreted: adapted listening may already apply to this very turn.
-    this.noteDifficulty(runtime, turnId, turnMarkers({ acoustic: speech, text: turn.text, shortAnswer: answerLength === 'short' && !turn.memory }));
-    if (text !== null && answerLength === 'open' && node?.type === 'question') {
+    this.noteDifficulty(
+      runtime,
+      turnId,
+      turnMarkers({ acoustic: speech, text: turn.text, transcribed: turn.transcribed, shortAnswer: answerLength === 'short' && !turn.memory }),
+    );
+    if (counted !== null && answerLength === 'open' && node?.type === 'question') {
       runtime.lexicon ??= new LexicalWindow(record.lexical.window);
-      for (const word of tokens(text)) {
+      for (const word of tokens(counted)) {
         if (isFiller(word)) continue;
         record.lexical.tokens++;
         const ttr = runtime.lexicon.push(word);
@@ -2478,6 +2544,26 @@ export class Sessions {
       this.store.audit('system', event.code === 'SERVICE_RESTARTED' ? 'adapter.service_restarted' : 'adapter.error', id);
     } else if (runtime.evaluation.status !== 'active') return;
     else if (event.type === 'state') runtime.evaluation.assistantState = event.state;
+    else if (event.type === 'voice-segment') {
+      // Only useful against the recording: kept when the audio is recorded, never otherwise.
+      if (runtime.evaluation.recordAudio) {
+        try {
+          this.voiceTimeline.segment(id, event);
+        } catch {
+          this.store.audit('system', 'voice_timeline.error', id);
+        }
+      }
+      return;
+    } else if (event.type === 'voice-profile') {
+      runtime.evaluation.voiceProfile = {
+        state: event.state,
+        speechMs: event.speechMs,
+        targetMs: event.targetMs,
+        mixed: event.mixed,
+        relearned: event.relearned,
+        at: new Date().toISOString(),
+      };
+    }
     else if (event.type === 'playback') {
       this.onPlayback(runtime, event);
       return;
@@ -2532,7 +2618,7 @@ export class Sessions {
       const stamp = runtime.turns.get(event.inputTurnId);
       const closed = this.closeTurn(runtime, event.inputTurnId);
       // Voice that could not be transcribed still tells how the person speaks (and how often it happens).
-      if (closed) this.recordSpeech(runtime, event.speech, null, stamp, event.inputTurnId);
+      if (closed) this.recordSpeech(runtime, event.speech, null, stamp, event.inputTurnId, event.speaker);
       if (!closed || !wasHolder || runtime.holder) return;
       const c = runtime.protocol;
       const st = c.state;
@@ -2583,7 +2669,7 @@ export class Sessions {
       if (event.type === 'patient-transcript') {
         this.closeTurn(runtime, event.inputTurnId);
         runtime.timedOut.delete(event.inputTurnId);
-        this.recordSpeech(runtime, event.speech, event.text.trim() || null, turnStamp, event.eventId ?? event.inputTurnId);
+        this.recordSpeech(runtime, event.speech, event.text.trim() || null, turnStamp, event.eventId ?? event.inputTurnId, event.speaker);
       }
       if (event.type === 'patient-transcript' && !event.text.trim()) return;
       const patient = event.type === 'patient-transcript';
@@ -2602,6 +2688,8 @@ export class Sessions {
           at: new Date().toISOString(),
           ...(event.turnId ? { turnId: event.turnId } : {}),
           ...(patient ? {} : { status: 'complete' as const }),
+          // Marked, still processed as an answer: the protocol flow does not depend on whose voice it was.
+          ...(event.type === 'patient-transcript' && (event.speaker === 'other' || event.speaker === 'mixed') ? { speaker: event.speaker } : {}),
         });
       }
       if (!patient && event.turnId && isVoiceAdapter(runtime.adapter) && runtime.mediaCloser)

@@ -24,6 +24,8 @@ export class FakeConversationService {
   frames: number[] = [];
   pcm: Buffer[] = [];
   drained: { generation: number; utteranceId: string }[] = [];
+  /** Media connection id per evaluation, as Node opened it (the clock of the voice segments). */
+  connectionIds = new Map<string, string>();
   private sockets = new Map<string, { ws: WebSocket; generation: number }>();
   private aborted = new Set<string>();
   private http: Server;
@@ -61,6 +63,7 @@ export class FakeConversationService {
   private attach(ws: WebSocket, id: string, generation: number, connectionId?: string) {
     this.connections++;
     this.sockets.set(id, { ws, generation });
+    if (connectionId) this.connectionIds.set(id, connectionId);
     // Private handshake: the pipeline is up; the adapter only reports ready after it.
     if (connectionId) ws.send(JSON.stringify({ version: 1, generation, type: 'media.ready', connectionId, instanceId: INSTANCE }));
     ws.on('message', (data: RawData, isBinary: boolean) => {

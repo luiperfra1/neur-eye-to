@@ -12,6 +12,8 @@ const READY_TIMEOUT_MS = 20000;
 const MAX_BUFFERED_BYTES = 64 * 1024;
 const METER_INTERVAL_MS = 70;
 const SILENT_FRAME = new Uint8Array(FRAME_BYTES);
+/** Audio in one PCM frame (16-bit samples at the input rate). */
+const FRAME_MS = (FRAME_BYTES / 2 / INPUT_RATE) * 1000;
 
 export type VoiceStatus = 'idle' | 'starting' | 'live';
 export type VoiceInputState = 'silent' | 'ambient' | 'speech';
@@ -101,6 +103,8 @@ type Run = {
   merger?: ChannelMergerNode;
   recordSource?: MediaStreamAudioSourceNode;
   recorder?: SessionRecorder;
+  /** The recording has been placed against the audio sent to the server (once per activation). */
+  aligned?: boolean;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -435,6 +439,16 @@ export function useConversationAudio(
         if (!(event.data instanceof Uint8Array) || event.data.byteLength !== FRAME_BYTES) return;
         if (ws.bufferedAmount > MAX_BUFFERED_BYTES)
           return fail(run, 'BACKPRESSURE', { pause: true });
+        if (!run.aligned) {
+          run.aligned = true;
+          const recorder = run.recorder;
+          if (recorder && recorder.startedAt > 0) {
+            // This frame holds the 20 ms just captured: its first sample is the start of the audio the server
+            // times the voice segments on. Its recording time lets them be placed on the recording.
+            const pcmOffsetMs = Math.round(performance.now() - recorder.startedAt - FRAME_MS);
+            ws.send(JSON.stringify({ version: 1, type: 'recording.align', recordingId: recorder.id, pcmOffsetMs }));
+          }
+        }
         if (micMutedRef.current) {
           // Keep sending pure silence frames so VAD closes cleanly and TTS playback stays live without pausing.
           ws.send(SILENT_FRAME);

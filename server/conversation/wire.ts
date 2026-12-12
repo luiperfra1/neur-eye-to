@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { speechSummary } from '../../shared/speech';
+import { turnSpeaker, voiceLabel, voiceProfileSnapshot, voiceSpan } from '../../shared/voice';
 
 export const PCM = {
   version: 'pcm-v1',
@@ -33,13 +34,41 @@ export const internalEvent = z.discriminatedUnion('type', [
       confidence: z.number().min(0).max(1).optional(),
       /** How the turn was spoken: numbers only (SPEECH_FEATURES in the voice service). */
       speech: speechSummary.optional(),
+      /** Whose voice the turn was (SPEAKER_SEPARATION), once the patient's voice is learned. */
+      speaker: turnSpeaker.optional(),
     })
     .strict(),
   // The person began to speak; carries no content, only lets Node bind the transcript to a step.
   z.object({ ...base, type: z.literal('patient.speech_started'), inputTurnId: opaqueId }).strict(),
   // Voice activity ended for this logical turn; the transcript (or an empty end) is still expected.
   z.object({ ...base, type: z.literal('patient.speech_stopped'), inputTurnId: opaqueId }).strict(),
-  z.object({ ...base, type: z.literal('patient.turn_empty'), inputTurnId: opaqueId, speech: speechSummary.optional() }).strict(),
+  z
+    .object({
+      ...base,
+      type: z.literal('patient.turn_empty'),
+      inputTurnId: opaqueId,
+      speech: speechSummary.optional(),
+      speaker: turnSpeaker.optional(),
+    })
+    .strict(),
+  // Whose voice one speech segment was, and where it lies in this media connection's audio (ms since its first
+  // sample). Sent again when the label changes (the voice was learned from it). Never the voiceprint.
+  z
+    .object({
+      ...base,
+      type: z.literal('patient.voice_segment'),
+      connectionId: opaqueId,
+      segment: z.number().int().min(0).max(10_000_000),
+      startMs: z.number().int().min(0).max(86_400_000),
+      endMs: z.number().int().min(0).max(86_400_000),
+      label: voiceLabel,
+      score: z.number().min(-1).max(1).nullable(),
+      mixed: z.boolean(),
+      spans: z.array(voiceSpan).max(64),
+    })
+    .strict(),
+  // Learning the patient's voice: its state for the console.
+  z.object({ ...base, type: z.literal('voice.profile'), ...voiceProfileSnapshot.shape }).strict(),
   z
     .object({
       ...base,
@@ -111,6 +140,16 @@ export const clientMessage = z.discriminatedUnion('type', [
     })
     .strict(),
   z.object({ version: z.literal(1), type: z.literal('heartbeat') }).strict(),
+  // Where this activation's recording stands against the audio sent on this socket: the recording time of the
+  // first PCM sample. With it, the speech segments the voice service times can be placed on the recording.
+  z
+    .object({
+      version: z.literal(1),
+      type: z.literal('recording.align'),
+      recordingId: z.string().uuid(),
+      pcmOffsetMs: z.number().int().min(-10_000).max(600_000),
+    })
+    .strict(),
 ]);
 export type ClientMessage = z.infer<typeof clientMessage>;
 
@@ -146,6 +185,9 @@ export const controlAck = z
   .strict();
 export const detachAck = z
   .object({ requestId: opaqueId, generation, connectionId: opaqueId, ack: z.literal(true) })
+  .strict();
+export const voiceProfileAck = z
+  .object({ requestId: opaqueId, generation, ...voiceProfileSnapshot.shape })
   .strict();
 export const turnResult = z.union([
   z.object({ requestId: opaqueId, turnId: opaqueId, generation, text: text.min(1) }).strict(),

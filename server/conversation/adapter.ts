@@ -1,5 +1,6 @@
 import type { AssistantState } from '../../shared/domain';
 import type { SpeechSummary } from '../../shared/speech';
+import type { TurnSpeaker, VoiceLabel, VoiceProfileSnapshot, VoiceSpan } from '../../shared/voice';
 import type { PromptBundle } from '../prompts';
 
 export type AdapterEvent =
@@ -16,6 +17,8 @@ export type AdapterEvent =
       confidence?: number;
       /** How the turn was spoken (numbers only), when the voice service measures it. */
       speech?: SpeechSummary;
+      /** Whose voice the turn was, once the voice service has learned the patient's. */
+      speaker?: TurnSpeaker;
     }
   | {
       type: 'delta';
@@ -25,7 +28,21 @@ export type AdapterEvent =
     }
   | { type: 'speech-started'; generation: number; inputTurnId: string }
   | { type: 'speech-stopped'; generation: number; inputTurnId: string }
-  | { type: 'turn-empty'; generation: number; inputTurnId: string; speech?: SpeechSummary }
+  | { type: 'turn-empty'; generation: number; inputTurnId: string; speech?: SpeechSummary; speaker?: TurnSpeaker }
+  /** Whose voice one speech segment was, on the clock of one media connection's audio. */
+  | {
+      type: 'voice-segment';
+      generation: number;
+      connectionId: string;
+      segment: number;
+      startMs: number;
+      endMs: number;
+      label: VoiceLabel;
+      score: number | null;
+      mixed: boolean;
+      spans: VoiceSpan[];
+    }
+  | ({ type: 'voice-profile'; generation: number } & VoiceProfileSnapshot)
   /** Python's playback of an utterance began / finished sending audio (not yet «heard»: that is the browser drain). */
   | { type: 'playback'; phase: 'begin' | 'end'; generation: number; utteranceId: string }
   | { type: 'interrupted'; turnId: string; generation: number; textComplete: boolean }
@@ -148,6 +165,10 @@ export interface VoiceConversationAdapter extends ConversationAdapter {
   readonly detachPending?: boolean;
   receivePcm(chunk: Buffer): void;
   playbackDrained(utteranceId: string, generation: number): void;
+  /** The media connection in use (its audio is the clock of the voice segments), or null. */
+  readonly mediaConnectionId?: string | null;
+  /** Forget the patient's voice and learn it again from the next answers. */
+  resetVoiceProfile?(): Promise<VoiceProfileSnapshot>;
 }
 export const isVoiceAdapter = (adapter: ConversationAdapter): adapter is VoiceConversationAdapter =>
   (adapter as Partial<VoiceConversationAdapter>).voice === true;

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import re
@@ -9,7 +10,8 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI, Request, WebSocket
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from pydantic import ValidationError
 from loguru import logger
 
 from config import Settings, load_settings
@@ -17,7 +19,8 @@ from instance import INSTANCE_HEADER, INSTANCE_ID
 from logging_setup import configure_logging
 from context import SessionContext
 from pipeline import Engine, PipecatEngine, PipelineBuildError
-from schemas import OPAQUE_ID, AssistRequest, BridgeRequest, ClassifyAnswer, ClinicalReportRequest, DetachMedia, Control, CreateSession, LlmSelection, SpeakUtterance, TtsPaceRequest, Turn
+from recording_tracks import MAX_INPUT_BYTES, TrackError, parse_request, render_track
+from schemas import OPAQUE_ID, AssistRequest, BridgeRequest, ClassifyAnswer, ClinicalReportRequest, DetachMedia, Control, CreateSession, LlmSelection, SpeakUtterance, TrackRequest, TtsPaceRequest, Turn, VoiceProfileRequest
 from session_manager import ServiceError, SessionManager
 
 
@@ -105,6 +108,31 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None, p
     @app.post("/internal/sessions/{evaluation_id}/media/detach")
     async def detach(evaluation_id: str, body: DetachMedia) -> dict[str, Any]:
         return await manager.detach_media(evaluation_id, body)
+
+    @app.post("/internal/sessions/{evaluation_id}/voice-profile")
+    async def voice_profile(evaluation_id: str, body: VoiceProfileRequest) -> dict[str, Any]:
+        return manager.reset_voice(evaluation_id, body)
+
+    @app.post("/internal/recordings/track")
+    async def recording_track(request: Request) -> Response:
+        # One track of a recording, rendered in memory for this request; neither the file nor the track is kept.
+        declared = request.headers.get("content-length")
+        if declared is None or not declared.isdigit() or int(declared) > MAX_INPUT_BYTES:
+            return JSONResponse({"code": "TOO_LARGE"}, status_code=413)
+        body = await request.body()
+        if len(body) > MAX_INPUT_BYTES:
+            return JSONResponse({"code": "TOO_LARGE"}, status_code=413)
+        try:
+            meta, data = parse_request(body)
+            spec = TrackRequest.model_validate(meta)
+            wav = await asyncio.to_thread(
+                render_track, data, spec.track, [(span.startMs, span.endMs) for span in spec.patient]
+            )
+        except ValidationError:
+            return JSONResponse({"code": "BAD_REQUEST"}, status_code=422)
+        except TrackError as error:
+            return JSONResponse({"code": error.code}, status_code=422)
+        return Response(wav, media_type="audio/wav")
 
     @app.post("/internal/sessions/{evaluation_id}/turns")
     async def turn(evaluation_id: str, body: Turn) -> dict[str, Any]:

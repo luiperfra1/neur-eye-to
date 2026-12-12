@@ -234,6 +234,7 @@ Los umbrales están en `config/clinical/speech-indicators.v1.json → quality`:
 | Qué | Dónde |
 | --- | --- |
 | Activar o desactivar la medida | `SPEECH_FEATURES=true\|false` (servicio de voz; por defecto `true`) |
+| Otras voces fuera de las medidas | `SPEAKER_SEPARATION=true\|false` (servicio de voz; por defecto `true`): los segmentos de otra voz no entran en el resumen del turno; un turno entero de otra voz no se registra (solo su id, para no contarlo en «respuestas fuera de lugar»); en un turno con otra voz dentro se guardan los números de los segmentos del paciente pero no los recuentos de palabras. Las peticiones de repetición (`repeat_requests`) salen del protocolo y no se filtran. Ver `services/conversation/speaker_voice.py` y `docs/conversation-integration.md` |
 | Indicadores, márgenes, umbrales, fuentes | `config/clinical/speech-indicators.v1.json`, validado al cargar |
 | Acústica | `services/conversation/speech_features.py`, `stt_factory.py` (`SpeechMeasuring`) |
 | Texto | `server/speech/text.ts` |

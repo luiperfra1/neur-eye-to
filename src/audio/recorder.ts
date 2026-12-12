@@ -31,7 +31,8 @@ export class SessionRecorder {
   private recorder: MediaRecorder;
   private seq = 0;
   private queue: Promise<void> = Promise.resolve();
-  private startedAt = 0;
+  /** performance.now() when recording began: time 0 of the file, for aligning it with the audio sent to the server. */
+  startedAt = 0;
   private failed = false;
   private stopping: Promise<void> | null = null;
 

@@ -26,6 +26,7 @@ import {
   answerProposal,
   assistAck,
   bridgeAck,
+  voiceProfileAck,
   INSTANCE_HEADER,
   type InternalEvent,
 } from './wire';
@@ -52,6 +53,8 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
   private socket: WebSocket | null = null;
   private sink: MediaSink | null = null;
   private pendingDetach: string | null = null;
+  /** The media connection whose audio the voice segments are timed on (kept after it closes, for late messages). */
+  mediaConnectionId: string | null = null;
   private detaching: Promise<void> | null = null;
   /** Python process that created the session. A different one can never confirm or continue it. */
   instanceId: string | null = null;
@@ -323,6 +326,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
             settle.reject(new ConversationError('SERVICE_RESTARTED'));
           } else if (event.generation === generation && event.connectionId === connectionId) {
             ready = true;
+            this.mediaConnectionId = connectionId;
             settle.resolve();
           } else settle.reject(new ConversationError('INVALID_RESPONSE'));
         } else if (event?.type === 'service.error')
@@ -388,6 +392,7 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
           text: event.text,
           ...(event.confidence === undefined ? {} : { confidence: event.confidence }),
           ...(event.speech ? { speech: event.speech } : {}),
+          ...(event.speaker ? { speaker: event.speaker } : {}),
         });
         break;
       case 'patient.turn_empty':
@@ -396,8 +401,19 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
           generation: event.generation,
           inputTurnId: event.inputTurnId,
           ...(event.speech ? { speech: event.speech } : {}),
+          ...(event.speaker ? { speaker: event.speaker } : {}),
         });
         break;
+      case 'patient.voice_segment': {
+        const { version: _v, type: _t, ...segment } = event;
+        this.emit({ type: 'voice-segment', ...segment });
+        break;
+      }
+      case 'voice.profile': {
+        const { version: _v, type: _t, ...profile } = event;
+        this.emit({ type: 'voice-profile', ...profile });
+        break;
+      }
       case 'patient.speech_stopped':
         this.emit({ type: 'speech-stopped', generation: event.generation, inputTurnId: event.inputTurnId });
         break;
@@ -589,6 +605,21 @@ export class PipecatAdapter implements VoiceConversationAdapter, ProtocolVoice {
     )
       throw new ConversationError('INVALID_RESPONSE');
     return out;
+  }
+  async resetVoiceProfile() {
+    if (this.stopped) throw new ConversationError('NOT_ACTIVE');
+    const requestId = randomUUID();
+    const generation = this.generation;
+    const out = await this.call(
+      'POST',
+      `/${this.evaluationId}/voice-profile`,
+      { requestId, generation, action: 'reset' },
+      voiceProfileAck,
+      this.config.controlTimeoutMs,
+    );
+    if (out.requestId !== requestId) throw new ConversationError('INVALID_RESPONSE');
+    const { requestId: _r, generation: _g, ...snapshot } = out;
+    return snapshot;
   }
   playbackDrained(utteranceId: string, generation: number) {
     if (generation !== this.generation || this.socket?.readyState !== WebSocket.OPEN) return;

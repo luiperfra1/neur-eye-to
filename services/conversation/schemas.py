@@ -153,6 +153,25 @@ class LlmSelection(Strict):
     ollamaModel: str = Field(min_length=1, max_length=180, pattern=r"^[A-Za-z0-9][A-Za-z0-9._\-/]{0,120}(:[A-Za-z0-9._\-]{1,60})?$")
 
 
+class VoiceProfileRequest(Strict):
+    requestId: str = Field(pattern=OPAQUE_ID)
+    generation: int = Field(ge=0, le=1_000_000)
+    action: Literal["reset"]
+
+
+class TrackSpan(Strict):
+    startMs: int = Field(ge=0, le=86_400_000)
+    endMs: int = Field(ge=0, le=86_400_000)
+
+
+class TrackRequest(Strict):
+    """What to cut from a session recording: the channel and, for the microphone, the spans to keep."""
+
+    track: Literal["patient", "other", "assistant"]
+    # Recording time of the spans that are the patient's voice (uncertain and unjudged speech included).
+    patient: list[TrackSpan] = Field(default_factory=list, max_length=20_000)
+
+
 class DrainedMessage(Strict):
     version: Literal[1]
     generation: int
@@ -174,5 +193,7 @@ OUTBOUND_TYPES = frozenset(
         "playback.end",
         "playback.clear",
         "service.error",
+        "patient.voice_segment",
+        "voice.profile",
     }
 )

@@ -84,6 +84,15 @@ class Settings:
     report_timeout_secs: float = 150.0
     # Numeric measures of how the person speaks (timing, pitch, voice), computed in memory per segment.
     speech_features: bool = True
+    # Whose voice each segment is (speaker_voice.py): the patient's voice is learned from their first answers and
+    # another voice (a clinician in the room) is kept out of the speech measures and the patient's track. Local
+    # model, downloaded once from the Hugging Face hub; the voiceprint lives in memory only.
+    speaker_separation: bool = True
+    speaker_model_repo: str = "Wespeaker/wespeaker-voxceleb-campplus"
+    speaker_model_file: str = "voxceleb_CAM++.onnx"
+    speaker_enroll_secs: float = 10.0
+    speaker_patient_threshold: float = 0.45
+    speaker_other_threshold: float = 0.25
 
 
 def _int(env: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -210,6 +219,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     vad_stop = _float(env, "VAD_STOP_SECS", Settings.vad_stop_secs, 0.1, 5.0)
     # Same unit and range (0–30000 ms) as the Node profile.
     grace = _float(env, "PROTOCOL_USER_TURN_GRACE_MS", Settings.user_turn_grace_secs * 1000, 0, 30_000) / 1000
+    patient_threshold = _float(env, "SPEAKER_PATIENT_THRESHOLD", Settings.speaker_patient_threshold, -1.0, 1.0)
+    other_threshold = _float(env, "SPEAKER_OTHER_THRESHOLD", Settings.speaker_other_threshold, -1.0, 1.0)
+    if other_threshold > patient_threshold:
+        raise ConfigError("SPEAKER_OTHER_THRESHOLD must not be above SPEAKER_PATIENT_THRESHOLD")
     return Settings(
         token=token,
         llm_provider=llm_provider,
@@ -265,4 +278,10 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         report_max_tokens=_int(env, "REPORT_MAX_TOKENS", Settings.report_max_tokens, 256, 8192),
         report_timeout_secs=_float(env, "REPORT_TIMEOUT_SECS", Settings.report_timeout_secs, 10.0, 600.0),
         speech_features=_bool(env, "SPEECH_FEATURES", Settings.speech_features),
+        speaker_separation=_bool(env, "SPEAKER_SEPARATION", Settings.speaker_separation),
+        speaker_model_repo=_clean_env(env.get("SPEAKER_MODEL_REPO")) or Settings.speaker_model_repo,
+        speaker_model_file=_clean_env(env.get("SPEAKER_MODEL_FILE")) or Settings.speaker_model_file,
+        speaker_enroll_secs=_float(env, "SPEAKER_ENROLL_SECS", Settings.speaker_enroll_secs, 4.0, 60.0),
+        speaker_patient_threshold=patient_threshold,
+        speaker_other_threshold=other_threshold,
     )

@@ -170,7 +170,8 @@ const COMPUTE: Record<string, (s: { turns: SpeechTurn[]; record: SpeechRecord; r
     return ok((lost / voiced.length) * 100, `${lost} de ${voiced.length} turnos con voz`);
   },
   words_per_answer: ({ turns, q }) => {
-    const open = turns.filter((t) => t.transcribed && t.answerLength === 'open' && t.nodeType === 'question');
+    // A turn where another voice also spoke keeps no word counts (`text` null): it is not an answer to count here.
+    const open = turns.filter((t) => t.transcribed && t.text && t.answerLength === 'open' && t.nodeType === 'question');
     if (open.length < q.minOpenAnswers) return no(`menos de ${q.minOpenAnswers} respuestas abiertas`);
     return ok(sum(open.map((t) => t.text!.words)) / open.length, `${open.length} respuestas abiertas`);
   },
@@ -188,8 +189,8 @@ const COMPUTE: Record<string, (s: { turns: SpeechTurn[]; record: SpeechRecord; r
     const n = sum(r.map((t) => t.acoustic.longPauses));
     return ok(n / (ms / 60_000), `${n} en ${seconds(ms)} de habla`);
   },
-  off_target: ({ result }) => {
-    const off = (result.invalidAttempts ?? []).filter((a) => a.reason === 'ambiguous' || a.reason === 'not_pertinent').length;
+  off_target: ({ record, result }) => {
+    const off = offTarget(record, result);
     const total = (result.answers ?? []).filter((a) => a.source === 'patient').length + off;
     if (total < 5) return no('menos de 5 respuestas de la persona');
     return ok((off / total) * 100, `${off} de ${total} respuestas`);
@@ -199,6 +200,13 @@ const COMPUTE: Record<string, (s: { turns: SpeechTurn[]; record: SpeechRecord; r
     return ok(n, `${result.tasks.length} tareas presentadas`);
   },
 };
+/** Answers that did not fit the question, leaving out those spoken in another voice than the patient's. */
+function offTarget(record: SpeechRecord | undefined, result: ProtocolResult) {
+  const other = new Set(record?.otherVoice ?? []);
+  return (result.invalidAttempts ?? []).filter(
+    (a) => (a.reason === 'ambiguous' || a.reason === 'not_pertinent') && !(a.inputTurnId && other.has(a.inputTurnId)),
+  ).length;
+}
 function rateTurns(turns: SpeechTurn[], q: Quality) {
   return turns.filter(
     (t) => spoken(t) && t.transcribed && t.text && t.text.words >= q.rateMinWords && t.acoustic.speechMs >= q.rateMinSpeechMs && t.acoustic.voicedSegments > 0,
@@ -249,11 +257,11 @@ export function speechValues(e: Evaluation, result: ProtocolResult, cfg = loadSp
     voiceWithoutText: voiced.filter((t) => !t.transcribed).length,
     speechSeconds: Math.round(sum(voiced.map((t) => t.acoustic.speechMs)) / 1000),
     words: sum(turns.map((t) => t.text?.words ?? 0)),
-    openAnswers: turns.filter((t) => t.transcribed && t.answerLength === 'open' && t.nodeType === 'question').length,
+    openAnswers: turns.filter((t) => t.transcribed && t.text && t.answerLength === 'open' && t.nodeType === 'question').length,
     snrDb: snr === null ? null : Math.round(snr),
     noisy: snr !== null && snr < cfg.quality.minSnrDb,
     dropped: record?.dropped ?? 0,
-    offTarget: (result.invalidAttempts ?? []).filter((a) => a.reason === 'ambiguous' || a.reason === 'not_pertinent').length,
+    offTarget: offTarget(record, result),
   };
   const values = new Map<string, Computed>();
   if (!record || !turns.length) {

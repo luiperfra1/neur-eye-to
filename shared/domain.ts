@@ -1,6 +1,7 @@
 import type { ClinicalReport } from './clinical';
 import type { ProtocolExecution, ProtocolResult } from './protocol';
 import type { SpeechRecord } from './speech';
+import type { TimelineSegment, VoiceProfile } from './voice';
 import { z } from 'zod';
 
 export const difficultyKeys = [
@@ -66,6 +67,8 @@ export type Message = {
   audioInterrupted?: boolean;
   /** The text stays in the chat but its audio was never delivered; the code names the technical cause. */
   audioFailure?: 'tts' | 'connection' | 'timeout' | 'rejected' | 'not_confirmed';
+  /** Patient turns only: the voice service heard another voice than the patient's (all of it, or part of it). */
+  speaker?: 'other' | 'mixed';
 };
 export type Scale = {
   id: string;
@@ -112,6 +115,8 @@ export type Evaluation = {
   clinicalReport?: ClinicalReport;
   /** How the person spoke, turn by turn: numbers measured by the voice service, never audio or words. */
   speech?: SpeechRecord;
+  /** Learning the patient's voice (SPEAKER_SEPARATION) while the session runs; absent when the service does not do it. */
+  voiceProfile?: VoiceProfile;
   /** The Python process that created the voice session is gone: this conversation can never continue or be confirmed closed. */
   continuityLost?: boolean;
   /** Present while a close is unconfirmed: «pending» until the voice service acknowledges, «failed» if it could not. */
@@ -148,6 +153,8 @@ export type RecordingPart = {
   bytes: number;
   /** False when the browser never confirmed the end (closed tab, lost connection): playable up to the last piece. */
   finished: boolean;
+  /** Whose voice each speech segment was, on this recording's clock; absent when it was not aligned. */
+  timeline?: TimelineSegment[];
 };
 export type User = { id: string; username: string; name: string; role: 'therapist' };
 export type Audit = { id: string; at: string; actor: string; action: string; entityId: string };

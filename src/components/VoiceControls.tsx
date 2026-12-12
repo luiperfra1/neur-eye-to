@@ -1,6 +1,7 @@
-import { Mic, MicOff, Volume2, VolumeX, CircleAlert } from 'lucide-react';
+import { Mic, MicOff, Volume2, VolumeX, CircleAlert, AudioLines, RotateCcw } from 'lucide-react';
 import { Button } from '../components';
 import type { VoiceInputState, VoiceIssue, VoiceStatus } from '../hooks/useConversationAudio';
+import type { VoiceProfile } from '../../shared/voice';
 
 const INPUT_STATE_LABEL: Record<VoiceInputState, string> = {
   silent: 'Sin señal',
@@ -42,6 +43,9 @@ export function VoiceControls({
   onResumeAudio,
   recording = false,
   recordingIssue = null,
+  voiceProfile,
+  onRelearnVoice,
+  relearnBusy = false,
 }: {
   status: VoiceStatus;
   issue: VoiceIssue | null;
@@ -65,6 +69,10 @@ export function VoiceControls({
   /** The audio of this activation is being recorded (consent given when the evaluation started). */
   recording?: boolean;
   recordingIssue?: string | null;
+  /** Learning the patient's voice, to keep other voices out of their measures; absent when the service does not. */
+  voiceProfile?: VoiceProfile;
+  onRelearnVoice?: () => void;
+  relearnBusy?: boolean;
 }) {
   const live = status === 'live';
   const starting = status === 'starting';
@@ -192,6 +200,9 @@ export function VoiceControls({
           </span>
         </label>
       ) : null}
+      {voiceProfile ? (
+        <PatientVoice profile={voiceProfile} onRelearn={onRelearnVoice} busy={relearnBusy} />
+      ) : null}
       {audioBlocked ? (
         <p className="voice-note" role="alert">
           <CircleAlert size={16} />
@@ -210,6 +221,46 @@ export function VoiceControls({
           <CircleAlert size={16} />
           <span>{issue.message} Puedes seguir con la entrada escrita.</span>
         </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Whose voice is the patient's: the voice service learns it from the first answers, then keeps any other voice
+ * (a clinician speaking in the room) out of the speech measures and of the patient's track of the recording.
+ */
+function PatientVoice({ profile, onRelearn, busy }: { profile: VoiceProfile; onRelearn?: () => void; busy: boolean }) {
+  const seconds = (ms: number) => Math.round(ms / 1000);
+  const text =
+    profile.state === 'learned'
+      ? 'aprendida'
+      : profile.state === 'learning'
+        ? `aprendiendo (${seconds(profile.speechMs)} de ${seconds(profile.targetMs)} s de respuestas)`
+        : 'no disponible: no se separan las voces';
+  return (
+    <div className="voice-profile" data-state={profile.state} data-testid="voice-profile">
+      <AudioLines size={16} aria-hidden="true" />
+      <span>
+        <strong>Voz del paciente:</strong> <span data-testid="voice-profile-state">{text}</span>
+        {profile.state === 'learning' && profile.mixed ? (
+          <small> · se oyen varias voces; se sigue aprendiendo con las siguientes respuestas</small>
+        ) : null}
+        {profile.state !== 'off' && profile.relearned > 0 ? (
+          <small> · reaprendida automáticamente {profile.relearned === 1 ? 'una vez' : `${profile.relearned} veces`}</small>
+        ) : null}
+      </span>
+      {profile.state !== 'off' && onRelearn ? (
+        <button
+          type="button"
+          className="text-link"
+          onClick={onRelearn}
+          disabled={busy}
+          data-testid="voice-profile-relearn"
+          title="Olvida la voz aprendida y la aprende de nuevo con las próximas respuestas del paciente"
+        >
+          <RotateCcw size={14} aria-hidden="true" /> Aprender de nuevo
+        </button>
       ) : null}
     </div>
   );

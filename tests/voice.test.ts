@@ -631,3 +631,29 @@ test('review-fast: the 200th message can complete from streaming and the history
     py.close();
   }
 });
+
+test('speaker separation: the voice service tells the enrollment state and whose voice a turn was, never the voiceprint', async () => {
+  const py = await fakePython();
+  const t = await boot(py);
+  try {
+    const generation = await enable(t);
+    const ws = t.ws();
+    assert.equal(await outcome(ws), 'open');
+    await until(() => py.sockets.length > 0);
+    const send = (e: object) => py.sockets[0]!.send(JSON.stringify({ version: 1, generation, ...e }));
+    send({ type: 'voice.profile', state: 'learning', speechMs: 4000, targetMs: 10000, mixed: true, relearned: 0 });
+    send({ type: 'patient.voice_segment', connectionId: 'c', segment: 0, startMs: 0, endMs: 900, label: 'unknown', score: null, mixed: false, spans: [] });
+    send({ type: 'patient.transcript', eventId: 'o:patient', turnId: 'o', inputTurnId: 'i-o', text: 'Ponga el mantel', speaker: 'other' });
+    await wait(200);
+    const e = (await (await t.request(`/evaluations/${t.evaluation.id}`)).json()) as import('../shared/domain').Evaluation;
+    assert.deepEqual(
+      { state: e.voiceProfile!.state, speechMs: e.voiceProfile!.speechMs, mixed: e.voiceProfile!.mixed },
+      { state: 'learning', speechMs: 4000, mixed: true },
+    );
+    assert.equal(e.messages.find((m) => m.role === 'patient')!.speaker, 'other');
+    assert.notEqual(e.status, 'error', 'the new events are part of the contract');
+  } finally {
+    await t.close();
+    py.close();
+  }
+});

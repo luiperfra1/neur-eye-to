@@ -15,7 +15,7 @@ from typing import Any, cast
 
 import numpy as np
 from loguru import logger
-from pipecat.frames.frames import ErrorFrame, Frame, TranscriptionFrame, VADUserStoppedSpeakingFrame
+from pipecat.frames.frames import ErrorFrame, Frame, InputAudioRawFrame, TranscriptionFrame, VADUserStoppedSpeakingFrame
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.whisper.stt import WhisperSTTService, WhisperSTTServiceMLX
 from pipecat.transcriptions.language import Language
@@ -24,6 +24,7 @@ from pipecat.utils.types import assert_given, require_given
 from typing_extensions import override
 
 from config import Settings
+from speaker_voice import VoiceLink, measure_voice
 from speech_features import SpeechMeter, analyze_segment
 from whisper_tuning import accept_segment, has_speech_energy, resolve_whisper_model
 
@@ -66,44 +67,75 @@ def _faster_whisper_loader(name: str, device: str, compute_type: str) -> Callabl
 
 class SpeechMeasuring:
     """Mixin for the segmented Whisper services: each segment is also measured (numbers only, see
-    speech_features) and handed to the session's SpeechMeter before its transcript leaves the service.
+    speech_features) and, with SPEAKER_SEPARATION, judged as the patient's voice or another one (speaker_voice),
+    before its transcript leaves the service.
 
     The time of each VAD stop is kept by segment number, so the measures of a segment can be placed on one
-    clock (pauses between segments, time to start answering). Relies on pipecat 1.17's segment numbering
-    (`_segment_count` at the stop, `_transcribing_segment` while `run_stt` runs), verified in that version;
-    without it the timing is simply left out."""
+    clock (pauses between segments, time to start answering), together with how many samples of this connection
+    had arrived by then: the segment's place in the audio stream, which the browser aligns with its recording.
+    Relies on pipecat 1.17's segment numbering (`_segment_count` at the stop, `_transcribing_segment` while
+    `run_stt` runs), verified in that version; without it the timing is simply left out."""
 
     meter: SpeechMeter | None = None
+    voice: VoiceLink | None = None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
-        if isinstance(frame, VADUserStoppedSpeakingFrame) and self.meter is not None:
-            stops: dict[int, float] = self.__dict__.setdefault("_speech_stops", {})
+        if isinstance(frame, InputAudioRawFrame):
+            self.__dict__["_samples"] = self.__dict__.get("_samples", 0) + len(frame.audio) // 2
+        elif isinstance(frame, VADUserStoppedSpeakingFrame) and (self.meter is not None or self.voice is not None):
+            stops: dict[int, tuple[float, int]] = self.__dict__.setdefault("_speech_stops", {})
             number = getattr(self, "_segment_count", None)
             if isinstance(number, int):
-                stops[number] = time.monotonic()
+                stops[number] = (time.monotonic(), int(self.__dict__.get("_samples", 0)))
                 for old in [k for k in stops if k < number - 8]:
                     del stops[old]
         await super().process_frame(frame, direction)  # type: ignore[misc]
 
     def _measure_task(self, audio_float: np.ndarray) -> asyncio.Task[Any] | None:
-        if self.meter is None:
+        meter, voice = self.meter, self.voice
+        embedder = voice.profile.embedder if voice is not None else None
+        if (meter is None or not meter.measures) and embedder is None:
             return None
         pad = float(getattr(self, "_trailing_silence_secs", 0.0) or 0.0)
-        return asyncio.create_task(asyncio.to_thread(analyze_segment, audio_float, pad_s=pad))
+        cfg = voice.profile.config if voice is not None else None
+
+        def work() -> tuple[Any, Any]:
+            measure = analyze_segment(audio_float, pad_s=pad) if meter is not None and meter.measures else None
+            sample = None
+            if embedder is not None and cfg is not None:
+                try:
+                    sample = measure_voice(
+                        embedder, audio_float, pad_s=pad, window_s=cfg.window_secs, hop_s=cfg.hop_secs, split_s=cfg.split_secs
+                    )
+                except Exception as error:  # whose voice it was is never worth losing the transcript
+                    logger.warning("voice embedding failed: {}", type(error).__name__)
+            return measure, sample
+
+        return asyncio.create_task(asyncio.to_thread(work))
 
     async def _report_measure(self, task: asyncio.Task[Any] | None, *, transcribed: bool, logprobs: list[float]) -> None:
-        meter = self.meter
-        if task is None or meter is None:
+        meter, voice = self.meter, self.voice
+        if task is None or (meter is None and voice is None):
             return
         try:
-            measure = await task
+            measure, sample = await task
         except Exception as error:  # a measurement problem never touches the transcript
             logger.warning("speech measure failed: {}", type(error).__name__)
             return
         number = getattr(self, "_transcribing_segment", None)
-        stops: dict[int, float] = self.__dict__.get("_speech_stops", {})
-        stop_at = stops.pop(number, None) if isinstance(number, int) else None
-        meter.add(measure, stop_at=stop_at, transcribed=transcribed, logprobs=logprobs)
+        stops: dict[int, tuple[float, int]] = self.__dict__.get("_speech_stops", {})
+        stop = stops.pop(number, None) if isinstance(number, int) else None
+        stop_at = stop[0] if stop else None
+        speaker = None
+        if voice is not None and sample is not None and stop is not None and isinstance(number, int):
+            # The segment ends where the stream stood at the VAD stop; it began its real length earlier.
+            end_ms = int(round(stop[1] * 1000 / 16000))
+            start_ms = max(0, end_ms - int(round(sample.duration_s * 1000)))
+            onset = stop_at - sample.duration_s + sample.lead_s if stop_at is not None else None
+            eligible = meter.answering(onset) if meter is not None else True
+            speaker = voice.observe(sample, number, start_ms, end_ms, eligible=eligible)
+        if meter is not None:
+            meter.add(measure, stop_at=stop_at, transcribed=transcribed, logprobs=logprobs, speaker=speaker)
 
 
 def _logprob(value: Any) -> float | None:

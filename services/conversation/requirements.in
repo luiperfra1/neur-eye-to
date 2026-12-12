@@ -4,4 +4,8 @@ uvicorn[standard]>=0.30,<1
 ptts==0.8.0
 pydantic>=2.7,<3
 numpy
+# Used directly (speaker_voice.py, recording_tracks.py); already pulled in by pipecat's whisper and silero extras.
+onnxruntime
+huggingface-hub
+av
 loguru
