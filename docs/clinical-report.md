@@ -38,7 +38,7 @@ Sección nueva (reglas `clinical-findings-2`): tres perfiles con 17 indicadores 
 - **Articulación y voz**, relacionado con el habla motora (variable 13).
 - **Lenguaje y coherencia**, relacionado con el lenguaje (variable 14).
 
-No hay valores de referencia: la primera valoración con medidas es la línea base de la persona y se describe su evolución. Cuando dos o más indicadores de un perfil cambian en la dirección que la literatura asocia a depresión, disartria o afasia, se recomienda valorar con el instrumento de la variable relacionada. Los informes generados antes de esta función siguen con `clinical-findings-1` y no tienen esta sección hasta que se regeneran. Método, umbrales, límites y bibliografía: [speech-indicators.md](speech-indicators.md).
+No hay valores de referencia: la primera valoración con medidas es la línea base de la persona y se describe su evolución. De estos indicadores no se deriva ninguna recomendación: la regla que recomendaba valorar con el instrumento de la variable relacionada cuando dos o más indicadores de un perfil cambiaban en la dirección que la literatura asocia a depresión, disartria o afasia está desactivada por defecto, porque no está justificada (`"recommendations": false` en `config/clinical/speech-indicators.v1.json`; detalles en [speech-indicators.md](speech-indicators.md)). Los informes generados antes de esta función siguen con `clinical-findings-1` y no tienen esta sección hasta que se regeneran. Método, umbrales, límites y bibliografía: [speech-indicators.md](speech-indicators.md).
 
 ## Correspondencias con los instrumentos
 

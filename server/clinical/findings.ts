@@ -8,7 +8,7 @@ import type { ProtocolResult } from '../../shared/protocol';
 import { DIFFICULTY_MARKER_LABEL, type DifficultyMarker } from '../../shared/speech';
 import { variableNames } from '../../shared/variables';
 import { loadDefinitionFor, type LoadedDefinition } from '../protocol/definition';
-import { buildSpeechFindings, speechNotes } from './speech';
+import { buildSpeechFindings, loadSpeechConfig, speechNotes } from './speech';
 
 /**
  * Findings of the clinical report, computed only by rules from the frozen results. A model never decides
@@ -143,7 +143,12 @@ export function previousEvaluations(current: Evaluation, all: Evaluation[]): Arr
     .map((x) => ({ e: x, result: x.result! }));
 }
 
-export function buildFindings(current: Evaluation, history: Evaluation[]): ClinicalFindings {
+export function buildFindings(
+  current: Evaluation,
+  history: Evaluation[],
+  options: { speechRecommendations?: boolean } = {},
+): ClinicalFindings {
+  const recommendFromSpeech = options.speechRecommendations ?? loadSpeechConfig().recommendations;
   const result = current.result;
   if (!result || result.kind !== 'protocol') throw new Error('The evaluation has no protocol result');
   const map = loadMapping();
@@ -244,9 +249,9 @@ export function buildFindings(current: Evaluation, history: Evaluation[]): Clini
   const r3 = result.structure?.rules.find((r) => r.id === 'R3');
   if (currentFull.patientSpoke && !domains.some((d) => d.variable === 13))
     recommendations.push(
-      `Disartria (variable 13): valorar la articulación en las respuestas de la persona${r3 ? ' (regla R3)' : ''}; el sistema no la marca de forma automática${speech.status === 'available' ? ', aunque los indicadores de «Habla y expresión» pueden orientar' : ''}.`,
+      `Disartria (variable 13): valorar la articulación en las respuestas de la persona${r3 ? ' (regla R3)' : ''}; el sistema no la marca de forma automática${recommendFromSpeech && speech.status === 'available' ? ', aunque los indicadores de «Habla y expresión» pueden orientar' : ''}.`,
     );
-  const speechExtra = speechNotes(speech, (v) => byVar.get(v)?.instrumentName ?? names.get(v)?.instrument ?? null);
+  const speechExtra = speechNotes(speech, (v) => byVar.get(v)?.instrumentName ?? names.get(v)?.instrument ?? null, recommendFromSpeech);
   recommendations.push(...speechExtra.recommendations);
   const missing = snap.tasks.total - snap.tasks.reached;
   if (result.outcome !== 'completed' && missing > 0)

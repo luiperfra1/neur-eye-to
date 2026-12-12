@@ -1,6 +1,7 @@
 {
   "version": "speech-indicators-1",
-  "description": "Indicadores de cómo habla la persona durante la actividad (no de lo que dice). Cada indicador tiene la dirección en que la literatura lo asocia a la condición de su perfil, un margen de cambio por debajo del cual se considera estable (orientativo, pendiente de calibrar con medidas test-retest en este equipo) y un rango de referencia opcional. No hay rangos de referencia validados para esta población y este dispositivo: mientras 'reference' sea null, la primera valoración es la línea base de la persona y las señales salen solo de su evolución.",
+  "description": "Indicadores de cómo habla la persona durante la actividad (no de lo que dice). Cada indicador tiene la dirección en que la literatura lo asocia a la condición de su perfil, un margen de cambio por debajo del cual se considera estable (orientativo, pendiente de calibrar con medidas test-retest en este equipo) y un rango de referencia opcional. No hay rangos de referencia validados para esta población y este dispositivo: mientras 'reference' sea null, la primera valoración es la línea base de la persona y las señales salen solo de su evolución. 'recommendations' en false: el informe describe los indicadores sin derivar de ellos ninguna recomendación, hasta que un estudio justifique la regla (dos o más indicadores de un perfil en la dirección descrita).",
+  "recommendations": false,
   "quality": {
     "minVoicedTurns": 5,
     "minSpeechSeconds": 10,

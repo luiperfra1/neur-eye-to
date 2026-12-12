@@ -19,6 +19,8 @@ const configSchema = z
   .object({
     version: z.string(),
     description: z.string(),
+    /** Whether the report derives recommendations from these indicators. Off until a study justifies the rule. */
+    recommendations: z.boolean(),
     quality: z
       .object({
         minVoicedTurns: z.number().int().min(1),
@@ -347,8 +349,16 @@ export function buildSpeechFindings(current: Session, previous: Session[], cfg =
 /** Indicators that point the way of the profile's condition: by evolution, or outside a configured range. */
 export const signals = (p: SpeechProfile) => p.indicators.filter((i) => i.trend === 'toward' || (i.outOfReference && i.trend !== 'away'));
 
-/** Recommendations and limitations the speech findings add to the report (rules only). */
-export function speechNotes(s: SpeechFindings, instrumentOf: (variable: number) => string | null): { recommendations: string[]; limitations: string[] } {
+/**
+ * Recommendations and limitations the speech findings add to the report (rules only). With `recommend` off (the
+ * default in the configuration) the indicators are described and nothing is recommended from them: their relation
+ * to a condition is not validated, and reading them is left to the clinician.
+ */
+export function speechNotes(
+  s: SpeechFindings,
+  instrumentOf: (variable: number) => string | null,
+  recommend: boolean,
+): { recommendations: string[]; limitations: string[] } {
   const recommendations: string[] = [];
   const limitations: string[] = [];
   if (s.status === 'not_available') return { recommendations, limitations };
@@ -356,10 +366,14 @@ export function speechNotes(s: SpeechFindings, instrumentOf: (variable: number) 
     limitations.push(`Habla y expresión: ${s.reason}; los indicadores no se calcularon.`);
     return { recommendations, limitations };
   }
+  if (!recommend)
+    limitations.push(
+      'Habla y expresión: de estos indicadores no se deriva ninguna recomendación, porque su relación con trastornos concretos no está validada; su interpretación corresponde a la terapeuta.',
+    );
   const by = (id: SpeechProfileId) => s.profiles.find((p) => p.id === id)!;
   const ref = (v: number) => `variable ${v}${instrumentOf(v) ? ` · referencia: ${instrumentOf(v)}` : ''}`;
   const mood = signals(by('animo'));
-  if (mood.length >= 2)
+  if (recommend && mood.length >= 2)
     recommendations.push(
       `Habla (ritmo y prosodia): ${mood.length} indicadores van en la dirección que la literatura asocia a síntomas depresivos (${mood.map((i) => i.label.toLowerCase()).join(', ')}); valorar el estado de ánimo (${ref(16)}).`,
     );
@@ -367,13 +381,13 @@ export function speechNotes(s: SpeechFindings, instrumentOf: (variable: number) 
   const lost = articulation.indicators.find((i) => i.id === 'voice_without_text');
   const lostTurns = s.sample.voiceWithoutText;
   const motor = signals(articulation);
-  if (motor.length >= 2 || (lostTurns >= 2 && (lost?.value ?? 0) >= 10))
+  if (recommend && (motor.length >= 2 || (lostTurns >= 2 && (lost?.value ?? 0) >= 10)))
     recommendations.push(
       `Habla (articulación y voz): ${[motor.length >= 2 ? `${motor.length} indicadores van en la dirección que la literatura asocia a la disartria` : '', lostTurns >= 2 ? `${lostTurns} turnos con voz no se pudieron transcribir` : ''].filter(Boolean).join('; ')}; valorar la inteligibilidad y la articulación (${ref(13)}).`,
     );
   const lang = signals(by('lenguaje'));
   const offCount = s.sample.offTarget;
-  if (lang.length >= 2 || offCount >= 3)
+  if (recommend && (lang.length >= 2 || offCount >= 3))
     recommendations.push(
       `Habla (lenguaje y coherencia): ${[lang.length >= 2 ? `${lang.length} indicadores van en la dirección que la literatura asocia a la afasia` : '', offCount >= 3 ? `${offCount} respuestas ambiguas o que no se ajustaban a la pregunta` : ''].filter(Boolean).join('; ')}; valorar el lenguaje (${ref(14)}).`,
     );

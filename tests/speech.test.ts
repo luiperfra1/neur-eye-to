@@ -172,7 +172,7 @@ test('speech findings: changes are given with figures and only those beyond the 
   const before = evaluation('2026-03-01T10:00:00.000Z', result(), record(BASE));
   // Slower, more and longer pauses, later answers, flatter pitch and loudness; the voice quality barely moves.
   const now = evaluation('2026-06-01T10:00:00.000Z', result({ marks: [[16, '2.2.q4']] }), record({ rate: 3.6, pause: 0.25, latency: 1800, f0: 1.6, level: 4.5, hnr: 14.5 }));
-  const f = buildFindings(now, [before]);
+  const f = buildFindings(now, [before], { speechRecommendations: true });
   const mood = f.speech!.profiles.find((p) => p.id === 'animo')!;
   assert.equal(f.speech!.history.length, 1);
   assert.deepEqual([mood.toward, mood.compared], [6, 6]);
@@ -195,6 +195,23 @@ test('speech findings: changes are given with figures and only those beyond the 
   assert.equal(facts.habla.perfiles[0]!.indicadores[0]!.tendencia, 'en la dirección descrita');
 });
 
+test('speech findings: by default nothing is recommended from the indicators, which are still described', () => {
+  assert.equal(loadSpeechConfig().recommendations, false);
+  const before = evaluation('2026-03-01T10:00:00.000Z', result(), record(BASE));
+  const now = evaluation('2026-06-01T10:00:00.000Z', result({ offTarget: 4 }), record({ rate: 3.6, pause: 0.25, latency: 1800, f0: 1.6, level: 4.5, hnr: 14.5, lost: 4, turns: 20 }));
+  const f = buildFindings(now, [before]);
+  // The same changes that would recommend an assessment with the rule switched on.
+  const on = buildFindings(now, [before], { speechRecommendations: true });
+  assert.ok(on.recommendations.some((r) => r.startsWith('Habla (')));
+  assert.ok(!f.recommendations.some((r) => r.startsWith('Habla')));
+  assert.equal(f.speech!.profiles.find((p) => p.id === 'animo')!.toward, on.speech!.profiles.find((p) => p.id === 'animo')!.toward);
+  assert.match(templateSections(f).habla, /velocidad de habla 3,6 síl\/s/);
+  assert.ok(f.limitations.some((l) => l.startsWith('Habla y expresión: de estos indicadores no se deriva ninguna recomendación')));
+  assert.ok(!on.limitations.some((l) => l.includes('no se deriva ninguna recomendación')));
+  const r3 = f.recommendations.find((r) => r.startsWith('Disartria'));
+  assert.ok(r3 && !r3.includes('pueden orientar'), 'R3 is still recommended, without pointing to the indicators');
+});
+
 test('speech findings: noise, a short sample or a simulated conversation leave the measures out and say why', () => {
   const noisy = buildFindings(evaluation('2026-06-01T10:00:00.000Z', result(), record({ ...BASE, snr: 9 })), []);
   assert.equal(value(noisy, 'f0_sd').value, null);
@@ -211,7 +228,7 @@ test('speech findings: noise, a short sample or a simulated conversation leave t
 });
 
 test('speech findings: voice the recognizer could not transcribe and off-target answers point to the reference instruments', () => {
-  const f = buildFindings(evaluation('2026-06-01T10:00:00.000Z', result({ offTarget: 4 }), record({ ...BASE, lost: 4, turns: 20 })), []);
+  const f = buildFindings(evaluation('2026-06-01T10:00:00.000Z', result({ offTarget: 4 }), record({ ...BASE, lost: 4, turns: 20 })), [], { speechRecommendations: true });
   assert.equal(value(f, 'voice_without_text').value, 20);
   assert.equal(value(f, 'off_target').value, (4 / (QUESTIONS.length + 4)) * 100);
   assert.ok(f.recommendations.some((r) => r.startsWith('Habla (articulación y voz)') && r.includes('4 turnos con voz no se pudieron transcribir') && r.includes('variable 13')));
